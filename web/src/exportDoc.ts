@@ -1,6 +1,7 @@
 // Export fidèle des pages : Word (.docx construit bloc par bloc), PDF et HTML (rendu imprimable), Markdown.
 // Les graphiques, schémas et formules deviennent des images nettes pour Word et Google Docs.
 
+import { BODY_W } from "./pageGeometry";
 import { createElement } from "react";
 import katex from "katex";
 import { BlockNoteEditor } from "@blocknote/core";
@@ -11,7 +12,8 @@ import { schema } from "./schema";
 
 export type ExportPage = { id: string; title: string; icon: string; blocks: any[]; depth: number };
 
-export const PAGE_WIDTH = 600; // px utiles sur une page A4 (≈ 15,9 cm)
+// Largeur utile d'une page A4 (marges de 2 cm), la même que la vue « Mise en page ».
+export const PAGE_WIDTH = Math.round(BODY_W);
 
 export const TEXT_COLORS: Record<string, string> = {
   gray: "787774", brown: "9F6B53", red: "D44C47", orange: "D9730D", yellow: "CB912F",
@@ -197,6 +199,9 @@ async function blocksToHTML(blocks: any[], raster = false): Promise<string> {
     }
     close();
     switch (block.type) {
+      case "pageBreak":
+        html += `<div class="forced-break"></div>`;
+        break;
       case "heading":
         html += `<h${Math.min(6, (p.level ?? 1) + 1)}>${inlineHTML(block.content)}</h${Math.min(6, (p.level ?? 1) + 1)}>`;
         break;
@@ -285,9 +290,10 @@ const PRINT_CSS = `
   html, body { background: #fff; color: #1f1f1d; height: auto; overflow: visible; }
   body { font-family: -apple-system, "Helvetica Neue", sans-serif; font-size: 11pt; line-height: 1.5; margin: 0; user-select: text; }
   h1 { font-size: 24pt; margin: 0 0 12pt; letter-spacing: -0.01em; }
-  h2 { font-size: 17pt; margin: 18pt 0 6pt; }
-  h3 { font-size: 14pt; margin: 14pt 0 4pt; }
-  h4, h5, h6 { font-size: 12pt; margin: 12pt 0 4pt; }
+  h2 { font-size: 18pt; margin: 18pt 0 7pt; }
+  h3 { font-size: 15pt; margin: 15pt 0 6pt; }
+  h4 { font-size: 13pt; margin: 12pt 0 5pt; }
+  h5, h6 { font-size: 11.5pt; margin: 10pt 0 4pt; }
   p { margin: 0 0 6pt; }
   ul, ol { margin: 0 0 6pt; padding-left: 20pt; }
   ul.checks { list-style: none; padding-left: 4pt; }
@@ -306,6 +312,7 @@ const PRINT_CSS = `
   .callout { break-inside: avoid; margin: 6pt 0; }
   .export-children { margin-left: 16pt; }
   .page-break { break-before: page; }
+  .forced-break { break-after: page; height: 0; }
 `;
 
 /** Page HTML autonome (PDF, HTML) : mise en page soignée, schémas et formules inclus. */
@@ -331,6 +338,7 @@ export function buildMarkdown(pages: ExportPage[]): string {
       if (b.type === "chart") return { type: "codeBlock", props: { language: "chart" }, content: JSON.stringify({ kind: b.props.kind, title: b.props.title, unit: b.props.unit, data: b.props.data }) };
       if (b.type === "diagram") return { type: "codeBlock", props: { language: "mermaid" }, content: b.props.code };
       if (b.type === "math") return { type: "codeBlock", props: { language: "math" }, content: b.props.latex };
+      if (b.type === "pageBreak") return { type: "divider" };
       if (b.type === "callout") return { type: "quote", content: [{ type: "text", text: `${b.props.icon} `, styles: {} }, ...(b.content ?? [])], children };
       return { ...b, children };
     });

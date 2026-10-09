@@ -57,7 +57,7 @@ async function waitFor(fn, { timeout = 5000, interval = 40, message = "condition
     } catch (error) {
       lastError = error;
     }
-    if (Date.now() > end) throw new AssertionError(`délai dépassé (${timeout} ms) : ${message}${lastError ? ` (${lastError.message})` : ""}`);
+    if (Date.now() > end) throw new AssertionError(`délai dépassé (${timeout} ms) : ${typeof message === "function" ? message() : message}${lastError ? ` (${lastError.message})` : ""}`);
     await sleep(interval);
   }
 }
@@ -601,6 +601,64 @@ scenario("Édition", { url: "/?demo" }, () => {
     const worst = times[Math.floor(times.length * 0.95)];
     window.__typing = { median, worst };
     assert(median < 8 && worst < 16, `médiane ${median.toFixed(1)} ms, 95e centile ${worst.toFixed(1)} ms`);
+  });
+
+  noNewErrors();
+});
+
+scenario("Mise en page", { url: "/?demo" }, () => {
+  const PITCH = 297 * (96 / 25.4) + 28;
+  const MARGIN = 20 * (96 / 25.4);
+
+  test("la vue « Mise en page » affiche des feuilles A4", async () => {
+    await booted();
+    const button = await waitForSelector('[title^="Mise en page"]', { message: "bouton Mise en page" });
+    click(button);
+    const page = await waitForSelector(".page.sheet-mode", { message: "page en feuilles" });
+    await waitForSelector(".sheet", { message: "au moins une feuille" });
+    const width = page.getBoundingClientRect().width / (parseFloat(getComputedStyle(page).zoom) || 1);
+    assert(Math.abs(width - 793.7) < 2, `largeur A4 : ${width}`);
+    assertEqual(localStorage.getItem("amphi-sheet"), "1", "choix retenu");
+  });
+
+  test("un saut de page envoie la suite en haut de la feuille suivante", async () => {
+    await caretAtEnd();
+    key("Enter");
+    await sleep(80);
+    await typeText("/saut");
+    await waitForSelector(".bn-suggestion-menu-item", { text: "Saut de page", message: "« Saut de page » dans le menu /" });
+    key("Enter");
+    await sleep(150);
+    await typeText("Suite sur une nouvelle feuille");
+    window.dispatchEvent(new Event("resize"));
+    const page = $(".page.sheet-mode");
+    await waitFor(() => $$(".bn-inline-content", page).find((el) => el.textContent === "Suite sur une nouvelle feuille"), { message: "texte après le saut" });
+    let seen = "";
+    await waitFor(() => {
+      // L'éditeur redessine la ligne : on la recherche à chaque mesure.
+      const line = $$(".bn-inline-content", page).find((el) => el.textContent === "Suite sur une nouvelle feuille");
+      if (!line) return false;
+      const ratio = page.getBoundingClientRect().width / 793.7;
+      const top = (line.getBoundingClientRect().top - page.getBoundingClientRect().top) / ratio;
+      const offset = top % PITCH;
+      seen = `haut=${top.toFixed(0)} dans la feuille=${offset.toFixed(0)} feuilles=${$$(".sheet").length} règles=${($("style[data-sheet]")?.textContent ?? "").split("\n").filter(Boolean).length} sauts=${$$("[data-page-break]").length}`;
+      return top > PITCH && offset >= MARGIN - 2 && offset < MARGIN + 60;
+    }, { timeout: 4000, message: () => `le texte commence en haut d'une nouvelle feuille (${seen})` });
+    assert($$(".sheet").length >= 2, "au moins deux feuilles");
+  });
+
+  test("le saut de page passe dans l'export (PDF et Word)", async () => {
+    const { buildPrintHTML } = await import("/src/exportDoc.ts");
+    const title = $(".page-title").value;
+    const blocks = await waitFor(() => {
+      const page = mockDb().pages.find((p) => p.title === title);
+      const list = page ? JSON.parse(page.content || "[]") : [];
+      return list.some((b) => b.type === "pageBreak") && list;
+    }, { message: "bloc « pageBreak » enregistré" });
+    const html = await buildPrintHTML([{ title, icon: "", blocks, depth: 0 }]);
+    assertIncludes(html, "forced-break");
+    click(await waitForSelector('[title^="Document"]'));
+    await waitFor(() => !$(".page.sheet-mode"), { message: "retour à la vue document" });
   });
 
   noNewErrors();

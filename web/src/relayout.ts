@@ -16,13 +16,19 @@ export function useRelayout(
   useEffect(() => {
     if (!container || !active) return;
     let frame = 0;
+    let fallback = 0;
+    const run = () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(fallback);
+      frame = 0;
+      fallback = 0;
+      latest.current();
+    };
+    // Sur l'image suivante ; si la fenêtre est cachée (pas d'images), une minuterie prend le relais.
     const schedule = () => {
-      if (!frame) {
-        frame = requestAnimationFrame(() => {
-          frame = 0;
-          latest.current();
-        });
-      }
+      if (frame || fallback) return;
+      frame = requestAnimationFrame(run);
+      fallback = window.setTimeout(run, 150);
     };
     schedule();
     const resize = new ResizeObserver(schedule);
@@ -33,6 +39,7 @@ export function useRelayout(
     if (options.scroll) document.addEventListener("scroll", schedule, { capture: true, passive: true });
     return () => {
       cancelAnimationFrame(frame);
+      window.clearTimeout(fallback);
       resize.disconnect();
       mutations.disconnect();
       window.removeEventListener("resize", schedule);

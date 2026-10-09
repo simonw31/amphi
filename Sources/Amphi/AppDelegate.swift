@@ -349,6 +349,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         view.addItem(command("Afficher/masquer la barre latérale", "toggleSidebar", key: "s", modifiers: [.command, .control]))
         view.addItem(command("Mode amphi", "focusMode", key: "f", modifiers: [.command, .shift]))
         view.addItem(command("Afficher en dossier / en document", "toggleView", key: "d", modifiers: [.command, .shift]))
+        view.addItem(command("Mise en page (feuilles A4)", "toggleSheet", key: "l", modifiers: [.command, .option]))
         view.addItem(command("Ouvrir à côté (écran divisé)…", "openSide", key: "o", modifiers: [.command, .option]))
         view.addItem(command("Fermer le volet de droite", "closeSide", key: "w", modifiers: [.command, .option]))
         view.addItem(command("Accueil", "home", key: "h", modifiers: [.command, .shift]))

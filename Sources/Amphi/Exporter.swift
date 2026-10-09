@@ -92,10 +92,11 @@ final class Exporter: NSObject, WKNavigationDelegate {
     func pdf(html: String, to url: URL, completion: @escaping (Bool) -> Void) {
         let printInfo = NSPrintInfo()
         printInfo.paperSize = NSSize(width: 595.2, height: 841.8)
-        printInfo.topMargin = 42
-        printInfo.bottomMargin = 42
-        printInfo.leftMargin = 48
-        printInfo.rightMargin = 48
+        // Marges de 2 cm (56,7 pt), comme la vue « Mise en page » et l'export Word.
+        printInfo.topMargin = 56.7
+        printInfo.bottomMargin = 56.7
+        printInfo.leftMargin = 56.7
+        printInfo.rightMargin = 56.7
         printInfo.horizontalPagination = .fit
         printInfo.verticalPagination = .automatic
         printInfo.jobDisposition = .save

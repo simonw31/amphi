@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Camera, ChevronLeft, ChevronRight, FileText, LayoutGrid, Mic, MoreHorizontal, PanelLeft, Share2, Sparkles, Target, X } from "lucide-react";
+import { Camera, ChevronLeft, ChevronRight, FileText, LayoutGrid, RectangleVertical, Mic, MoreHorizontal, PanelLeft, Share2, Sparkles, Target, X } from "lucide-react";
 import type { FileMeta, Page, PageMeta } from "./bridge";
 import { cancelJob, ENGINE_LABEL, type Job, type PageTask } from "./ai";
 import { EngineSwitch } from "./AIMenu";
@@ -101,6 +101,9 @@ export function TopBar(props: {
   onOpenPage(id: string): void;
   onLeaveScreen(): void;
   onSetPageView(id: string, mode: "doc" | "folder"): void;
+  /** Vue « Mise en page » (feuilles A4). */
+  sheet: boolean;
+  onSheet(on: boolean): void;
   onOpenQuiz(): void;
   onPageMenu(open: boolean | ((open: boolean) => boolean)): void;
   onRework(kind: "fix" | "format"): void;
@@ -173,8 +176,25 @@ export function TopBar(props: {
               />
             )}
             <div className="segmented icons" role="radiogroup" aria-label="Affichage">
-              <button className={!isFolderView ? "on" : ""} onClick={() => props.onSetPageView(current.id, "doc")} title="Document (⇧⌘D)">
+              <button
+                className={!isFolderView && !props.sheet ? "on" : ""}
+                onClick={() => {
+                  props.onSheet(false);
+                  props.onSetPageView(current.id, "doc");
+                }}
+                title="Document (⇧⌘D)"
+              >
                 <FileText size={15} />
+              </button>
+              <button
+                className={!isFolderView && props.sheet ? "on" : ""}
+                onClick={() => {
+                  props.onSheet(true);
+                  if (isFolderView) props.onSetPageView(current.id, "doc");
+                }}
+                title="Mise en page : feuilles A4, comme à l'export (⌥⌘L)"
+              >
+                <RectangleVertical size={15} />
               </button>
               <button className={isFolderView ? "on" : ""} onClick={() => props.onSetPageView(current.id, "folder")} title="Dossier (⇧⌘D)">
                 <LayoutGrid size={15} />

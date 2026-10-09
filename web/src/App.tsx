@@ -64,6 +64,22 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [importing, setImporting] = useState(false);
   const [oneNote, setOneNote] = useState(false);
+  // Vue « Mise en page » : retenue sur ce Mac d'une session à l'autre.
+  const [sheet, setSheetState] = useState(() => {
+    try {
+      return localStorage.getItem("amphi-sheet") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const setSheet = useCallback((on: boolean) => {
+    setSheetState(on);
+    try {
+      localStorage.setItem("amphi-sheet", on ? "1" : "0");
+    } catch {
+      // Stockage indisponible : le choix vaut pour cette session.
+    }
+  }, []);
   const [exporting, setExporting] = useState<ExportFormat | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [moreMenu, setMoreMenu] = useState<{ x: number; y: number } | null>(null);
@@ -418,6 +434,14 @@ export function App() {
       deletePage: () => currentRef.current && remove(currentRef.current.id),
       toggleSidebar: () => setSidebar((s) => !s),
       focusMode: () => setFocusMode((f) => !f),
+      toggleSheet: () => setSheetState((on) => {
+        try {
+          localStorage.setItem("amphi-sheet", on ? "0" : "1");
+        } catch {
+          // Stockage indisponible.
+        }
+        return !on;
+      }),
       toggleView: () => currentRef.current && setPageView(currentRef.current.id, currentRef.current.view === "folder" ? "doc" : "folder"),
       back: goBack,
       forward: goForward,
@@ -557,6 +581,7 @@ export function App() {
       onToast={flash}
       courseRootId={courseRootId}
       prediction={settings.prediction === "amphi"}
+      sheet={sheet}
       recordings={recordings}
       onPlayRecording={(id, at) => {
         setTranscriptId(id);
@@ -628,6 +653,8 @@ export function App() {
           onOpenPage={(id) => void open(id)}
           onLeaveScreen={() => setView("page")}
           onSetPageView={setPageView}
+          sheet={sheet}
+          onSheet={setSheet}
           onOpenQuiz={openLatestQuiz}
           onPageMenu={setPageMenu}
           onRework={rework}

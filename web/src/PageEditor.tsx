@@ -34,6 +34,7 @@ import {
   Sigma,
   Sparkles,
   TableProperties,
+  SeparatorHorizontal,
   Type,
 } from "lucide-react";
 import { call, type Page } from "./bridge";
@@ -43,6 +44,8 @@ import { AIJobsLayer } from "./AIJobs";
 import { Backlinks, pageLinkItems } from "./pageLinks";
 import { markStep } from "./onboardingStore";
 import { BlockTimes } from "./Recorder";
+import { Sheets } from "./SheetView";
+import { PAGE_W } from "./pageGeometry";
 import { clock, markBlock, type RecordingMeta, type Segment } from "./recordingStore";
 import { schema } from "./schema";
 import { enrichBlocks } from "./richMarkdown";
@@ -139,6 +142,8 @@ type Props = {
   /** Page racine du cours, pour la prédiction du mot suivant. */
   courseRootId?: string;
   prediction?: boolean;
+  /** Vue « Mise en page » : feuilles A4, comme à l'export. */
+  sheet?: boolean;
   /** Enregistrements du cours liés à cette page (repères « réécouter ce moment »). */
   recordings?: RecordingMeta[];
   onPlayRecording?(id: string, at: number): void;
@@ -328,7 +333,7 @@ function ImageActions({
 }
 
 export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
-  { page, dark, header, onMetaChange, onSaving, onToast, courseRootId, prediction = true, recordings, onPlayRecording },
+  { page, dark, header, onMetaChange, onSaving, onToast, courseRootId, prediction = true, recordings, onPlayRecording, sheet = false },
   ref,
 ) {
   const [title, setTitle] = useState(page.title);
@@ -339,6 +344,18 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
   const [recentImage, setRecentImage] = useState<string | null>(null);
   const [blockMenu, setBlockMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const titleRef = useRef<HTMLTextAreaElement>(null);
+  // Mise en page : la feuille rétrécit si la fenêtre est trop étroite pour un A4 en taille réelle.
+  const [sheetZoom, setSheetZoom] = useState(1);
+  useEffect(() => {
+    if (!sheet || !container) return;
+    const scroller = container.closest(".scroll") as HTMLElement | null;
+    if (!scroller) return;
+    const fit = () => setSheetZoom(Math.min(1, Math.max(0.5, (scroller.clientWidth - 48) / PAGE_W)));
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, [sheet, container]);
   const latest = useRef({ title: page.title, icon: page.icon });
   const timer = useRef<number | undefined>(undefined);
   const dirty = useRef(false);
@@ -904,7 +921,8 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
   };
 
   return (
-    <div className="page" ref={setContainer}>
+    <div className={`page${sheet ? " sheet-mode" : ""}`} ref={setContainer} style={sheet ? ({ "--sheet-zoom": sheetZoom } as React.CSSProperties) : undefined}>
+      {sheet && <Sheets container={container} title={title || "Sans titre"} />}
       <div className="page-header">
         {icon ? (
           <button className="page-icon" onClick={() => setPicking(true)} title="Changer l'icône">
@@ -943,7 +961,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
       </div>
       <BlockNoteView
         editor={editor}
-        theme={dark ? "dark" : "light"}
+        theme={dark && !sheet ? "dark" : "light"}
         onChange={schedule}
         formattingToolbar={false}
         sideMenu={false}
@@ -1091,6 +1109,21 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
                   group: "Outils de cours",
                   icon: <TableProperties size={18} />,
                   onItemClick: () => insertAfterCursor([PESTEL_TABLE]),
+                },
+                {
+                  title: "Saut de page",
+                  subtext: "La suite commence sur une nouvelle feuille (PDF, Word, mise en page)",
+                  aliases: ["saut", "page", "break", "nouvelle page", "imprimer"],
+                  group: "Mise en page",
+                  icon: <SeparatorHorizontal size={18} />,
+                  onItemClick: () => {
+                    // Le saut remplace la ligne vide où l'on a tapé « / », et l'on continue à écrire juste après.
+                    const current = editor.getTextCursorPosition().block as any;
+                    const blocks = [{ type: "pageBreak" }, { type: "paragraph" }] as any[];
+                    const inserted = isEmptyText(current) ? editor.replaceBlocks([current], blocks).insertedBlocks : editor.insertBlocks(blocks, current, "after");
+                    const next = inserted[inserted.length - 1];
+                    if (next) editor.setTextCursorPosition(next, "start");
+                  },
                 },
                 ...getDefaultReactSlashMenuItems(editor),
               ],

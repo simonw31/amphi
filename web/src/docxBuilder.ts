@@ -1,4 +1,5 @@
 // Générateur Word (.docx) bloc par bloc : chargé seulement au moment d'exporter (la bibliothèque docx est lourde).
+import { MARGIN_TWIPS } from "./pageGeometry";
 import {
   AlignmentType,
   BorderStyle,
@@ -84,6 +85,9 @@ async function blocksToDocx(blocks: any[], depth = 0, state = { numbered: 0, las
     if (block.type !== "numberedListItem") state.lastWasNumbered = false;
 
     switch (block.type) {
+      case "pageBreak":
+        out.push(new Paragraph({ children: [new PageBreak()] }));
+        break;
       case "heading": {
         const levels = [HeadingLevel.HEADING_1, HeadingLevel.HEADING_2, HeadingLevel.HEADING_3, HeadingLevel.HEADING_4, HeadingLevel.HEADING_5, HeadingLevel.HEADING_6];
         out.push(new Paragraph({ heading: levels[Math.min(5, (p.level ?? 1) - 1)], children: runs(block.content), alignment: align }));
@@ -230,7 +234,8 @@ export async function buildDocxFile(pages: ExportPage[]): Promise<string> {
       ],
     },
     numbering: { config: [{ reference: "bullets", levels: bulletLevels }, { reference: "numbers", levels: numberLevels }] },
-    sections: [{ properties: { page: { margin: { top: 1000, bottom: 1000, left: 1100, right: 1100 } } }, children: body }],
+    // A4, marges de 2 cm : comme la vue « Mise en page » et le PDF.
+    sections: [{ properties: { page: { size: { width: 11906, height: 16838 }, margin: { top: MARGIN_TWIPS, bottom: MARGIN_TWIPS, left: MARGIN_TWIPS, right: MARGIN_TWIPS } } }, children: body }],
   });
   const blob = await Packer.toBlob(doc);
   const bytes = new Uint8Array(await blob.arrayBuffer());

@@ -1,4 +1,4 @@
-import { BlockNoteSchema, createCodeBlockSpec, defaultBlockSpecs, defaultInlineContentSpecs } from "@blocknote/core";
+import { BlockNoteSchema, createCodeBlockSpec, createPageBreakBlockSpec, defaultBlockSpecs, defaultInlineContentSpecs } from "@blocknote/core";
 import { codeBlockOptions } from "@blocknote/code-block";
 import { CalloutBlock, ChartBlock } from "./blocks";
 import { DiagramBlock, MathBlock } from "./extraBlocks";
@@ -13,6 +13,8 @@ export const schema = BlockNoteSchema.create({
     callout: CalloutBlock(),
     diagram: DiagramBlock(),
     math: MathBlock(),
+    // Saut de page : nouvelle feuille dans la vue « Mise en page », au PDF et dans Word.
+    pageBreak: createPageBreakBlockSpec(),
   },
   // « @ » : lien vers une autre page.
   inlineContentSpecs: { ...defaultInlineContentSpecs, pageLink: PageLink },

@@ -1,0 +1,184 @@
+/* ==========================================================================
+   Vue « Mise en page » : feuilles A4 blanches, marges de 2 cm, typographie de l'export.
+   Les mesures viennent de pageGeometry.ts (210 × 297 mm, 1 mm = 3,7795 px).
+   ========================================================================== */
+
+.page.sheet-mode {
+  position: relative;
+  isolation: isolate;
+  width: 793.7px;
+  max-width: none;
+  margin: 28px auto 96px;
+  padding: 75.6px 75.6px 0;
+  zoom: var(--sheet-zoom, 1);
+  color-scheme: light;
+  color: #1f1f1d;
+  /* Palette claire à l'intérieur de la feuille, quel que soit le thème de l'app. */
+  --text: #1f1f1d;
+  --text-soft: #5f5e5a;
+  --text-faint: #a3a29d;
+  --hover: rgba(15, 15, 10, 0.045);
+  --active: rgba(15, 15, 10, 0.075);
+  --border: rgba(15, 15, 10, 0.1);
+  --border-strong: rgba(15, 15, 10, 0.16);
+  --bg: #ffffff;
+  --bg-elev: #ffffff;
+  --bg-elev-2: #f6f6f4;
+  --accent: #111112;
+  --accent-text: #ffffff;
+  --accent-soft: rgba(15, 15, 10, 0.08);
+  --chart-grid: rgba(15, 15, 10, 0.08);
+  --bn-colors-editor-text: #1f1f1d;
+  --bn-colors-editor-background: transparent;
+  --bn-colors-side-menu: #b4b3ae;
+  --bn-colors-highlights-gray-background: #ebeced;
+}
+
+/* Les feuilles, derrière le texte */
+.sheets {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 auto;
+  pointer-events: none;
+}
+
+.sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background: #ffffff;
+  border-radius: 2px;
+  box-shadow:
+    0 0 0 0.5px rgba(0, 0, 0, 0.12),
+    0 2px 6px rgba(0, 0, 0, 0.12),
+    0 14px 40px rgba(0, 0, 0, 0.28);
+  animation: sheet-in 0.35s var(--ease) backwards;
+}
+
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+.sheet-foot,
+.sheet-head {
+  position: absolute;
+  left: 75.6px;
+  right: 75.6px;
+  font: 8.5pt/1 -apple-system, "Helvetica Neue", sans-serif;
+  color: #a3a29d;
+  font-variant-numeric: tabular-nums;
+}
+
+.sheet-foot {
+  bottom: 30px;
+  text-align: center;
+}
+
+.sheet-head {
+  top: 30px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Autour des feuilles : un fond neutre qui les détache */
+html.sheet-on .content > .scroll {
+  background: #e8e8e5;
+}
+
+@media (prefers-color-scheme: dark) {
+  html.sheet-on .content > .scroll {
+    background: var(--bg);
+  }
+}
+
+html.sheet-on {
+  --caret: #1a1a19;
+}
+
+html.sheet-on .ghost-text {
+  color: rgba(0, 0, 0, 0.32);
+}
+
+/* En-tête : le titre comme dans l'export (24 pt), sans la grande icône */
+.sheet-mode .page-header {
+  padding: 0;
+  margin-bottom: 8pt;
+}
+
+.sheet-mode .page-icon,
+.sheet-mode .add-icon {
+  display: none;
+}
+
+.sheet-mode .page-title {
+  font-family: "Helvetica Neue", -apple-system, sans-serif;
+  font-size: 24pt;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  color: #1f1f1d;
+}
+
+/* Texte : 11 pt, interligne 1,5, titres 18 / 15 / 13 / 11,5 pt */
+.sheet-mode .bn-container .bn-editor {
+  padding-inline: 0 !important;
+  font-family: "Helvetica Neue", -apple-system, sans-serif;
+  font-size: 11pt;
+  line-height: 1.5;
+}
+
+.sheet-mode [data-content-type="heading"] {
+  --level: 1.636em;
+  padding-top: 14px;
+}
+
+.sheet-mode [data-content-type="heading"][data-level="2"] {
+  --level: 1.364em;
+}
+
+.sheet-mode [data-content-type="heading"][data-level="3"] {
+  --level: 1.182em;
+}
+
+.sheet-mode [data-content-type="heading"][data-level="4"],
+.sheet-mode [data-content-type="heading"][data-level="5"],
+.sheet-mode [data-content-type="heading"][data-level="6"] {
+  --level: 1.045em;
+}
+
+/* L'éditeur anime les marges des blocs : la pagination doit mesurer leur position finale, tout de suite. */
+.sheet-mode .bn-block-outer {
+  transition: none !important;
+}
+
+/* Images et tableaux : jamais plus larges que la zone de texte */
+.sheet-mode .bn-editor img {
+  max-width: 100%;
+}
+
+/* Saut de page : un repère discret à l'écran, une nouvelle feuille à l'export */
+.page [data-page-break] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  border: 0;
+  background: linear-gradient(var(--border-strong), var(--border-strong)) center / 100% 1px no-repeat;
+}
+
+.page [data-page-break]::before {
+  content: "Saut de page";
+  padding: 0 8px;
+  font-size: 11px;
+  color: var(--text-faint);
+  background: var(--bg);
+}
+
+/* Ce qui n'est pas exporté reste hors de la feuille */
+.sheet-mode .backlinks,
+.sheet-mode .attachments {
+  display: none;
+}
