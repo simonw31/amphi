@@ -370,7 +370,7 @@ export function GoogleSettings() {
                 <button className="link-button" onClick={() => call("openURL", { url: "https://console.cloud.google.com/auth/overview" })}>
                   Écran de consentement
                 </button>{" "}
-                : type « Externe », ajoute ton adresse Gmail dans « Utilisateurs test ».
+                : type « Externe », puis dans « Audience », clique « Publier l'application » (en mode test, Google coupe la connexion tous les 7 jours).
               </li>
               <li>
                 <button className="link-button" onClick={() => call("openURL", { url: "https://console.cloud.google.com/auth/clients/create" })}>
