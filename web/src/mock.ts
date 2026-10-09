@@ -97,6 +97,93 @@ export async function mockCall(method: string, params: Record<string, any>): Pro
         .map((p) => ({ ...meta(p), fileCount: (db.files ?? []).filter((f) => f.pageId === p.id && !f.deleted).length }));
     case "getPage":
       return db.pages.find((p) => p.id === params.id && !p.deleted) ?? null;
+    // Enregistrement du cours simulé : niveau du micro, phrases qui arrivent, réécoute.
+    case "recStart": {
+      const id = crypto.randomUUID();
+      const lines = [
+        "Bonjour à tous, aujourd'hui on parle du besoin en fonds de roulement.",
+        "Le BFR, c'est les stocks plus les créances clients, moins les dettes fournisseurs.",
+        "Retenez bien cette formule, elle tombe tous les ans au partiel.",
+        "Passons à la trésorerie nette : fonds de roulement moins BFR.",
+      ];
+      const rec = { id, pageId: params.pageId ?? null, fileId: crypto.randomUUID(), title: params.title, createdAt: now, duration: 0, segments: [] as any[], marks: "{}" };
+      (db as any).recordings = [...((db as any).recordings ?? []), rec];
+      let t = 0;
+      const tick = window.setInterval(() => {
+        t += 0.1;
+        rec.duration = t;
+        emitNative({ type: "recorder", level: 0.35 + Math.random() * 0.6, time: t } as any);
+        const i = Math.floor(t / 4);
+        if (i < lines.length && t % 4 < 0.1 && t > 1) {
+          const prev = lines[i - 1];
+          if (prev) {
+            const seg = { start: (i - 1) * 4, end: i * 4, text: prev };
+            rec.segments.push(seg);
+            emitNative({ type: "recorder", segments: [seg], partial: "" } as any);
+          }
+        } else if (i < lines.length) {
+          const words = lines[i].split(" ");
+          emitNative({ type: "recorder", partial: words.slice(0, Math.max(1, Math.round(((t % 4) / 4) * words.length))).join(" ") } as any);
+        }
+      }, 100);
+      (window as any).__recTick = tick;
+      (window as any).__rec = rec;
+      save(db);
+      window.setTimeout(() => emitNative({ type: "recorder", state: "recording", id, time: 0 } as any), 300);
+      return { id, fileId: rec.fileId };
+    }
+    case "recPause":
+    case "recResume":
+      emitNative({ type: "recorder", state: params && method === "recPause" ? "paused" : "recording" } as any);
+      return true;
+    case "recStop": {
+      window.clearInterval((window as any).__recTick);
+      const rec = (window as any).__rec;
+      emitNative({ type: "recorder", state: "idle", id: null } as any);
+      if (rec) (db as any).recordings = [...((db as any).recordings ?? []).filter((x: any) => x.id !== rec.id), rec];
+      save(db);
+      return rec ? { id: rec.id, duration: rec.duration, segments: rec.segments.length } : null;
+    }
+    case "listRecordings":
+      return ((db as any).recordings ?? []).filter((r: any) => r.pageId === params.pageId);
+    case "getRecording": {
+      const r = ((db as any).recordings ?? []).find((x: any) => x.id === params.id);
+      return r ? { ...r, segments: JSON.stringify(r.segments) } : null;
+    }
+    case "saveRecordingMarks": {
+      const r = ((db as any).recordings ?? []).find((x: any) => x.id === params.id);
+      if (r) r.marks = params.marks;
+      const live = (window as any).__rec;
+      if (live?.id === params.id) live.marks = params.marks;
+      save(db);
+      return true;
+    }
+    case "deleteRecording":
+      (db as any).recordings = ((db as any).recordings ?? []).filter((x: any) => x.id !== params.id);
+      save(db);
+      return true;
+    case "playRecording": {
+      const r = ((db as any).recordings ?? []).find((x: any) => x.id === params.id);
+      window.clearInterval((window as any).__playTick);
+      let time = params.at ?? (window as any).__playTime ?? 0;
+      (window as any).__playTick = window.setInterval(() => {
+        time += 0.25 * (params.rate ?? 1);
+        (window as any).__playTime = time;
+        emitNative({ type: "playback", id: params.id, playing: time < (r?.duration ?? 0), time, duration: r?.duration ?? 0 } as any);
+      }, 250);
+      return true;
+    }
+    case "pausePlayback":
+      window.clearInterval((window as any).__playTick);
+      emitNative({ type: "playback", id: (window as any).__rec?.id ?? null, playing: false, time: (window as any).__playTime ?? 0, duration: (window as any).__rec?.duration ?? 0 } as any);
+      return true;
+    case "seekPlayback":
+      (window as any).__playTime = params.at;
+      return true;
+    case "backlinks":
+      return db.pages
+        .filter((p) => !p.deleted && p.id !== params.id && String(p.content ?? "").includes(`"pageId":"${params.id}"`))
+        .map((p) => ({ id: p.id, title: p.title, icon: p.icon }));
     case "createPage": {
       const siblings = db.pages.filter((p) => p.parentId === (params.parentId ?? null));
       const page = {
@@ -199,12 +286,17 @@ export async function mockCall(method: string, params: Record<string, any>): Pro
       return "Les 5 forces de Porter\nRivalité entre concurrents\nMenace des nouveaux entrants";
     case "agentStatus":
       return { claude: { installed: true, loggedIn: true }, codex: { installed: true, loggedIn: true } };
-    case "runAgent":
-      window.setTimeout(
-        () => emitNative({ type: "agentDone", id: params.id, ok: true, text: fakeAgentReply(String(params.prompt)) } as any),
-        5000,
+    case "runAgent": {
+      // Comme Claude : une étape, puis le texte mot à mot, puis la fin.
+      const text = fakeAgentReply(String(params.prompt));
+      const words = text.split(/(?<=\s)/);
+      window.setTimeout(() => emitNative({ type: "agentProgress", id: params.id, step: "think" } as any), 600);
+      words.forEach((_, i) =>
+        window.setTimeout(() => emitNative({ type: "agentProgress", id: params.id, text: words.slice(0, i + 1).join("") } as any), 1500 + i * 60),
       );
+      window.setTimeout(() => emitNative({ type: "agentDone", id: params.id, ok: true, text } as any), 1700 + words.length * 60);
       return true;
+    }
     case "cancelAgent":
       return true;
     case "saveQuiz": {

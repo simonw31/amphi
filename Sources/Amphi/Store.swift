@@ -105,6 +105,7 @@ final class Store {
             run("ALTER TABLE pages ADD COLUMN view TEXT NOT NULL DEFAULT 'doc'")
         }
         migratePlanning()
+        migrateRecordings()
         Log.info("Base ouverte : \(path)")
     }
 
@@ -119,6 +120,15 @@ final class Store {
                    (SELECT COUNT(*) FROM files f WHERE f.page_id = p.id AND f.deleted_at IS NULL) AS fileCount
             FROM pages p WHERE p.deleted_at IS NULL ORDER BY p.sort, p.created_at
             """)
+    }
+
+    /// Pages qui citent `id` avec un lien « @ » (bloc pageLink dans leur contenu).
+    func backlinks(id: String) -> [[String: Any]] {
+        query("""
+            SELECT id, title, icon FROM pages
+            WHERE deleted_at IS NULL AND id != ? AND instr(content, ?) > 0
+            ORDER BY updated_at DESC LIMIT 50
+            """, [id, "\"pageId\":\"\(id)\""])
     }
 
     func getPage(id: String) -> [String: Any]? {
@@ -245,6 +255,19 @@ final class Store {
         for name in old.dropLast(21) { try? FileManager.default.removeItem(at: folder.appendingPathComponent(name)) }
         Log.info("Sauvegarde : \(url.lastPathComponent)")
         return url
+    }
+
+    /// Instantané cohérent de la base vers `url` (remplace le précédent).
+    func snapshot(to url: URL) {
+        let temp = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).tmp")
+        try? FileManager.default.removeItem(at: temp)
+        do {
+            try exec("VACUUM INTO '\(temp.path.replacingOccurrences(of: "'", with: "''"))'")
+            _ = try? FileManager.default.removeItem(at: url)
+            try FileManager.default.moveItem(at: temp, to: url)
+        } catch {
+            Log.info("Instantané impossible : \(error)")
+        }
     }
 
     /// Écrit le journal WAL dans la base principale (à la fermeture).

@@ -233,6 +233,10 @@ export type Job = {
   startedAt: number;
   status: "queued" | "running" | "done" | "error";
   result?: string;
+  /** Texte déjà écrit par l'agent (mot à mot avec Claude, d'un bloc avec Codex). */
+  partial?: string;
+  /** Étape en cours : think, search, read, tool. */
+  step?: string;
   error?: string;
   code?: string;
   request: { system: string; prompt: string; images: string[]; attachImages: boolean };
@@ -325,6 +329,11 @@ export function cancelJob(id: string) {
 }
 
 onNative((event: any) => {
+  if (event.type === "agentProgress") {
+    if (!jobs.some((j) => j.id === event.id && j.status === "running")) return;
+    updateJob(event.id, event.text !== undefined ? { partial: event.text } : { step: event.step });
+    return;
+  }
   if (event.type !== "agentDone") return;
   const job = jobs.find((j) => j.id === event.id);
   const pending = waiting.get(event.id);

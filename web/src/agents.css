@@ -1339,6 +1339,54 @@ button.ax-source:disabled {
   border-top: 1px solid var(--border);
 }
 
+/* Texte qui s'écrit en direct : chaque nouveau paragraphe apparaît en douceur, un point marque la fin. */
+.ax-live {
+  margin-bottom: 10px;
+}
+
+.ax-prose.live > * {
+  animation: ax-fade 0.3s var(--ease) backwards;
+}
+
+.ax-prose.live > p:last-child::after,
+.ax-prose.live > :is(ul, ol):last-child > li:last-child::after,
+.ax-prose.live > :is(h2, h3, h4):last-child::after {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 6px;
+  border-radius: 50%;
+  vertical-align: 0.1em;
+  background: var(--text);
+  animation: pulse 1s ease-in-out infinite;
+}
+
+.ax-thinking.small {
+  height: 22px;
+  font-size: 12.5px;
+  gap: 8px;
+}
+
+.ax-thinking.small .ax-orb {
+  width: 11px;
+  height: 11px;
+}
+
+/* Réponse arrivée d'un bloc (Codex) : les paragraphes se déposent l'un après l'autre. */
+.ax-prose.cascade > * {
+  animation: ax-in 0.45s var(--ease) backwards;
+}
+
+.ax-prose.cascade > :nth-child(2) { animation-delay: 40ms; }
+.ax-prose.cascade > :nth-child(3) { animation-delay: 80ms; }
+.ax-prose.cascade > :nth-child(4) { animation-delay: 120ms; }
+.ax-prose.cascade > :nth-child(5) { animation-delay: 160ms; }
+.ax-prose.cascade > :nth-child(6) { animation-delay: 200ms; }
+.ax-prose.cascade > :nth-child(7) { animation-delay: 240ms; }
+.ax-prose.cascade > :nth-child(8) { animation-delay: 280ms; }
+.ax-prose.cascade > :nth-child(n + 9) { animation-delay: 320ms; }
+
 /* --------------------------------------------------------------------------
    Compositeur posé en bas de la conversation */
 

@@ -137,6 +137,8 @@ export function AIJobsLayer({
           </div>
         );
         const cardTop = box ? box.top + box.height + 10 : 0;
+        // Le texte s'écrit sous le bloc pendant que l'agent travaille (sauf réponses JSON : graphiques, schémas…).
+        const writing = job.status === "running" && Boolean(job.partial) && job.action.id !== "structured" && !job.partial!.trimStart().startsWith("{");
         return (
           <Fragment key={job.id}>
             {halo}
@@ -149,7 +151,7 @@ export function AIJobsLayer({
                 </button>
               </div>
             )}
-            {(job.status === "done" || job.status === "error") && (
+            {(job.status === "done" || job.status === "error" || writing) && (
               <div
                 className={`ai-card ${job.status} engine-${job.engine}${box ? "" : " floating"}`}
                 style={box ? { top: cardTop, left: box.left - 10, width: Math.max(340, box.width + 20) } : undefined}
@@ -161,7 +163,11 @@ export function AIJobsLayer({
                   <Sparkles size={13} className="ai-spark" />
                   {ENGINE_LABEL[job.engine]} — {job.label}
                 </div>
-                {job.status === "done" ? (
+                {writing ? (
+                  <div className="ai-card-body live">
+                    <MiniMarkdown text={job.partial!} />
+                  </div>
+                ) : job.status === "done" ? (
                   <>
                     <div className="ai-card-body">
                       <ResultPreview job={job} />

@@ -1,8 +1,12 @@
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Guard, Safe } from "./Guard";
+import { setLinkPages } from "./pageLinks";
+import { RecorderBar, TranscriptPanel } from "./Recorder";
+import { clock, lectureTitle, playRecording, startRecording, stopRecording, useRecorder, type RecordingMeta } from "./recordingStore";
 import { BlockNoteEditor } from "@blocknote/core";
 import {
   Camera,
+  Mic,
   ChevronLeft,
   ChevronRight,
   FileText,
@@ -201,6 +205,10 @@ export function App() {
   const [current, setCurrent] = useState<Page | null>(null);
   const [files, setFiles] = useState<FileMeta[]>([]);
   const [openFile, setOpenFile] = useState<FileMeta | null>(null);
+  // Enregistrement du cours : enregistrements de la page ouverte et panneau de transcription.
+  const recorder = useRecorder();
+  const [recordings, setRecordings] = useState<RecordingMeta[]>([]);
+  const [transcriptId, setTranscriptId] = useState<string | null>(null);
   const [side, setSide] = useState<Side | null>(null);
   const [sideWidth, setSideWidth] = useState(() => {
     try {
@@ -259,6 +267,19 @@ export function App() {
     return list;
   }, []);
 
+  // Liens « @ » entre pages : titres à jour, clic pour ouvrir, nouvelle page créée depuis le menu.
+  useEffect(() => setLinkPages(pages), [pages]);
+  useEffect(() => {
+    const onOpen = (e: Event) => void openRef.current?.((e as CustomEvent<string>).detail);
+    const onChanged = () => void refresh();
+    window.addEventListener("amphi-open-page", onOpen);
+    window.addEventListener("amphi-pages-changed", onChanged);
+    return () => {
+      window.removeEventListener("amphi-open-page", onOpen);
+      window.removeEventListener("amphi-pages-changed", onChanged);
+    };
+  }, [refresh]);
+
   const refreshFiles = useCallback(async (pageId?: string) => {
     const id = pageId ?? currentRef.current?.id;
     setFiles(id ? await call<FileMeta[]>("listFiles", { pageId: id }) : []);
@@ -298,6 +319,8 @@ export function App() {
     },
     [refreshFiles],
   );
+  const openRef = useRef(open);
+  openRef.current = open;
 
   const showFile = useCallback(async (file: FileMeta | string) => {
     const meta = typeof file === "string" ? await call<FileMeta | null>("getFile", { id: file }) : file;
@@ -703,6 +726,53 @@ export function App() {
     return page?.parentId ?? page?.id;
   }, [pages, current?.id]);
 
+  const currentId = current?.id;
+  useEffect(() => {
+    if (!currentId) return setRecordings([]);
+    let alive = true;
+    void call<RecordingMeta[]>("listRecordings", { pageId: currentId })
+      .then((list) => alive && setRecordings(list ?? []))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [currentId, recorder.state]);
+
+  const completeFromLecture = useCallback(
+    async (id: string) => {
+      const rec = await call<{ segments: string; title: string; pageId: string | null } | null>("getRecording", { id });
+      if (!rec) return;
+      if (rec.pageId && currentRef.current?.id !== rec.pageId) await open(rec.pageId);
+      const segments: { start: number; text: string }[] = JSON.parse(rec.segments || "[]");
+      if (!segments.length) return flash("La transcription est vide : rien à ajouter.");
+      window.setTimeout(() => {
+        const ok = editorRef.current?.completeFromLecture(segments.map((x) => `[${clock(x.start)}] ${x.text}`).join("\n"), rec.title);
+        flash(ok ? "L'IA compare le cours à tes notes : les compléments arrivent en bas de la page." : "Ouvre la page du cours pour la compléter.");
+      }, 200);
+    },
+    [flash],
+  );
+
+  const toggleRecording = useCallback(async () => {
+    if (recorder.state === "idle") {
+      const page = currentRef.current;
+      try {
+        await startRecording(page?.id ?? null, lectureTitle());
+        flash("Enregistrement lancé : écris tes notes, elles seront reliées au cours.");
+      } catch (error) {
+        flash(error instanceof Error ? error.message : String(error));
+      }
+      return;
+    }
+    if (recorder.state === "preparing") return;
+    const info = await stopRecording();
+    if (!info) return;
+    flash(`Cours enregistré · ${clock(info.duration)} · ${info.segments} phrases`, { label: "Compléter mes notes", run: () => void completeFromLecture(info.id) });
+  }, [recorder.state, flash, completeFromLecture]);
+
+  const toggleRecordingRef = useRef(toggleRecording);
+  toggleRecordingRef.current = toggleRecording;
+
   const commands = useMemo<Record<string, () => void>>(
     () => ({
       newPage: () => create(null),
@@ -718,6 +788,7 @@ export function App() {
       forward: goForward,
       aiBlock: () => editorRef.current?.openAI(),
       aiCustom: () => editorRef.current?.openAI(true),
+      record: () => void toggleRecordingRef.current(),
       aiSheet: () => void runPageTask("sheet"),
       aiQuiz: () => void runPageTask("quiz"),
       aiCards: () => void runPageTask("cards"),
@@ -875,7 +946,19 @@ export function App() {
     ...(side ? [{ id: "closeside", label: "Fermer le volet de droite", hint: "⌥⌘W", run: commands.closeSide }] : []),
     { id: "share", label: "Partager le cours (Google Docs, lien pour les amis)", run: commands.share },
     { id: "history", label: "Historique de la page (revenir à une version)", hint: "⌥⌘Y", run: commands.history },
+    { id: "record", label: "Enregistrer le cours (transcription en direct)", hint: "⌥⌘R", run: () => void toggleRecording() },
     { id: "trash", label: "Corbeille (restaurer une page supprimée)", run: commands.trash },
+    {
+      id: "remote-backup",
+      label: "Copier mes notes sur le serveur de sauvegarde maintenant",
+      run: async () => {
+        flash("Copie distante…");
+        type Reply = { ok: boolean; status?: { error?: string } } | null;
+        const r = await call<Reply>("remoteBackupNow").catch((): Reply => null);
+        const error = r?.status?.error;
+        flash(r?.ok ? "Notes copiées sur le serveur." : `Copie distante impossible${error ? ` : ${error.slice(0, 120)}` : "."}`);
+      },
+    },
     { id: "planning", label: "Planning (emploi du temps, examens, révisions)", hint: "⇧⌘L", run: commands.planning },
     { id: "agents", label: "Agents (questions sur tes cours, synthèses de plusieurs fichiers)", hint: "⇧⌘A", run: commands.agents },
     { id: "pdf", label: "Exporter en PDF", hint: "⌃⌘E", run: commands.exportPdf },
@@ -918,17 +1001,24 @@ export function App() {
   const covered =
     palette || pageMenu || Boolean(playing) || Boolean(renaming) || Boolean(quickSearch) || settingsOpen || importing || Boolean(exporting) || historyOpen;
 
+  const recordingFiles = new Set(recordings.map((r) => r.fileId));
+  const otherFiles = files.filter((f) => !recordingFiles.has(f.id));
   const attachments =
-    files.length > 0 && !isFolderView ? (
+    (otherFiles.length > 0 || recordings.length > 0) && !isFolderView ? (
       <div className="attachments">
-        <Paperclip size={14} />
-        {files.slice(0, 6).map((f) => (
+        {recordings.map((r) => (
+          <button key={r.id} className="rec-chip" onClick={() => setTranscriptId(r.id)} title="Transcription et réécoute">
+            <Mic size={13} /> <span className="ellipsis">{r.title}</span> <small>{clock(r.duration)}</small>
+          </button>
+        ))}
+        {otherFiles.length > 0 && <Paperclip size={14} />}
+        {otherFiles.slice(0, 6).map((f) => (
           <button key={f.id} className="attachment" onClick={() => void showFile(f)} title={f.name}>
             <FileGlyph ext={f.ext} size={14} />
             <span className="ellipsis">{f.name}</span>
           </button>
         ))}
-        {files.length > 6 && <span className="muted">+{files.length - 6}</span>}
+        {otherFiles.length > 6 && <span className="muted">+{otherFiles.length - 6}</span>}
         <button className="attachment more" onClick={() => current && setPageView(current.id, "folder")}>
           Tout voir
         </button>
@@ -948,6 +1038,11 @@ export function App() {
       onToast={flash}
       courseRootId={courseRootId}
       prediction={settings.prediction === "amphi"}
+      recordings={recordings}
+      onPlayRecording={(id, at) => {
+        setTranscriptId(id);
+        void playRecording(id, at);
+      }}
     />
     </Guard>
   );
@@ -1155,6 +1250,13 @@ export function App() {
                 >
                   <MoreHorizontal size={17} />
                 </button>
+                <button
+                  className={`icon-button rec-toggle${recorder.state !== "idle" ? " on" : ""}`}
+                  onClick={() => void toggleRecording()}
+                  title={recorder.state === "idle" ? "Enregistrer le cours (⌥⌘R)" : "Terminer l'enregistrement"}
+                >
+                  <Mic size={16} />
+                </button>
                 {!isFolderView && (
                   <button className="icon-button" onClick={() => void requestPhoto()} title="Photo de la diapo depuis l'iPhone (⇧⌘P)">
                     <Camera size={16} />
@@ -1165,6 +1267,24 @@ export function App() {
           </div>
         </header>
         <div className={`content${side ? " split" : ""}`} style={side ? ({ "--side": `${sideWidth}%` } as React.CSSProperties) : undefined}>
+          {transcriptId && (
+            <TranscriptPanel
+              key={transcriptId}
+              recordingId={transcriptId}
+              onStop={() => void toggleRecording()}
+              onClose={() => setTranscriptId(null)}
+              onComplete={() => void completeFromLecture(transcriptId)}
+              onInsert={(segments, title) => {
+                if (view !== "page") return flash("Ouvre la page du cours pour y insérer la transcription.");
+                editorRef.current?.insertTranscript(segments, title);
+                flash("Transcription ajoutée en bas de la page (titre repliable).");
+              }}
+              onDeleted={() => {
+                setTranscriptId(null);
+                setRecordings((list) => list.filter((r) => r.id !== transcriptId));
+              }}
+            />
+          )}
           <div className="scroll">
             <Safe>
             {view === "home" && (
@@ -1453,6 +1573,7 @@ export function App() {
           }
         />
       )}
+      <RecorderBar onStop={() => void toggleRecording()} onOpen={(id) => setTranscriptId(id)} hidden={Boolean(transcriptId && transcriptId === recorder.id)} />
       {toast && (
         <div className="toast">
           {toast.message}

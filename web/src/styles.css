@@ -4011,3 +4011,101 @@ html.smooth-caret .bn-editor {
     opacity: 0;
   }
 }
+
+/* Liens « @ » entre pages */
+.page-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 5px 0 3px;
+  margin: 0 1px;
+  border-radius: 5px;
+  vertical-align: baseline;
+  line-height: 1.35;
+  color: var(--text);
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 3px;
+  cursor: pointer;
+  transition:
+    background-color 0.15s var(--ease),
+    text-decoration-color 0.15s var(--ease);
+}
+
+.page-link:hover {
+  background: var(--hover);
+  text-decoration-color: var(--text-soft);
+}
+
+.page-link svg,
+.page-link .emoji-glyph {
+  flex: none;
+  color: var(--text-soft);
+}
+
+.page-link.gone {
+  color: var(--text-faint);
+  text-decoration: line-through;
+  cursor: default;
+}
+
+.backlinks {
+  max-width: var(--page-width);
+  margin: 8px auto 80px;
+  padding: 14px 54px 0;
+  animation: fade-in 0.4s var(--ease) backwards;
+}
+
+.backlinks-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.backlinks-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.backlink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 260px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  color: var(--text-soft);
+  box-shadow: inset 0 0 0 1px var(--border);
+  transition:
+    background-color 0.15s var(--ease),
+    color 0.15s var(--ease);
+}
+
+.backlink:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* Carte d'un agent sur un bloc : le texte s'écrit en direct. */
+.ai-card.running {
+  animation: pop-in 0.2s var(--ease);
+}
+
+.ai-card-body.live .mini-md > :last-child::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 5px;
+  border-radius: 50%;
+  vertical-align: 0.1em;
+  background: var(--text);
+  animation: pulse 1s ease-in-out infinite;
+}

@@ -21,6 +21,8 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
         switch method {
         case "listPages":
             result = store.listPages()
+        case "backlinks":
+            result = store.backlinks(id: string("id") ?? "")
         case "getPage":
             result = store.getPage(id: string("id") ?? "") ?? NSNull()
         case "createPage":
@@ -128,8 +130,31 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             let ocr = store.ocrText(urls: images)
             if !ocr.isEmpty { prompt += "\n\nTexte lu automatiquement sur l'image (OCR, peut contenir des erreurs) :\n\(ocr)" }
             let attach = params["attachImages"] as? Bool ?? true
+            // Texte en direct : au plus ~12 envois par seconde vers l'interface.
+            var lastSent = Date.distantPast
+            var lastText = ""
+            let progress: (AgentRunner.Progress) -> Void = { [weak app] step in
+                DispatchQueue.main.async {
+                    switch step {
+                    case .step(let name):
+                        app?.emit(["type": "agentProgress", "id": id, "step": name])
+                    case .text(let text):
+                        lastText = text
+                        guard Date().timeIntervalSince(lastSent) > 0.08 else {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) {
+                                guard lastText == text, Date().timeIntervalSince(lastSent) > 0.08 else { return }
+                                lastSent = Date()
+                                app?.emit(["type": "agentProgress", "id": id, "text": text])
+                            }
+                            return
+                        }
+                        lastSent = Date()
+                        app?.emit(["type": "agentProgress", "id": id, "text": text])
+                    }
+                }
+            }
             app.agents?.run(id: id, engine: engine, system: string("system") ?? "", prompt: prompt,
-                            images: attach ? images : [], web: params["web"] as? Bool ?? false) { [weak app] outcome in
+                            images: attach ? images : [], web: params["web"] as? Bool ?? false, onProgress: progress) { [weak app] outcome in
                 switch outcome {
                 case .success(let text):
                     app?.emit(["type": "agentDone", "id": id, "ok": true, "text": text])
@@ -242,6 +267,74 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             result = true
         case "backupNow":
             result = store.backup(force: true)?.path ?? NSNull()
+        // MARK: Enregistrement du cours
+        case "recStart":
+            guard #available(macOS 26.0, *) else { return replyHandler(nil, "L'enregistrement du cours demande macOS 26.") }
+            let recorder = (app.recorder as? LectureRecorder) ?? LectureRecorder()
+            app.recorder = recorder
+            guard recorder.state == .idle else { return replyHandler(nil, "Un enregistrement est déjà en cours.") }
+            let pageId = string("pageId")
+            let created = store.createRecording(pageId: pageId, title: string("title") ?? "Cours")
+            recorder.onEvent = { [weak app] event in app?.emit(event) }
+            recorder.onSegments = { [weak store] segments, duration in store?.saveRecordingProgress(id: created.id, duration: duration, segments: segments) }
+            Task { @MainActor in
+                do {
+                    try await recorder.start(id: created.id, url: created.url)
+                    replyHandler(Self.json(["id": created.id, "fileId": created.fileId]), nil)
+                } catch {
+                    store.deleteRecording(id: created.id)
+                    replyHandler(nil, error.localizedDescription)
+                }
+            }
+            return
+        case "recPause":
+            if #available(macOS 26.0, *) { (app.recorder as? LectureRecorder)?.pause() }
+            result = true
+        case "recResume":
+            if #available(macOS 26.0, *) { try? (app.recorder as? LectureRecorder)?.resume() }
+            result = true
+        case "recStop":
+            app.stopRecording { info in replyHandler(Self.json(info ?? NSNull()), nil) }
+            return
+        case "recStatus":
+            if #available(macOS 26.0, *), let recorder = app.recorder as? LectureRecorder {
+                result = ["state": recorder.state.rawValue, "id": (recorder.recordingId as Any?) ?? NSNull(), "time": recorder.seconds, "available": true]
+            } else if #available(macOS 26.0, *) {
+                result = ["state": "idle", "available": true]
+            } else {
+                result = ["state": "idle", "available": false]
+            }
+        case "listRecordings":
+            result = store.listRecordings(pageId: string("pageId") ?? "")
+        case "getRecording":
+            result = store.getRecording(id: string("id") ?? "") ?? NSNull()
+        case "saveRecordingMarks":
+            store.saveRecordingMarks(id: string("id") ?? "", marks: string("marks") ?? "{}")
+            result = true
+        case "deleteRecording":
+            store.deleteRecording(id: string("id") ?? "")
+            result = true
+        case "playRecording":
+            guard let id = string("id"), let url = store.recordingFileURL(id: id) else { return replyHandler(nil, "Enregistrement introuvable") }
+            app.player.onEvent = { [weak app] event in app?.emit(event) }
+            do {
+                try app.player.play(id: id, url: url, at: params["at"] as? Double, rate: Float(params["rate"] as? Double ?? 1))
+                result = true
+            } catch {
+                return replyHandler(nil, "Lecture impossible : \(error.localizedDescription)")
+            }
+        case "pausePlayback":
+            app.player.pause()
+            result = true
+        case "seekPlayback":
+            app.player.seek(params["at"] as? Double ?? 0)
+            result = true
+        case "remoteBackupStatus":
+            result = app.remoteBackup?.status ?? ["configured": false]
+        case "remoteBackupNow":
+            guard let remote = app.remoteBackup else { return replyHandler(Self.json(false), nil) }
+            remote.sync { ok in replyHandler(Self.json(["ok": ok, "status": remote.status]), nil) }
+            return
         case "revealBackups":
             NSWorkspace.shared.open(store.directory.appendingPathComponent("backups", isDirectory: true))
             result = true

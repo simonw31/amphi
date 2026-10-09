@@ -1,7 +1,8 @@
-import { BlockNoteSchema, createCodeBlockSpec, defaultBlockSpecs } from "@blocknote/core";
+import { BlockNoteSchema, createCodeBlockSpec, defaultBlockSpecs, defaultInlineContentSpecs } from "@blocknote/core";
 import { codeBlockOptions } from "@blocknote/code-block";
 import { CalloutBlock, ChartBlock } from "./blocks";
 import { DiagramBlock, MathBlock } from "./extraBlocks";
+import { PageLink } from "./pageLinks";
 
 /** Schéma de l'éditeur : blocs de base + code coloré (Python, R, SQL…) + graphiques, encadrés, schémas, formules. */
 export const schema = BlockNoteSchema.create({
@@ -13,6 +14,8 @@ export const schema = BlockNoteSchema.create({
     diagram: DiagramBlock(),
     math: MathBlock(),
   },
+  // « @ » : lien vers une autre page.
+  inlineContentSpecs: { ...defaultInlineContentSpecs, pageLink: PageLink },
 });
 
 export const CODE_LANGUAGES = Object.entries(codeBlockOptions.supportedLanguages).map(([id, l]) => ({ id, name: l.name }));

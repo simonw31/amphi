@@ -22,6 +22,7 @@ import { ENGINE_LABEL, setEngine, useAgentStatus, useEngine, useJobs, type Engin
 import { call, type FileMeta, type PageMeta, type SearchHit } from "./bridge";
 import { FileGlyph, hasText, PageGlyph } from "./icons";
 import {
+  active,
   cancelRun,
   citedSources,
   copyText,
@@ -297,7 +298,7 @@ function Turn(props: { run: Run; showSources: boolean; last: boolean; jobs: Job[
       </div>
 
       <div className="ax-a">
-        {isBusy(live.status) && <Thinking run={run} status={live.status} startedAt={live.startedAt} now={now} scope={scope} />}
+        {isBusy(live.status) && <Live run={run} job={jobs.find((j) => j.id === active.get(run.id))} status={live.status} startedAt={live.startedAt} now={now} scope={scope} />}
 
         {run.status === "error" && (
           <div className="ax-error appear" role="alert">
@@ -322,26 +323,44 @@ function Turn(props: { run: Run; showSources: boolean; last: boolean; jobs: Job[
           </div>
         )}
 
-        {run.status === "done" && <Answer run={run} scope={scope} pages={pages} onOpenPage={onOpenPage} />}
+        {run.status === "done" && <Answer run={run} scope={scope} pages={pages} onOpenPage={onOpenPage} cascade={!streamed.has(run.id)} />}
       </div>
     </section>
   );
 }
 
-function Thinking({ run, status, startedAt, now, scope }: { run: Run; status: string; startedAt: number; now: number; scope: Scope }) {
+/** Réponses déjà vues s'écrire en direct : pas de seconde animation d'arrivée. */
+const streamed = new Set<string>();
+
+/** Pendant le travail : le texte qui s'écrit (Claude l'envoie mot à mot), puis l'étape en cours. */
+function Live(props: { run: Run; job?: Job; status: string; startedAt: number; now: number; scope: Scope }) {
+  const partial = MISSION[props.run.kind]?.output !== "quiz" ? (props.job?.partial ?? "") : "";
+  if (partial) streamed.add(props.run.id);
+  return (
+    <>
+      {partial && (
+        <div className="ax-live">
+          <Prose text={displayMarkdown(partial)} live />
+        </div>
+      )}
+      <Thinking {...props} writing={Boolean(partial)} />
+    </>
+  );
+}
+
+const STEP_LABEL: Record<string, string> = { think: "réfléchit", search: "cherche sur le web", read: "lit une page web", tool: "consulte un outil" };
+
+function Thinking({ run, job, status, startedAt, now, scope, writing }: { run: Run; job?: Job; status: string; startedAt: number; now: number; scope: Scope; writing?: boolean }) {
   const n = scope.pages.length + scope.files.length;
   const elapsed = Math.max(0, (now - startedAt) / 1000);
   let label: string;
   if (status === "preparing") label = n ? `Lecture de ${n} source${n > 1 ? "s" : ""}` : "Préparation";
   else if (status === "queued") label = "En attente d'un agent libre";
-  else {
-    // Une petite progression plausible, pour sentir que ça avance.
-    const phase =
-      scope.web && elapsed > 4 && elapsed < 14 ? "cherche sur le web" : elapsed < 5 ? (n ? "lit tes notes" : "réfléchit") : elapsed < 14 ? "réfléchit" : "rédige";
-    label = `${ENGINE_LABEL[run.engine]} ${phase}`;
-  }
+  else if (writing) label = `${ENGINE_LABEL[run.engine]} écrit`;
+  else if (job?.step && STEP_LABEL[job.step]) label = `${ENGINE_LABEL[run.engine]} ${STEP_LABEL[job.step]}`;
+  else label = `${ENGINE_LABEL[run.engine]} ${elapsed < 4 && n ? "lit tes notes" : "réfléchit"}`;
   return (
-    <div className="ax-thinking" aria-live="polite">
+    <div className={`ax-thinking${writing ? " small" : ""}`} aria-live="polite">
       <span className={`ax-orb engine-${run.engine}`} aria-hidden />
       <span className="ax-shimmer" key={label}>
         {label}…
@@ -354,7 +373,7 @@ function Thinking({ run, status, startedAt, now, scope }: { run: Run; status: st
   );
 }
 
-function Answer({ run, scope, pages, onOpenPage }: { run: Run; scope: Scope; pages: PageMeta[]; onOpenPage(id: string): void }) {
+function Answer({ run, scope, pages, onOpenPage, cascade }: { run: Run; scope: Scope; pages: PageMeta[]; onOpenPage(id: string): void; cascade: boolean }) {
   const M = MISSION[run.kind] ?? MISSION.free;
   const [copied, setCopied] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -379,7 +398,7 @@ function Answer({ run, scope, pages, onOpenPage }: { run: Run; scope: Scope; pag
   };
 
   return (
-    <div className="ax-answer appear">
+    <div className={`ax-answer${cascade ? " appear" : ""}`}>
       {created && (
         <button className="ax-card" onClick={() => onOpenPage(created)}>
           <FilePlus2 size={15} aria-hidden />
@@ -402,7 +421,7 @@ function Answer({ run, scope, pages, onOpenPage }: { run: Run; scope: Scope; pag
       )}
       {run.error && <p className="ax-warn">{run.error}</p>}
 
-      <Prose text={displayMarkdown(shown)} />
+      <Prose text={displayMarkdown(shown)} cascade={cascade} />
 
       {cited.length > 0 && (
         <div className="ax-cited">
@@ -1089,7 +1108,7 @@ function inline(text: string): ReactNode[] {
 const LIST_ITEM = /^(\s*)([-*•]|\d+[.)])\s+/;
 const BLOCK_START = /^(#{1,4}\s|```|>|\s*\||\s*([-*•]|\d+[.)])\s)/;
 
-function Prose({ text }: { text: string }) {
+function Prose({ text, live, cascade }: { text: string; live?: boolean; cascade?: boolean }) {
   const nodes: ReactNode[] = [];
   const lines = text.replace(/\r/g, "").split("\n");
   const cells = (row: string) =>
@@ -1187,5 +1206,5 @@ function Prose({ text }: { text: string }) {
       );
     }
   }
-  return <div className="ax-prose">{nodes}</div>;
+  return <div className={`ax-prose${live ? " live" : ""}${cascade ? " cascade" : ""}`}>{nodes}</div>;
 }

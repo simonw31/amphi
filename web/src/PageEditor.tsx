@@ -40,6 +40,9 @@ import { call, type Page } from "./bridge";
 import { EmojiPicker } from "./EmojiPicker";
 import { AIMenu, type AIMenuTarget } from "./AIMenu";
 import { AIJobsLayer } from "./AIJobs";
+import { Backlinks, pageLinkItems } from "./pageLinks";
+import { BlockTimes } from "./Recorder";
+import { clock, markBlock, type RecordingMeta, type Segment } from "./recordingStore";
 import { schema } from "./schema";
 import { enrichBlocks } from "./richMarkdown";
 import { useGhost } from "./Ghost";
@@ -114,6 +117,10 @@ export type EditorHandle = {
   acceptAll(): number;
   /** HTML rendu de la page, pour l'export. */
   element(): HTMLElement | null;
+  /** Ajoute sous la page ce que le cours enregistré contient et que les notes n'ont pas. */
+  completeFromLecture(transcript: string, title: string): boolean;
+  /** Insère la transcription (repliée sous un titre) à la fin de la page. */
+  insertTranscript(segments: Segment[], title: string): void;
   /** Blocs actuels de la page (pour l'export). */
   blocks(): any[];
   title(): string;
@@ -131,13 +138,16 @@ type Props = {
   /** Page racine du cours, pour la prédiction du mot suivant. */
   courseRootId?: string;
   prediction?: boolean;
+  /** Enregistrements du cours liés à cette page (repères « réécouter ce moment »). */
+  recordings?: RecordingMeta[];
+  onPlayRecording?(id: string, at: number): void;
 };
 
 /** Texte brut d'un document BlockNote, pour la recherche. */
 export function blocksToText(blocks: any[]): string {
   const out: string[] = [];
   const inline = (content: any[]): string =>
-    content.map((c) => (c.type === "text" ? c.text : Array.isArray(c.content) ? inline(c.content) : "")).join("");
+    content.map((c) => (c.type === "text" ? c.text : c.type === "pageLink" ? (c.props?.title ?? "") : Array.isArray(c.content) ? inline(c.content) : "")).join("");
   const walk = (list: any[]) => {
     for (const block of list) {
       if (Array.isArray(block.content)) out.push(inline(block.content));
@@ -292,7 +302,7 @@ function ImageActions({
 }
 
 export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
-  { page, dark, header, onMetaChange, onSaving, onToast, courseRootId, prediction = true },
+  { page, dark, header, onMetaChange, onSaving, onToast, courseRootId, prediction = true, recordings, onPlayRecording },
   ref,
 ) {
   const [title, setTitle] = useState(page.title);
@@ -312,7 +322,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
       schema,
       extensions: [syntaxHighlighter],
       initialContent: parseContent(page.content) as any,
-      dictionary: fr,
+      dictionary: { ...fr, placeholders: { ...fr.placeholders, default: "Écris, ou tape « / » pour les outils et « @ » pour citer une page" } },
       tables: { splitCells: true, cellBackgroundColor: true, cellTextColor: true, headers: true },
       // Images : dans la page. Autres fichiers (PDF, Word…) : rangés avec la page.
       uploadFile: async (file: File) => {
@@ -377,6 +387,12 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
   };
 
   const schedule = () => {
+    // Pendant l'enregistrement du cours, le bloc où l'on écrit reçoit l'instant du cours.
+    try {
+      markBlock(page.id, editor.getTextCursorPosition().block.id);
+    } catch {
+      // Pas de curseur (changement venu d'ailleurs) : rien à marquer.
+    }
     dirty.current = true;
     onSaving("saving");
     window.clearTimeout(timer.current);
@@ -755,6 +771,49 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
   );
 
   useImperativeHandle(ref, () => ({
+    completeFromLecture: (transcript: string, title: string) => {
+      const last = editor.document[editor.document.length - 1] as any;
+      if (!last) return false;
+      const notes = editor.blocksToMarkdownLossy(editor.document).slice(0, 60_000);
+      startJob({
+        pageId: page.id,
+        kind: "block",
+        blockIds: [last.id],
+        mode: "insert",
+        action: { id: "write", label: "Compléter avec le cours", icon: "🎙", instruction: "" },
+        custom: "",
+        label: "Compléments du cours",
+        engine: currentEngine(),
+        request: {
+          system: [
+            "Tu aides un étudiant à compléter ses notes de cours à partir de l'enregistrement du cours.",
+            "On te donne ses notes et la transcription automatique horodatée (elle peut contenir des erreurs de reconnaissance).",
+            "Écris UNIQUEMENT ce qui manque dans ses notes et qui compte : définitions, idées clés, exemples et chiffres, auteurs et dates, et surtout ce que le prof signale pour l'examen (« retenez », « au partiel », « c'est important »).",
+            "Ne répète pas ce qui est déjà noté. N'invente rien : si la transcription est confuse, laisse tomber.",
+            "Réponds en Markdown : un titre « ## Compléments du cours », puis des puces courtes, regroupées sous des sous-titres si besoin.",
+            "Termine chaque puce par l'horodatage du passage entre crochets, par exemple [12:34].",
+            "Signale ce qui tombe à l'examen avec un encadré : > [!important] …",
+            "Réponds directement avec le Markdown, sans phrase d'introduction.",
+          ].join("\n"),
+          prompt: `# Mes notes\n\n${notes || "(pas encore de notes)"}\n\n# Transcription du cours « ${title} »\n\n${transcript.slice(0, 120_000)}`,
+          images: [],
+          attachImages: false,
+        },
+      });
+      return true;
+    },
+    insertTranscript: (segments: Segment[], title: string) => {
+      const last = editor.document[editor.document.length - 1] as any;
+      const blocks = [
+        {
+          type: "heading",
+          props: { level: 3, isToggleable: true },
+          content: `Transcription — ${title}`,
+          children: segments.map((seg) => ({ type: "paragraph", content: [{ type: "text", text: `${clock(seg.start)}  `, styles: { textColor: "gray" } }, { type: "text", text: seg.text, styles: {} }] })),
+        },
+      ];
+      if (last) editor.insertBlocks(blocks as any, last, "after");
+    },
     flush: () => save(true),
     markdown: () => editor.blocksToMarkdownLossy(editor.document),
     imageUrls: () => allBlocks(editor.document).filter((b) => b.type === "image" && b.props?.url).map((b) => b.props.url),
@@ -912,6 +971,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
             />
           )}
         />
+        <SuggestionMenuController triggerCharacter="@" getItems={async (query) => pageLinkItems(editor, query, page.id)} />
         <SuggestionMenuController
           triggerCharacter="/"
           getItems={async (query) =>
@@ -1004,6 +1064,8 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
           }
         />
       </BlockNoteView>
+      <Backlinks pageId={page.id} />
+      {recordings && recordings.length > 0 && onPlayRecording && <BlockTimes container={container} recordings={recordings} onPlay={onPlayRecording} />}
       <CodeRunner container={container} editor={editor} onInsertOutput={(id, result) => void insertRunOutput(id, result)} />
       {ghost.element}
       {blockMenu && <ContextMenu {...blockMenu} onClose={() => setBlockMenu(null)} />}

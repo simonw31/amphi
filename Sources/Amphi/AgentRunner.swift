@@ -84,7 +84,14 @@ final class AgentRunner {
     // MARK: - Tâches
 
     /// Lance une tâche. `images` contient des URL amphi://asset/… ; le texte reconnu (OCR) est ajouté au prompt par l'appelant.
+    /// Avancement d'une tâche : texte déjà écrit (Claude l'envoie mot à mot) ou étape en cours.
+    enum Progress {
+        case text(String)
+        case step(String)
+    }
+
     func run(id: String, engine: Engine, system: String, prompt: String, images: [String], web: Bool = false,
+             onProgress: ((Progress) -> Void)? = nil,
              completion: @escaping (Result<String, AgentError>) -> Void) {
         let files = images.compactMap { url -> String? in
             guard let name = URL(string: url)?.lastPathComponent else { return nil }
@@ -101,8 +108,9 @@ final class AgentRunner {
             guard let path = status.claudePath else { return completion(.failure(.notInstalled(engine))) }
             process.executableURL = URL(fileURLWithPath: path)
             var fullPrompt = prompt
-            var arguments = ["-p", "--output-format", "text", "--no-session-persistence",
-                             "--strict-mcp-config", "--system-prompt", system]
+            // stream-json : le texte arrive au fil de l'écriture.
+            var arguments = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+                             "--no-session-persistence", "--strict-mcp-config", "--system-prompt", system]
             if web {
                 arguments += ["--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch"]
             } else if files.isEmpty {
@@ -117,8 +125,9 @@ final class AgentRunner {
             process.executableURL = URL(fileURLWithPath: path)
             let file = workDirectory.appendingPathComponent("\(id).txt")
             outputFile = file
+            // Sans les serveurs MCP ni les plugins de l'utilisateur : plus rapide, moins de jetons.
             var arguments = (web ? ["--search"] : []) + ["exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only",
-                             "--color", "never", "-o", file.path]
+                             "--color", "never", "--json", "-c", "mcp_servers={}", "-c", "features.plugins=false", "-o", file.path]
             for image in files { arguments += ["-i", image] }
             process.arguments = arguments + ["\(system)\n\n\(prompt)"]
         }
@@ -132,9 +141,88 @@ final class AgentRunner {
         var stdout = Data()
         var stderr = Data()
         let outputLock = NSLock()
+        // Une seule réponse par tâche, même si la fin est annoncée deux fois (événement puis sortie du processus).
+        var answered = false
+        let answerLock = NSLock()
+        let answer = { (result: Result<String, AgentError>) in
+            answerLock.lock()
+            let first = !answered
+            answered = true
+            answerLock.unlock()
+            if first { DispatchQueue.main.async { completion(result) } }
+        }
+        var codexMessage: String?
+        var codexWait: DispatchWorkItem?
+        // Codex écrit sa réponse puis travaille encore ~6 s avant d'annoncer la fin du tour.
+        // Si rien d'autre ne démarre dans la seconde qui suit le message, c'est la réponse : on la rend tout de suite.
+        let settleCodex = { (text: String) in
+            codexWait?.cancel()
+            let work = DispatchWorkItem {
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return }
+                answer(.success(trimmed))
+                process.terminate()
+            }
+            codexWait = work
+            DispatchQueue.global().asyncAfter(deadline: .now() + 1.0, execute: work)
+        }
+
+        // Les deux moteurs écrivent des événements JSON, une ligne chacun.
+        var lineBuffer = Data()
+        var streamed = ""
+        var finalText: String?
+        let parse = { (line: Data) in
+            guard let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any], let type = json["type"] as? String else { return }
+            switch (engine, type) {
+            case (.claude, "stream_event"):
+                guard let event = json["event"] as? [String: Any] else { return }
+                if let delta = event["delta"] as? [String: Any], delta["type"] as? String == "text_delta", let piece = delta["text"] as? String {
+                    streamed += piece
+                    onProgress?(.text(streamed))
+                } else if let block = event["content_block"] as? [String: Any], block["type"] as? String == "server_tool_use" || block["type"] as? String == "tool_use" {
+                    let name = block["name"] as? String ?? ""
+                    onProgress?(.step(name.lowercased().contains("search") ? "search" : name.lowercased().contains("fetch") ? "read" : "tool"))
+                }
+            case (.claude, "result"):
+                finalText = json["result"] as? String
+                if json["is_error"] as? Bool != true, let text = finalText?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                    answer(.success(text))
+                }
+            case (.codex, "turn.completed"):
+                // Codex met plusieurs secondes à se fermer après avoir répondu : on n'attend pas.
+                if let text = codexMessage?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                    finalText = text
+                    answer(.success(text))
+                    process.terminate()
+                }
+            case (.codex, "item.started"), (.codex, "item.completed"):
+                guard let item = json["item"] as? [String: Any], let kind = item["type"] as? String else { return }
+                if type == "item.started" { codexWait?.cancel() }
+                switch kind {
+                case "reasoning": onProgress?(.step("think"))
+                case "web_search": onProgress?(.step("search"))
+                case "agent_message":
+                    if type == "item.completed", let text = item["text"] as? String {
+                        codexMessage = text
+                        onProgress?(.text(text))
+                        settleCodex(text)
+                    }
+                default: break
+                }
+            default: break
+            }
+        }
         output.fileHandleForReading.readabilityHandler = { handle in
             let chunk = handle.availableData
-            outputLock.lock(); stdout.append(chunk); outputLock.unlock()
+            outputLock.lock()
+            stdout.append(chunk)
+            lineBuffer.append(chunk)
+            while let newline = lineBuffer.firstIndex(of: 0x0A) {
+                let line = lineBuffer.subdata(in: lineBuffer.startIndex..<newline)
+                lineBuffer.removeSubrange(lineBuffer.startIndex...newline)
+                parse(line)
+            }
+            outputLock.unlock()
         }
         errors.fileHandleForReading.readabilityHandler = { handle in
             let chunk = handle.availableData
@@ -149,7 +237,8 @@ final class AgentRunner {
             stderr.append(errors.fileHandleForReading.readDataToEndOfFile())
             outputLock.unlock()
             let cancelled = self?.finish(id) ?? false
-            var text = String(data: stdout, encoding: .utf8) ?? ""
+            if !lineBuffer.isEmpty { parse(lineBuffer) }
+            var text = finalText ?? (streamed.isEmpty ? (String(data: stdout, encoding: .utf8) ?? "") : streamed)
             if let outputFile, let fromFile = try? String(contentsOf: outputFile, encoding: .utf8) {
                 text = fromFile
                 try? FileManager.default.removeItem(at: outputFile)
@@ -168,7 +257,7 @@ final class AgentRunner {
                 Log.info("Agent \(engine.rawValue) en échec (\(process.terminationStatus)) : \(log.suffix(800))")
                 result = .failure(.failed(String(log.trimmingCharacters(in: .whitespacesAndNewlines).suffix(300))))
             }
-            DispatchQueue.main.async { completion(result) }
+            answer(result)
         }
 
         do {

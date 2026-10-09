@@ -7,6 +7,11 @@ import WebKit
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, WKNavigationDelegate, WKUIDelegate {
     var store: Store?
     var agents: AgentRunner?
+    var remoteBackup: RemoteBackup?
+    var airDrop: AirDropWatcher?
+    /// LectureRecorder (macOS 26) ; typé AnyObject pour garder la compatibilité macOS 13.
+    var recorder: AnyObject?
+    let player = RecordingPlayer()
     var currentPageId: String?
 
     private var window: NSWindow!
@@ -61,6 +66,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         detectAgents()
         // Sauvegarde du jour de la base (une copie par jour, 21 jours gardés), un peu après le lancement.
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in self?.store?.backup() }
+        // Copie sur le serveur de sauvegarde : peu après le lancement, puis toutes les deux heures.
+        remoteBackup = RemoteBackup(store: store!)
+        remoteBackup?.start()
+        // Plan B pour les photos : celles reçues par AirDrop s'insèrent au curseur.
+        airDrop = AirDropWatcher { [weak self] image in self?.handleIncomingPhoto(image, isScan: false) }
+        airDrop?.start()
         // Autotest : AMPHI_SELFTEST=<dossier> exécute du Python et du R et exporte un PDF et un .docx dans ce dossier.
         if let folder = ProcessInfo.processInfo.environment["AMPHI_SELFTEST"] {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.selfTest(URL(fileURLWithPath: folder)) }
@@ -89,8 +100,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
+    /// Termine proprement un enregistrement en cours (fichier audio fermé, transcription enregistrée).
+    func stopRecording(completion: @escaping ([String: Any]?) -> Void) {
+        guard #available(macOS 26.0, *), let recorder = recorder as? LectureRecorder, let id = recorder.recordingId else { return completion(nil) }
+        Task { @MainActor in
+            let (segments, duration) = await recorder.stop()
+            self.store?.finishRecording(id: id, duration: duration, segments: segments)
+            completion(["id": id, "duration": duration, "segments": segments.count])
+        }
+    }
+
     /// Avant de quitter : l'interface enregistre tout (3 s au plus), puis la base est écrite et sauvegardée.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if #available(macOS 26.0, *), let recorder = recorder as? LectureRecorder, recorder.recordingId != nil {
+            // Un cours en train d'être enregistré : on le termine d'abord, puis on quitte normalement.
+            stopRecording { _ in NSApp.terminate(nil) }
+            return .terminateCancel
+        }
         guard let webView else { return .terminateNow }
         var answered = false
         let finish = { [weak self] in
@@ -98,6 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             answered = true
             self?.store?.backup()
             self?.store?.checkpoint()
+            self?.remoteBackup?.sync(detached: true)
             Log.info("Fermeture : tout est enregistré")
             NSApp.reply(toApplicationShouldTerminate: true)
         }
@@ -274,6 +301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let chooser = insert.addItem(withTitle: "Choisir l'appareil…", action: #selector(showPhotoMenu(_:)), keyEquivalent: "p")
         chooser.keyEquivalentModifierMask = [.command, .option]
         chooser.target = self
+        insert.addItem(command("Enregistrer le cours", "record", key: "r", modifiers: [.command, .option]))
         insert.addItem(.separator())
         // Le système remplit lui-même ce sous-menu avec les iPhone/iPad disponibles.
         let importItem = NSMenuItem(title: "Importer depuis l'iPhone", action: nil, keyEquivalent: "")
@@ -283,6 +311,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         insert.addItem(.separator())
         let straighten = insert.addItem(withTitle: "Redresser automatiquement les diapos", action: #selector(toggleStraighten(_:)), keyEquivalent: "")
         straighten.target = self
+        let airDropItem = insert.addItem(withTitle: "Insérer les photos reçues par AirDrop", action: #selector(toggleAirDrop(_:)), keyEquivalent: "")
+        airDropItem.target = self
         add(insert, title: "Insertion", to: main)
 
         let ai = NSMenu(title: "IA")
@@ -366,6 +396,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     @objc private func toggleStraighten(_ sender: NSMenuItem) { straightenSlides.toggle() }
+    @objc private func toggleAirDrop(_ sender: NSMenuItem) { airDrop?.isEnabled.toggle() }
     @objc private func zoomIn(_ sender: Any?) { webView.pageZoom = min(webView.pageZoom + 0.1, 2) }
     @objc private func zoomOut(_ sender: Any?) { webView.pageZoom = max(webView.pageZoom - 0.1, 0.6) }
     @objc private func zoomReset(_ sender: Any?) { webView.pageZoom = 1 }
@@ -379,6 +410,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(toggleStraighten(_:)) { item.state = straightenSlides ? .on : .off }
+        if item.action == #selector(toggleAirDrop(_:)) { item.state = airDrop?.isEnabled == true ? .on : .off }
         return true
     }
 
@@ -462,7 +494,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         return nil
     }
 
-    private func handleIncomingPhoto(_ image: CGImage, isScan: Bool) {
+    func handleIncomingPhoto(_ image: CGImage, isScan: Bool) {
         let pageId = currentPageId
         let straighten = straightenSlides && !isScan
         emit(["type": "photoIncoming"])

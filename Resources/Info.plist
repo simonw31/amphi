@@ -28,6 +28,12 @@
 	<string>13.0</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Amphi insère dans ta page les photos que tu lui envoies par AirDrop depuis ton iPhone.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Amphi enregistre le cours pour le retranscrire et relier tes notes au moment exact où le prof parlait.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Amphi retranscrit le cours sur ton Mac, sans rien envoyer sur internet.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSPrincipalClass</key>
