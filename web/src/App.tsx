@@ -29,7 +29,9 @@ import { call, isNative, onNative, type FileMeta, type Page, type PageMeta } fro
 import { PageEditor, fileToBase64, type EditorHandle } from "./PageEditor";
 import { Palette, type PaletteAction } from "./Palette";
 import { Sidebar } from "./Sidebar";
-import { seedCourses, welcomeBlocks } from "./welcome";
+import { WELCOME_TITLE, welcomeBlocks } from "./welcome";
+import { finishWelcome, loadOnboarding, markStep, replayWelcome, useOnboarding } from "./onboardingStore";
+import { Welcome } from "./Onboarding";
 import {
   cancelJob,
   cleanMarkdown,
@@ -600,13 +602,9 @@ export function App() {
       const loaded = await loadSettings();
       setSettings(loaded);
       applySettings(loaded);
-      let list = await refresh();
-      if (list.length === 0) {
-        await call("createPage", { title: "Bienvenue dans Amphi", icon: "👋", content: JSON.stringify(welcomeBlocks) });
-        const folder = await call<Page>("createPage", { title: "Cours", icon: "🎓", view: "folder" });
-        for (const course of seedCourses) await call("createPage", { parentId: folder.id, ...course });
-        list = await refresh();
-      }
+      const list = await refresh();
+      // Tout premier lancement : l'accueil crée les pages (cours du semestre et prise en main).
+      await loadOnboarding(list.length === 0);
       let state: UiState | null = null;
       try {
         state = JSON.parse((await call<string | null>("getState")) ?? "null");
@@ -704,6 +702,7 @@ export function App() {
   const doExport = useCallback(
     async (format: ExportFormat) => {
       if (!currentRef.current) return flash("Ouvre une page à exporter.");
+      markStep("share");
       await editorRef.current?.flush();
       setExporting(format);
     },
@@ -758,6 +757,7 @@ export function App() {
       const page = currentRef.current;
       try {
         await startRecording(page?.id ?? null, lectureTitle());
+        markStep("record");
         flash("Enregistrement lancé : écris tes notes, elles seront reliées au cours.");
       } catch (error) {
         flash(error instanceof Error ? error.message : String(error));
@@ -769,6 +769,26 @@ export function App() {
     if (!info) return;
     flash(`Cours enregistré · ${clock(info.duration)} · ${info.segments} phrases`, { label: "Compléter mes notes", run: () => void completeFromLecture(info.id) });
   }, [recorder.state, flash, completeFromLecture]);
+
+  const onboarding = useOnboarding();
+  const completeWelcome = useCallback(
+    async (courses: { title: string; icon: string }[]) => {
+      const list = pagesRef.current;
+      let guide = list.find((p) => p.title === WELCOME_TITLE || p.title === "Bienvenue dans Amphi");
+      if (!guide) guide = await call<Page>("createPage", { title: WELCOME_TITLE, icon: "👋", content: JSON.stringify(welcomeBlocks) });
+      if (courses.length) {
+        let folder = list.find((p) => !p.parentId && p.title === "Cours");
+        if (!folder) folder = await call<Page>("createPage", { title: "Cours", icon: "🎓", view: "folder" });
+        const existing = new Set(list.filter((p) => p.parentId === folder!.id).map((p) => p.title.toLowerCase()));
+        for (const course of courses) if (!existing.has(course.title.toLowerCase())) await call("createPage", { parentId: folder.id, ...course });
+        setExpanded((set) => new Set([...set, folder!.id]));
+      }
+      await refresh();
+      finishWelcome();
+      await open(guide.id);
+    },
+    [refresh, open],
+  );
 
   const toggleRecordingRef = useRef(toggleRecording);
   toggleRecordingRef.current = toggleRecording;
@@ -863,7 +883,10 @@ export function App() {
           await refresh();
           await open(event.id);
         }
-        if (event.type === "photoIncoming") flash("Photo reçue, préparation…");
+        if (event.type === "photoIncoming") {
+          markStep("photo");
+          flash("Photo reçue, préparation…");
+        }
         if (event.type === "insertImage") {
           if (!currentRef.current) await create(null);
           if (view !== "page") setView("page");
@@ -947,6 +970,7 @@ export function App() {
     { id: "share", label: "Partager le cours (Google Docs, lien pour les amis)", run: commands.share },
     { id: "history", label: "Historique de la page (revenir à une version)", hint: "⌥⌘Y", run: commands.history },
     { id: "record", label: "Enregistrer le cours (transcription en direct)", hint: "⌥⌘R", run: () => void toggleRecording() },
+    { id: "welcome", label: "Revoir l'accueil d'Amphi", run: replayWelcome },
     { id: "trash", label: "Corbeille (restaurer une page supprimée)", run: commands.trash },
     {
       id: "remote-backup",
@@ -1573,6 +1597,7 @@ export function App() {
           }
         />
       )}
+      {onboarding.loaded && !onboarding.welcomed && <Welcome onDone={(courses) => void completeWelcome(courses)} />}
       <RecorderBar onStop={() => void toggleRecording()} onOpen={(id) => setTranscriptId(id)} hidden={Boolean(transcriptId && transcriptId === recorder.id)} />
       {toast && (
         <div className="toast">

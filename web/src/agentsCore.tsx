@@ -7,6 +7,7 @@ import { buildMarkdown, collectPages } from "./exportDoc";
 import { FileGlyph, PageGlyph } from "./icons";
 import { resultToBlocks } from "./importer";
 import { RICH_FORMAT_GUIDE } from "./richMarkdown";
+import { markStep } from "./onboardingStore";
 
 // ---------------------------------------------------------------------------
 // Missions
@@ -555,6 +556,7 @@ export async function execute(id: string) {
 }
 
 export function createRun(kind: MissionId, prompt: string, scope: Scope, thread?: string) {
+  markStep("agents");
   const id = crypto.randomUUID();
   const titles = [...scope.pages.map((p) => p.title || "Sans titre"), ...scope.files.map((f) => f.name)];
   const about = titles.slice(0, 3).join(" · ") + (titles.length > 3 ? ` +${titles.length - 3}` : "");

@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import WebKit
 
@@ -295,6 +296,17 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
                 }
             }
             return
+        case "requestMic":
+            AVCaptureDevice.requestAccess(for: .audio) { granted in
+                DispatchQueue.main.async { replyHandler(Self.json(granted), nil) }
+            }
+            return
+        case "micStatus":
+            switch AVCaptureDevice.authorizationStatus(for: .audio) {
+            case .authorized: result = "granted"
+            case .denied, .restricted: result = "denied"
+            default: result = "unknown"
+            }
         case "recPause":
             if #available(macOS 26.0, *) { (app.recorder as? LectureRecorder)?.pause() }
             result = true

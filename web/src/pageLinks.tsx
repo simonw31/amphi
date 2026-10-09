@@ -3,6 +3,7 @@ import { createReactInlineContentSpec } from "@blocknote/react";
 import { CornerDownRight, FilePlus2 } from "lucide-react";
 import { call, type PageMeta } from "./bridge";
 import { PageGlyph } from "./icons";
+import { markStep } from "./onboardingStore";
 
 // ---------------------------------------------------------------------------
 // Pages connues (pour afficher le titre à jour d'un lien, même après un renommage)
@@ -77,7 +78,10 @@ export function pageLinkItems(editor: any, query: string, currentPageId: string)
       return aStart - bStart || (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
     })
     .slice(0, 8);
-  const insert = (pageId: string, title: string) => editor.insertInlineContent([{ type: "pageLink", props: { pageId, title } }, " "]);
+  const insert = (pageId: string, title: string) => {
+    editor.insertInlineContent([{ type: "pageLink", props: { pageId, title } }, " "]);
+    markStep("link");
+  };
   const items = matches.map((p) => ({
     title: p.title || "Sans titre",
     subtext: path(p) || undefined,

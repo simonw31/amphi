@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Checklist } from "./Onboarding";
 import {
   Bot,
   CalendarDays,
@@ -235,6 +236,7 @@ export function Sidebar(props: Props) {
             <span className="mini-ring" /> {props.running} agent{props.running > 1 ? "s" : ""} au travail
           </div>
         )}
+        <Checklist />
         <button className={`trash-link${props.view === "trash" ? " active" : ""}`} onClick={props.onTrash}>
           <TrashIcon size={14} /> Corbeille
         </button>

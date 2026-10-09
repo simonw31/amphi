@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CheckSquare, Columns2, CornerDownLeft, FilePlus2, Globe, Search, Zap } from "lucide-react";
 import { call, type PageMeta, type SearchHit } from "./bridge";
 import { FileGlyph, PageGlyph } from "./icons";
+import { markStep } from "./onboardingStore";
 
 export type PaletteAction = { id: string; label: string; hint?: string; run(): void };
 
@@ -108,6 +109,7 @@ export function Palette({
   const items: Item[] = groups.flatMap((g) => g.items);
 
   useEffect(() => setIndex(0), [query]);
+  useEffect(() => markStep("palette"), []);
   useEffect(() => {
     listRef.current?.querySelector(".palette-item.selected")?.scrollIntoView({ block: "nearest" });
   }, [index]);

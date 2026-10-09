@@ -41,6 +41,7 @@ import { EmojiPicker } from "./EmojiPicker";
 import { AIMenu, type AIMenuTarget } from "./AIMenu";
 import { AIJobsLayer } from "./AIJobs";
 import { Backlinks, pageLinkItems } from "./pageLinks";
+import { markStep } from "./onboardingStore";
 import { BlockTimes } from "./Recorder";
 import { clock, markBlock, type RecordingMeta, type Segment } from "./recordingStore";
 import { schema } from "./schema";
@@ -504,6 +505,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
   };
 
   const openAI = (opts: { blockIds?: string[]; action?: AIAction; customOnly?: boolean } = {}) => {
+    markStep("ai");
     let ids = opts.blockIds;
     if (!ids) {
       const selected = selectedBlocks();
@@ -922,6 +924,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
             return;
           }
           if (e.key === "Escape") ghost.dismiss();
+          if (e.key === "/") markStep("slash");
           if (e.metaKey && e.shiftKey && e.key === "Enter") {
             e.preventDefault();
             e.stopPropagation();
