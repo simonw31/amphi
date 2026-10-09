@@ -1,0 +1,431 @@
+import AppKit
+import WebKit
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, WKNavigationDelegate, WKUIDelegate {
+    var store: Store?
+    var currentPageId: String?
+
+    private var window: NSWindow!
+    private var webView: EditorWebView!
+    private let bridge = Bridge()
+    private var importMenuItem: NSMenuItem?
+    private let menuAnchor = NSView()
+    private let processingQueue = DispatchQueue(label: "amphi.images", qos: .userInitiated)
+
+    private var straightenSlides: Bool {
+        get { UserDefaults.standard.object(forKey: "straightenSlides") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "straightenSlides") }
+    }
+
+    // MARK: - Lancement
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        do {
+            store = try Store()
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Impossible d'ouvrir la base de notes"
+            alert.informativeText = "\(error)"
+            alert.runModal()
+            NSApp.terminate(nil)
+            return
+        }
+        buildMenu()
+        buildWindow()
+        NSApp.activate(ignoringOtherApps: true)
+        Log.info("Amphi lancé")
+        // Diagnostic : AMPHI_DEBUG_PHOTO_MENU=1 ouvre le menu iPhone, le décrit dans le journal et le referme.
+        if debugPhotoMenu {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.showPhotoMenu(nil) }
+        }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    private func buildWindow() {
+        let config = WKWebViewConfiguration()
+        let webRoot = Bundle.main.resourceURL!.appendingPathComponent("web", isDirectory: true)
+        config.setURLSchemeHandler(SchemeHandler(webRoot: webRoot, assetsRoot: store!.assetsDirectory),
+                                   forURLScheme: SchemeHandler.scheme)
+        bridge.app = self
+        config.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "amphi")
+        // Les erreurs JavaScript finissent dans ~/Library/Logs/Amphi.log.
+        config.userContentController.addUserScript(WKUserScript(source: """
+            window.addEventListener("error", e => webkit.messageHandlers.amphi.postMessage({method: "log", params: {message: "JS: " + e.message + " @" + e.filename + ":" + e.lineno}}));
+            window.addEventListener("unhandledrejection", e => webkit.messageHandlers.amphi.postMessage({method: "log", params: {message: "JS (promesse): " + (e.reason && e.reason.message || e.reason)}}));
+            """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+
+        webView = EditorWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.allowsMagnification = false
+        webView.setValue(false, forKey: "drawsBackground")
+        if #available(macOS 13.3, *) { webView.isInspectable = true }
+        webView.onImage = { [weak self] image, isScan in self?.handleIncomingPhoto(image, isScan: isScan) }
+
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 820),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                          backing: .buffered, defer: false)
+        window.title = "Amphi"
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.minSize = NSSize(width: 640, height: 420)
+        window.backgroundColor = NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                ? NSColor(white: 0.098, alpha: 1) : .white
+        }
+
+        let container = NSView()
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        let strip = DragStripView()
+        strip.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(webView)
+        container.addSubview(strip)
+        container.addSubview(menuAnchor)
+        NSLayoutConstraint.activate([
+            webView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            webView.topAnchor.constraint(equalTo: container.topAnchor),
+            webView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            strip.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 80),
+            strip.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            strip.topAnchor.constraint(equalTo: container.topAnchor),
+            strip.heightAnchor.constraint(equalToConstant: 14),
+        ])
+        window.contentView = container
+        window.setFrameAutosaveName("AmphiMainWindow")
+        if !window.setFrameUsingName("AmphiMainWindow") { window.center() }
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(webView)
+
+        // AMPHI_DEV_URL=http://localhost:5173 pour développer l'interface avec rechargement à chaud.
+        if let dev = ProcessInfo.processInfo.environment["AMPHI_DEV_URL"], let url = URL(string: dev) {
+            webView.load(URLRequest(url: url))
+        } else {
+            webView.load(URLRequest(url: URL(string: "\(SchemeHandler.scheme)://app/index.html")!))
+        }
+    }
+
+    // MARK: - Menus
+
+    private func buildMenu() {
+        let main = NSMenu()
+
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "À propos d'Amphi", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Ouvrir le dossier des données", action: #selector(revealData(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Masquer Amphi", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthers = appMenu.addItem(withTitle: "Masquer les autres", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        hideOthers.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Quitter Amphi", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        add(appMenu, title: "Amphi", to: main)
+
+        let file = NSMenu(title: "Fichier")
+        file.addItem(command("Nouvelle page", "newPage", key: "n"))
+        file.addItem(command("Nouvelle sous-page", "newSubpage", key: "n", modifiers: [.command, .shift]))
+        file.addItem(.separator())
+        file.addItem(command("Palette de commandes…", "palette", key: "k"))
+        file.addItem(command("Aller à une page…", "palette", key: "p"))
+        file.addItem(.separator())
+        file.addItem(command("Supprimer la page", "deletePage", key: ""))
+        file.addItem(.separator())
+        file.addItem(withTitle: "Fermer la fenêtre", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        add(file, title: "Fichier", to: main)
+
+        let edit = NSMenu(title: "Édition")
+        edit.addItem(withTitle: "Annuler", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: "Rétablir", action: Selector(("redo:")), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Couper", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copier", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Coller", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        let pastePlain = edit.addItem(withTitle: "Coller sans mise en forme", action: #selector(NSTextView.pasteAsPlainText(_:)), keyEquivalent: "v")
+        pastePlain.keyEquivalentModifierMask = [.command, .option, .shift]
+        edit.addItem(withTitle: "Tout sélectionner", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        add(edit, title: "Édition", to: main)
+
+        let insert = NSMenu(title: "Insertion")
+        let photo = insert.addItem(withTitle: "Photo de la diapo (iPhone)", action: #selector(takeSlidePhoto(_:)), keyEquivalent: "p")
+        photo.keyEquivalentModifierMask = [.command, .shift]
+        photo.target = self
+        let chooser = insert.addItem(withTitle: "Choisir l'appareil…", action: #selector(showPhotoMenu(_:)), keyEquivalent: "p")
+        chooser.keyEquivalentModifierMask = [.command, .option]
+        chooser.target = self
+        insert.addItem(.separator())
+        // Le système remplit lui-même ce sous-menu avec les iPhone/iPad disponibles.
+        let importItem = NSMenuItem(title: "Importer depuis l'iPhone", action: nil, keyEquivalent: "")
+        importItem.identifier = NSMenuItem.importFromDeviceIdentifier
+        insert.addItem(importItem)
+        importMenuItem = importItem
+        insert.addItem(.separator())
+        let straighten = insert.addItem(withTitle: "Redresser automatiquement les diapos", action: #selector(toggleStraighten(_:)), keyEquivalent: "")
+        straighten.target = self
+        add(insert, title: "Insertion", to: main)
+
+        let view = NSMenu(title: "Présentation")
+        view.addItem(command("Afficher/masquer la barre latérale", "toggleSidebar", key: "s", modifiers: [.command, .control]))
+        view.addItem(command("Mode amphi", "focusMode", key: "f", modifiers: [.command, .shift]))
+        view.addItem(.separator())
+        view.addItem(withTitle: "Agrandir le texte", action: #selector(zoomIn(_:)), keyEquivalent: "+").target = self
+        view.addItem(withTitle: "Réduire le texte", action: #selector(zoomOut(_:)), keyEquivalent: "-").target = self
+        view.addItem(withTitle: "Taille réelle", action: #selector(zoomReset(_:)), keyEquivalent: "0").target = self
+        view.addItem(.separator())
+        let fullScreen = view.addItem(withTitle: "Plein écran", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+        fullScreen.keyEquivalentModifierMask = [.command, .control]
+        add(view, title: "Présentation", to: main)
+
+        let go = NSMenu(title: "Aller")
+        go.addItem(command("Page précédente", "back", key: "["))
+        go.addItem(command("Page suivante", "forward", key: "]"))
+        add(go, title: "Aller", to: main)
+
+        let windowMenu = NSMenu(title: "Fenêtre")
+        windowMenu.addItem(withTitle: "Placer dans le Dock", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: "Réduire/agrandir", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        add(windowMenu, title: "Fenêtre", to: main)
+        NSApp.windowsMenu = windowMenu
+
+        NSApp.mainMenu = main
+    }
+
+    private func add(_ menu: NSMenu, title: String, to main: NSMenu) {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.submenu = menu
+        main.addItem(item)
+    }
+
+    /// Élément de menu qui transmet une commande à l'interface web.
+    private func command(_ title: String, _ name: String, key: String,
+                         modifiers: NSEvent.ModifierFlags = [.command]) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: #selector(sendCommand(_:)), keyEquivalent: key)
+        item.keyEquivalentModifierMask = modifiers
+        item.representedObject = name
+        item.target = self
+        return item
+    }
+
+    @objc private func sendCommand(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String else { return }
+        emit(["type": "command", "name": name])
+    }
+
+    @objc private func toggleStraighten(_ sender: NSMenuItem) { straightenSlides.toggle() }
+    @objc private func zoomIn(_ sender: Any?) { webView.pageZoom = min(webView.pageZoom + 0.1, 2) }
+    @objc private func zoomOut(_ sender: Any?) { webView.pageZoom = max(webView.pageZoom - 0.1, 0.6) }
+    @objc private func zoomReset(_ sender: Any?) { webView.pageZoom = 1 }
+    @objc private func revealData(_ sender: Any?) {
+        if let directory = store?.directory { NSWorkspace.shared.activateFileViewerSelecting([directory]) }
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleStraighten(_:)) { item.state = straightenSlides ? .on : .off }
+        return true
+    }
+
+    /// Envoie un événement à l'interface : `window.amphiNative(objet)`.
+    private func emit(_ event: [String: Any]) {
+        let json = Bridge.json(event)
+        webView.evaluateJavaScript("window.amphiNative && window.amphiNative(\(json).v)")
+    }
+
+    // MARK: - Photo depuis l'iPhone
+
+    /// ⌘⇧P : ouvre le menu iPhone et y choisit tout seul « Prendre une photo ».
+    @objc func takeSlidePhoto(_ sender: Any?) {
+        popUpPhotoMenu(autoTakePhoto: true)
+    }
+
+    /// ⌥⌘P : même menu, mais on choisit soi-même (autre appareil, scan de document, croquis).
+    @objc func showPhotoMenu(_ sender: Any?) {
+        popUpPhotoMenu(autoTakePhoto: false)
+    }
+
+    private var photoMenu: NSMenu?
+    private var autoTakePhoto = false
+    private let debugPhotoMenu = ProcessInfo.processInfo.environment["AMPHI_DEBUG_PHOTO_MENU"] != nil
+
+    /// Le système remplit le menu au moment où il s'ouvre : on l'ouvre donc sous le curseur de texte.
+    private func popUpPhotoMenu(autoTakePhoto: Bool) {
+        window.makeFirstResponder(webView)
+        webView.evaluateJavaScript("window.amphiCaretRect ? JSON.stringify(window.amphiCaretRect()) : null") { [weak self] value, _ in
+            guard let self else { return }
+            var point = NSPoint(x: self.webView.bounds.midX - 120, y: self.webView.bounds.midY)
+            if let string = value as? String, let data = string.data(using: .utf8),
+               let rect = try? JSONSerialization.jsonObject(with: data) as? [String: Double],
+               let x = rect["x"], let bottom = rect["bottom"] {
+                let zoom = self.webView.pageZoom
+                let y = bottom * zoom + 6
+                point = NSPoint(x: x * zoom, y: self.webView.isFlipped ? y : self.webView.bounds.height - y)
+            }
+            // Menu contextuel vide : AppKit y ajoute lui-même les entrées iPhone/iPad (doc Continuity Camera).
+            let menu = NSMenu(title: "Photo")
+            menu.delegate = self
+            self.photoMenu = menu
+            self.autoTakePhoto = autoTakePhoto
+            let location = self.webView.convert(point, to: nil)
+            guard let event = NSEvent.mouseEvent(with: .rightMouseDown, location: location, modifierFlags: [],
+                                                 timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: self.window.windowNumber, context: nil,
+                                                 eventNumber: 0, clickCount: 1, pressure: 1) else { return }
+            let requestor = self.window.firstResponder?.validRequestor(forSendType: nil, returnType: NSPasteboard.PasteboardType("public.jpeg"))
+            Log.info("Menu photo : app active=\(NSApp.isActive) fenêtre clé=\(self.window.isKeyWindow) répondeur=\(type(of: self.window.firstResponder as Any)) receveur=\(requestor.map { "\(type(of: $0))" } ?? "aucun")")
+            NSMenu.popUpContextMenu(menu, with: event, for: self.menuAnchor)
+            self.photoMenu = nil
+        }
+    }
+
+    private static func describe(_ menu: NSMenu, depth: Int = 0) -> String {
+        menu.items.map { item in
+            let line = String(repeating: "  ", count: depth) + "\(item.title)[\(item.isEnabled ? "on" : "off")]"
+            return item.submenu.map { line + "\n" + describe($0, depth: depth + 1) } ?? line
+        }.joined(separator: "\n")
+    }
+
+    /// Cherche « Prendre une photo » dans le menu et ses sous-menus.
+    private static func findTakePhoto(in menu: NSMenu) -> (NSMenu, Int)? {
+        let titles = ["prendre une photo", "take photo"]
+        for (index, item) in menu.items.enumerated() {
+            let title = item.title.lowercased().trimmingCharacters(in: .whitespaces)
+            if item.isEnabled, titles.contains(title) { return (menu, index) }
+            if let submenu = item.submenu, let found = findTakePhoto(in: submenu) { return found }
+        }
+        return nil
+    }
+
+    private func handleIncomingPhoto(_ image: CGImage, isScan: Bool) {
+        let pageId = currentPageId
+        let straighten = straightenSlides && !isScan
+        emit(["type": "photoIncoming"])
+        processingQueue.async { [weak self] in
+            guard let result = ImageProcessor.prepare(image, straighten: straighten) else {
+                Log.info("Échec de la préparation de la photo")
+                return
+            }
+            DispatchQueue.main.async {
+                guard let self, let url = self.saveImage(result.jpeg, original: result.original, pageId: pageId) else { return }
+                self.emit(["type": "insertImage", "url": url, "pageId": pageId ?? NSNull(), "straightened": result.straightened])
+            }
+        }
+    }
+
+    /// Image collée ou glissée dans l'éditeur.
+    func importImageData(_ data: Data, pageId: String?, completion: @escaping (String?) -> Void) {
+        processingQueue.async { [weak self] in
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                      kCGImageSourceCreateThumbnailFromImageAlways: true,
+                      kCGImageSourceCreateThumbnailWithTransform: true,
+                      kCGImageSourceThumbnailMaxPixelSize: 4032,
+                  ] as CFDictionary),
+                  let result = ImageProcessor.prepare(image, straighten: false) else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            DispatchQueue.main.async {
+                completion(self?.saveImage(result.jpeg, original: nil, pageId: pageId))
+            }
+        }
+    }
+
+    /// Enregistre l'image, puis lance la lecture du texte en arrière-plan pour la recherche.
+    private func saveImage(_ jpeg: Data, original: Data?, pageId: String?) -> String? {
+        guard let store else { return nil }
+        let id = UUID().uuidString.lowercased()
+        let file = "\(id).jpg"
+        do {
+            try jpeg.write(to: store.assetsDirectory.appendingPathComponent(file))
+            if let original {
+                try original.write(to: store.assetsDirectory.appendingPathComponent("\(id)-original.jpg"))
+            }
+        } catch {
+            Log.info("Écriture de l'image impossible : \(error)")
+            return nil
+        }
+        store.addAsset(id: id, pageId: pageId, file: file)
+        processingQueue.async { [weak self] in
+            let text = ImageProcessor.recognizeText(in: jpeg)
+            DispatchQueue.main.async {
+                self?.store?.setOCR(assetId: id, text: text)
+                Log.info("OCR terminé (\(text.count) caractères)")
+            }
+        }
+        return "\(SchemeHandler.scheme)://asset/\(file)"
+    }
+
+    // MARK: - Dialogues et liens
+
+    func confirm(title: String, message: String, action: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: action)
+        alert.addButton(withTitle: "Annuler")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if let url = action.request.url, ["http", "https", "mailto"].contains(url.scheme ?? ""),
+           action.navigationType == .linkActivated || action.targetFrame == nil {
+            NSWorkspace.shared.open(url)
+            return decisionHandler(.cancel)
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        Log.info("Interface chargée : \(webView.url?.absoluteString ?? "?")")
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        Log.info("Chargement de l'interface impossible : \(error)")
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        Log.info("Processus web arrêté, rechargement")
+        webView.reload()
+    }
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let url = action.request.url { NSWorkspace.shared.open(url) }
+        return nil
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.runModal()
+        completionHandler()
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        completionHandler(confirm(title: message, message: "", action: "OK"))
+    }
+}
+
+extension AppDelegate: NSMenuDelegate {
+    func menuWillOpen(_ menu: NSMenu) {
+        guard menu === photoMenu else { return }
+        Log.info("Menu photo ouvert :\n\(Self.describe(menu))")
+        if debugPhotoMenu {
+            // Le système peut remplir le menu juste après son ouverture : on regarde une seconde plus tard.
+            let timer = Timer(timeInterval: 1, repeats: false) { _ in
+                Log.info("Menu photo 1 s après :\n\(Self.describe(menu))")
+                menu.cancelTracking()
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            return
+        }
+        guard autoTakePhoto, let (owner, index) = Self.findTakePhoto(in: menu) else { return }
+        Log.info("Déclenchement automatique de « \(owner.items[index].title) »")
+        menu.cancelTracking()
+        DispatchQueue.main.async { owner.performActionForItem(at: index) }
+    }
+}

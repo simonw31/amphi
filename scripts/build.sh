@@ -1,0 +1,41 @@
+#!/bin/bash
+# Construit build/Amphi.app (interface web + app Swift), puis l'installe dans ~/Applications.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+APP="$ROOT/build/Amphi.app"
+
+echo "→ Interface"
+(cd "$ROOT/web" && { [ -d node_modules ] || npm install --no-audit --no-fund; } && npm run build --silent)
+
+echo "→ App Swift"
+(cd "$ROOT" && swift build -c release)
+
+echo "→ Icône"
+if [ ! -f "$ROOT/build/AppIcon.icns" ]; then
+  ICONSET="$ROOT/build/AppIcon.iconset"
+  mkdir -p "$ICONSET"
+  swift "$ROOT/scripts/make-icon.swift" "$ROOT/build/icon-1024.png"
+  for s in 16 32 128 256 512; do
+    sips -z $s $s "$ROOT/build/icon-1024.png" --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
+    sips -z $((s * 2)) $((s * 2)) "$ROOT/build/icon-1024.png" --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
+  done
+  iconutil -c icns "$ICONSET" -o "$ROOT/build/AppIcon.icns"
+fi
+
+echo "→ Paquet .app"
+if [ -d "$APP" ]; then rm -r "$APP"; fi
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$ROOT/.build/release/Amphi" "$APP/Contents/MacOS/Amphi"
+cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
+cp "$ROOT/build/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+cp -R "$ROOT/web/dist" "$APP/Contents/Resources/web"
+codesign --force --sign - "$APP"
+
+if [ "${1:-}" != "--no-install" ]; then
+  mkdir -p "$HOME/Applications"
+  if [ -d "$HOME/Applications/Amphi.app" ]; then rm -r "$HOME/Applications/Amphi.app"; fi
+  cp -R "$APP" "$HOME/Applications/Amphi.app"
+  echo "✓ Installée : ~/Applications/Amphi.app"
+else
+  echo "✓ Construite : $APP"
+fi

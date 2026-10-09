@@ -1,0 +1,238 @@
+import Foundation
+import SQLite3
+
+private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+/// Stockage local : une base SQLite (pages, images, historique, index de recherche FTS5)
+/// et un dossier d'images, dans ~/Library/Application Support/Amphi.
+final class Store {
+    let directory: URL
+    let assetsDirectory: URL
+    private var db: OpaquePointer?
+
+    init() throws {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        directory = support.appendingPathComponent("Amphi", isDirectory: true)
+        assetsDirectory = directory.appendingPathComponent("assets", isDirectory: true)
+        try FileManager.default.createDirectory(at: assetsDirectory, withIntermediateDirectories: true)
+
+        let path = directory.appendingPathComponent("amphi.sqlite").path
+        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK else {
+            throw StoreError.sqlite(String(cString: sqlite3_errmsg(db)))
+        }
+        try exec("""
+            PRAGMA journal_mode = WAL;
+            PRAGMA synchronous = NORMAL;
+            CREATE TABLE IF NOT EXISTS pages (
+                id TEXT PRIMARY KEY,
+                parent_id TEXT,
+                title TEXT NOT NULL DEFAULT '',
+                icon TEXT NOT NULL DEFAULT '',
+                content TEXT NOT NULL DEFAULT '',
+                plain TEXT NOT NULL DEFAULT '',
+                sort REAL NOT NULL DEFAULT 0,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL,
+                deleted_at REAL
+            );
+            CREATE INDEX IF NOT EXISTS pages_parent ON pages(parent_id);
+            CREATE TABLE IF NOT EXISTS assets (
+                id TEXT PRIMARY KEY,
+                page_id TEXT,
+                file TEXT NOT NULL,
+                ocr TEXT NOT NULL DEFAULT '',
+                created_at REAL NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS versions (
+                page_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at REAL NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS versions_page ON versions(page_id, created_at);
+            CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(
+                page_id UNINDEXED, title, body,
+                tokenize = 'unicode61 remove_diacritics 2'
+            );
+            """)
+        Log.info("Base ouverte : \(path)")
+    }
+
+    deinit { sqlite3_close(db) }
+
+    // MARK: - Pages
+
+    func listPages() -> [[String: Any]] {
+        query("""
+            SELECT id, parent_id AS parentId, title, icon, sort, updated_at AS updatedAt
+            FROM pages WHERE deleted_at IS NULL ORDER BY sort, created_at
+            """)
+    }
+
+    func getPage(id: String) -> [String: Any]? {
+        query("""
+            SELECT id, parent_id AS parentId, title, icon, content, updated_at AS updatedAt
+            FROM pages WHERE id = ? AND deleted_at IS NULL
+            """, [id]).first
+    }
+
+    func createPage(parentId: String?, title: String, icon: String, content: String) -> [String: Any] {
+        let id = UUID().uuidString.lowercased()
+        let now = Date().timeIntervalSince1970
+        let maxSort = query(
+            "SELECT COALESCE(MAX(sort), 0) AS m FROM pages WHERE parent_id IS ? AND deleted_at IS NULL",
+            [parentId]
+        ).first?["m"] as? Double ?? 0
+        run("""
+            INSERT INTO pages (id, parent_id, title, icon, content, sort, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """, [id, parentId, title, icon, content, maxSort + 1, now, now])
+        reindex(pageId: id)
+        return getPage(id: id) ?? ["id": id]
+    }
+
+    func savePage(id: String, title: String, icon: String, content: String, plain: String) {
+        let now = Date().timeIntervalSince1970
+        // Instantané toutes les 10 minutes au plus, pour pouvoir revenir en arrière.
+        let lastVersion = query("SELECT MAX(created_at) AS t FROM versions WHERE page_id = ?", [id])
+            .first?["t"] as? Double ?? 0
+        if now - lastVersion > 600, let old = getPage(id: id), let oldContent = old["content"] as? String,
+           !oldContent.isEmpty {
+            run("INSERT INTO versions (page_id, title, content, created_at) VALUES (?, ?, ?, ?)",
+                [id, old["title"] as? String ?? "", oldContent, now])
+        }
+        run("""
+            UPDATE pages SET title = ?, icon = ?, content = ?, plain = ?, updated_at = ? WHERE id = ?
+            """, [title, icon, content, plain, now, id])
+        reindex(pageId: id)
+    }
+
+    func movePage(id: String, parentId: String?, sort: Double) {
+        run("UPDATE pages SET parent_id = ?, sort = ? WHERE id = ?", [parentId, sort, id])
+    }
+
+    /// Suppression douce de la page et de toutes ses sous-pages (rien n'est effacé du disque).
+    func deletePage(id: String) {
+        let now = Date().timeIntervalSince1970
+        let ids = query("""
+            WITH RECURSIVE tree(id) AS (
+                SELECT id FROM pages WHERE id = ?
+                UNION ALL SELECT p.id FROM pages p JOIN tree t ON p.parent_id = t.id
+            ) SELECT id FROM tree
+            """, [id]).compactMap { $0["id"] as? String }
+        for pageId in ids {
+            run("UPDATE pages SET deleted_at = ? WHERE id = ?", [now, pageId])
+            run("DELETE FROM search WHERE page_id = ?", [pageId])
+        }
+    }
+
+    // MARK: - Images
+
+    func addAsset(id: String, pageId: String?, file: String) {
+        run("INSERT INTO assets (id, page_id, file, created_at) VALUES (?, ?, ?, ?)",
+            [id, pageId, file, Date().timeIntervalSince1970])
+    }
+
+    func setOCR(assetId: String, text: String) {
+        run("UPDATE assets SET ocr = ? WHERE id = ?", [text, assetId])
+        if let pageId = query("SELECT page_id FROM assets WHERE id = ?", [assetId]).first?["page_id"] as? String {
+            reindex(pageId: pageId)
+        }
+    }
+
+    // MARK: - Recherche
+
+    /// Réindexe une page : titre, texte, et texte lu (OCR) sur les images encore présentes dans la page.
+    private func reindex(pageId: String) {
+        guard let row = query("SELECT title, plain, content FROM pages WHERE id = ?", [pageId]).first else { return }
+        let content = row["content"] as? String ?? ""
+        let ocr = query("SELECT file, ocr FROM assets WHERE page_id = ? AND ocr != ''", [pageId])
+            .filter { content.contains($0["file"] as? String ?? "\u{0}") }
+            .compactMap { $0["ocr"] as? String }
+            .joined(separator: "\n")
+        run("DELETE FROM search WHERE page_id = ?", [pageId])
+        run("INSERT INTO search (page_id, title, body) VALUES (?, ?, ?)",
+            [pageId, row["title"] as? String ?? "", (row["plain"] as? String ?? "") + "\n" + ocr])
+    }
+
+    func search(_ text: String) -> [[String: Any]] {
+        let terms = text
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+            .map { "\"\($0)\"*" }
+        guard !terms.isEmpty else { return [] }
+        // \u{1} et \u{2} encadrent les mots trouvés ; l'interface les affiche en surbrillance.
+        return query("""
+            SELECT s.page_id AS id, p.title AS title, p.icon AS icon,
+                   snippet(search, 2, char(1), char(2), '…', 14) AS snippet
+            FROM search s JOIN pages p ON p.id = s.page_id
+            WHERE search MATCH ? AND p.deleted_at IS NULL
+            ORDER BY rank LIMIT 30
+            """, [terms.joined(separator: " ")])
+    }
+
+    // MARK: - SQLite
+
+    private func exec(_ sql: String) throws {
+        var error: UnsafeMutablePointer<CChar>?
+        if sqlite3_exec(db, sql, nil, nil, &error) != SQLITE_OK {
+            let message = error.map { String(cString: $0) } ?? "erreur inconnue"
+            sqlite3_free(error)
+            throw StoreError.sqlite(message)
+        }
+    }
+
+    private func prepare(_ sql: String, _ args: [Any?]) -> OpaquePointer? {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            Log.info("SQL invalide : \(String(cString: sqlite3_errmsg(db))) — \(sql)")
+            return nil
+        }
+        for (index, arg) in args.enumerated() {
+            let position = Int32(index + 1)
+            switch arg {
+            case let value as String: sqlite3_bind_text(stmt, position, value, -1, SQLITE_TRANSIENT)
+            case let value as Double: sqlite3_bind_double(stmt, position, value)
+            case let value as Int: sqlite3_bind_int64(stmt, position, Int64(value))
+            default: sqlite3_bind_null(stmt, position)
+            }
+        }
+        return stmt
+    }
+
+    @discardableResult
+    private func run(_ sql: String, _ args: [Any?] = []) -> Bool {
+        guard let stmt = prepare(sql, args) else { return false }
+        defer { sqlite3_finalize(stmt) }
+        let result = sqlite3_step(stmt)
+        if result != SQLITE_DONE && result != SQLITE_ROW {
+            Log.info("Échec SQL : \(String(cString: sqlite3_errmsg(db)))")
+            return false
+        }
+        return true
+    }
+
+    private func query(_ sql: String, _ args: [Any?] = []) -> [[String: Any]] {
+        guard let stmt = prepare(sql, args) else { return [] }
+        defer { sqlite3_finalize(stmt) }
+        var rows: [[String: Any]] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            var row: [String: Any] = [:]
+            for column in 0..<sqlite3_column_count(stmt) {
+                let name = String(cString: sqlite3_column_name(stmt, column))
+                switch sqlite3_column_type(stmt, column) {
+                case SQLITE_INTEGER: row[name] = Double(sqlite3_column_int64(stmt, column))
+                case SQLITE_FLOAT: row[name] = sqlite3_column_double(stmt, column)
+                case SQLITE_TEXT: row[name] = String(cString: sqlite3_column_text(stmt, column))
+                default: row[name] = NSNull()
+                }
+            }
+            rows.append(row)
+        }
+        return rows
+    }
+}
+
+enum StoreError: Error {
+    case sqlite(String)
+}
