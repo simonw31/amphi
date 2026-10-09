@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import PDFKit
 import UniformTypeIdentifiers
 import WebKit
 
@@ -61,6 +62,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         if let folder = ProcessInfo.processInfo.environment["AMPHI_SELFTEST"] {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.selfTest(URL(fileURLWithPath: folder)) }
         }
+        if ProcessInfo.processInfo.environment["AMPHI_SELFTEST_PASTE"] != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.pasteSelfTest() }
+        }
         // ⌃⌥Espace, depuis n'importe quelle app : recherche rapide dans Amphi.
         quickSearchHotKey = HotKey(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey)) { [weak self] in
             NSApp.activate(ignoringOtherApps: true)
@@ -103,6 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         webView.setValue(false, forKey: "drawsBackground")
         if #available(macOS 13.3, *) { webView.isInspectable = true }
         webView.quickLook = quickLook
+        webView.richPaste = { [weak self] in self?.handleRichPaste() ?? false }
         webView.onImage = { [weak self] image, isScan in self?.handleIncomingPhoto(image, isScan: isScan) }
 
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 820),
@@ -187,6 +192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         file.addItem(command("Nouvelle sous-page", "newSubpage", key: "n", modifiers: [.command, .shift]))
         file.addItem(command("Nouveau dossier", "newFolder", key: "n", modifiers: [.command, .option]))
         file.addItem(command("Importer des fichiers…", "importFiles", key: "i", modifiers: [.command, .shift]))
+        file.addItem(command("Importer comme page (PDF, Word, OneNote, Pages…)…", "importAsPage", key: "o", modifiers: [.command, .shift]))
         file.addItem(.separator())
         file.addItem(command("Palette de commandes…", "palette", key: "k"))
         file.addItem(command("Recherche rapide (web et notes)…", "quickSearch", key: " ", modifiers: [.command, .shift]))
@@ -465,10 +471,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     /// Enregistre l'image, puis lance la lecture du texte en arrière-plan pour la recherche.
-    private func saveImage(_ jpeg: Data, original: Data?, pageId: String?) -> String? {
+    private func saveImage(_ jpeg: Data, original: Data?, pageId: String?, ext: String = "jpg") -> String? {
         guard let store else { return nil }
         let id = UUID().uuidString.lowercased()
-        let file = "\(id).jpg"
+        let file = "\(id).\(ext)"
         do {
             try jpeg.write(to: store.assetsDirectory.appendingPathComponent(file))
             if let original {
@@ -579,6 +585,99 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
     }
 
+    // MARK: - Collage enrichi et import
+
+    /// Enregistre une image collée ou importée (PNG gardé tel quel, le reste en JPEG) et lance l'OCR.
+    func saveAsset(_ data: Data, ext: String, pageId: String?) -> String? {
+        if ext == "png" || data.starts(with: [0x89, 0x50, 0x4E, 0x47]) {
+            guard data.count < 25_000_000 else { return nil }
+            return saveImage(data, original: nil, pageId: pageId, ext: "png")
+        }
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceThumbnailMaxPixelSize: 2400,
+              ] as CFDictionary),
+              let result = ImageProcessor.prepare(image, straighten: false) else { return nil }
+        return saveImage(result.jpeg, original: nil, pageId: pageId)
+    }
+
+    private func handleRichPaste() -> Bool {
+        let pasteboard = NSPasteboard.general
+        guard PasteConverter.shouldIntercept(pasteboard) else { return false }
+        let pageId = currentPageId
+        guard let payload = PasteConverter.convert(pasteboard, save: { [weak self] data, ext in
+            self?.saveAsset(data, ext: ext, pageId: pageId)
+        }) else { return false }
+        Log.info("Collage converti (\(payload.source), \(payload.images) image(s), \(payload.html.count) caractères)")
+        let json = Bridge.json(payload.json)
+        webView.evaluateJavaScript("window.amphiPaste ? window.amphiPaste(\(json).v) : false") { [weak self] value, _ in
+            if (value as? Bool) != true { self?.webView.defaultPaste() }
+        }
+        return true
+    }
+
+    /// Choisit des documents et les convertit : PDF page par page, les autres en HTML ou Markdown.
+    func importDocuments(renderImages: String, ocr: Bool, completion: @escaping ([[String: Any]]) -> Void) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Importer"
+        panel.message = "PDF (diapos, polycopiés, export OneNote ou Pages), Word, RTF, ODT, HTML, Markdown"
+        panel.allowedContentTypes = ["pdf", "docx", "doc", "rtf", "rtfd", "odt", "html", "htm", "md", "markdown", "txt", "webarchive"]
+            .compactMap { UTType(filenameExtension: $0) }
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .OK else { return completion([]) }
+            let urls = panel.urls
+            let pageId = self.currentPageId
+            self.processingQueue.async {
+                let results = urls.enumerated().map { index, url in
+                    self.convertDocument(url, pageId: pageId, renderImages: renderImages, ocr: ocr, fileIndex: index + 1, files: urls.count, attach: true)
+                }
+                DispatchQueue.main.async { completion(results) }
+            }
+        }
+    }
+
+    /// Convertit un fichier déjà rangé dans un dossier (clic droit › Convertir en page).
+    func convertStoredFile(id: String, renderImages: String, ocr: Bool, completion: @escaping ([String: Any]) -> Void) {
+        guard let url = store?.fileURL(id: id) else { return completion([:]) }
+        let name = (store?.getFile(id: id)?["name"] as? String).map { ($0 as NSString).deletingPathExtension } ?? url.lastPathComponent
+        let pageId = currentPageId
+        processingQueue.async { [weak self] in
+            guard let self else { return }
+            var result = self.convertDocument(url, pageId: pageId, renderImages: renderImages, ocr: ocr, fileIndex: 1, files: 1, attach: false)
+            result["name"] = name
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+
+    /// Hors du fil principal : PDF page par page, Markdown tel quel, le reste en HTML.
+    private func convertDocument(_ url: URL, pageId: String?, renderImages: String, ocr: Bool, fileIndex: Int, files: Int,
+                                 attach: Bool) -> [String: Any] {
+        let name = url.deletingPathExtension().lastPathComponent
+        let ext = url.pathExtension.lowercased()
+        if ext == "pdf" {
+            let attached = attach ? DispatchQueue.main.sync { self.importFile(at: url, pageId: nil)?["id"] as? String } : nil
+            let first = PDFDocument(url: url)?.page(at: 0)?.bounds(for: .mediaBox)
+            let landscape = first.map { $0.width > $0.height } ?? false
+            let images = renderImages == "always" || (renderImages == "auto" && landscape)
+            let pages = DocumentImporter.pdfPages(url: url, renderImages: images, ocr: ocr, save: { data in
+                self.saveAsset(data, ext: "jpg", pageId: pageId)
+            }, progress: { done, total in
+                self.emit(["type": "importProgress", "file": name, "fileIndex": fileIndex, "files": files, "done": done, "total": total])
+            })
+            return ["name": name, "kind": "pdf", "pages": pages, "fileId": attached ?? NSNull()]
+        }
+        if ["md", "markdown", "txt"].contains(ext) {
+            return ["name": name, "kind": "markdown", "text": (try? String(contentsOf: url, encoding: .utf8)) ?? ""]
+        }
+        let html = DispatchQueue.main.sync {
+            DocumentImporter.html(url: url) { data, ext in self.saveAsset(data, ext: ext, pageId: pageId) }
+        }
+        return ["name": name, "kind": "html", "html": html ?? ""]
+    }
+
     // MARK: - Code et export
 
     func runCode(language: String, code: String, completion: @escaping ([String: Any]) -> Void) {
@@ -624,6 +723,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return completion(nil) }
             write(url)
+        }
+    }
+
+    /// Autotest du collage : page temporaire, presse-papiers façon Pages (RTFD + image), action paste: comme ⌘V.
+    private func pasteSelfTest() {
+        guard let store else { return }
+        let pasteboard = NSPasteboard.general
+        let saved = (pasteboard.pasteboardItems ?? []).map { item in
+            item.types.reduce(into: [NSPasteboard.PasteboardType: Data]()) { $0[$1] = item.data(forType: $1) }
+        }
+        let previous = currentPageId
+        let page = store.createPage(parentId: nil, title: "Test collage (temporaire)", icon: "🧪", content: "")
+        guard let pageId = page["id"] as? String else { return }
+        emit(["type": "openPage", "id": pageId])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self else { return }
+            self.window.makeFirstResponder(self.webView)
+            self.webView.evaluateJavaScript("document.querySelector('.bn-editor [contenteditable], .bn-editor')?.focus()")
+            let image = NSImage(size: NSSize(width: 120, height: 80), flipped: false) { rect in
+                NSColor.systemBlue.setFill(); rect.fill(); return true
+            }
+            let attachment = NSTextAttachment()
+            attachment.image = image
+            let text = NSMutableAttributedString(string: "Titre du cours\n", attributes: [.font: NSFont.boldSystemFont(ofSize: 24)])
+            text.append(NSAttributedString(string: "Texte avec du ", attributes: [.font: NSFont.systemFont(ofSize: 12)]))
+            text.append(NSAttributedString(string: "gras", attributes: [.font: NSFont.boldSystemFont(ofSize: 12)]))
+            text.append(NSAttributedString(string: ".\n", attributes: [.font: NSFont.systemFont(ofSize: 12)]))
+            text.append(NSAttributedString(attachment: attachment))
+            text.append(NSAttributedString(string: "\nFin.", attributes: [.font: NSFont.systemFont(ofSize: 12)]))
+            pasteboard.clearContents()
+            pasteboard.setData(text.rtfd(from: NSRange(location: 0, length: text.length), documentAttributes: [:]), forType: .rtfd)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                NSApp.sendAction(NSSelectorFromString("paste:"), to: nil, from: nil)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                    let content = store.getPage(id: pageId)?["content"] as? String ?? ""
+                    let types = (try? JSONSerialization.jsonObject(with: Data(content.utf8)) as? [[String: Any]])?.compactMap { $0["type"] as? String } ?? []
+                    Log.info("Autotest collage : blocs = \(types)")
+                    pasteboard.clearContents()
+                    for item in saved {
+                        let restored = NSPasteboardItem()
+                        for (type, data) in item { restored.setData(data, forType: type) }
+                        pasteboard.writeObjects([restored])
+                    }
+                    store.deletePage(id: pageId)
+                    if let previous { self.emit(["type": "openPage", "id": previous]) }
+                }
+            }
         }
     }
 

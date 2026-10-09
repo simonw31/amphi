@@ -45,6 +45,24 @@ import { enrichBlocks } from "./richMarkdown";
 import { useGhost } from "./Ghost";
 import { CodeRunner, blockMenuItems, normalizeLanguage, type RunResult } from "./BlockTools";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
+import { htmlToBlocks } from "./importer";
+
+/** Collage enrichi envoyé par l'app Mac : l'éditeur qui a le curseur le prend. */
+type PasteTarget = { contains(node: Node | null): boolean; paste(payload: { html: string; images: number; source: string }): void };
+const pasteTargets = new Set<PasteTarget>();
+(window as any).amphiPaste = (payload: { html: string; images: number; source: string }) => {
+  const focus = document.activeElement;
+  const anchor = window.getSelection()?.anchorNode ?? null;
+  for (const target of pasteTargets) {
+    if (target.contains(focus) || target.contains(anchor)) {
+      // Le titre de la page est un champ texte : on laisse le collage normal.
+      if (focus instanceof HTMLTextAreaElement || focus instanceof HTMLInputElement) return false;
+      target.paste(payload);
+      return true;
+    }
+  }
+  return false;
+};
 import {
   BLOCK_ACTIONS,
   blockPrompt,
@@ -77,6 +95,8 @@ export type EditorHandle = {
   blockToChart(): void;
   /** Corrige (fix) ou met en forme (format) la sélection, sinon toute la page, par morceaux. */
   rework(kind: "fix" | "format"): number;
+  /** Toutes les images de la page : texte à la place (replace), texte sous l'image (keep) ou texte brut local (raw). */
+  transcribeAll(mode: "replace" | "keep" | "raw"): number;
   acceptAll(): number;
   /** HTML rendu de la page, pour l'export. */
   element(): HTMLElement | null;
@@ -91,7 +111,7 @@ type Props = {
   header?: ReactNode;
   onMetaChange(id: string, title: string, icon: string): void;
   onSaving(state: "saving" | "saved"): void;
-  onToast(message: string): void;
+  onToast(message: string, action?: { label: string; run(): void }): void;
   /** Page racine du cours, pour la prédiction du mot suivant. */
   courseRootId?: string;
   prediction?: boolean;
@@ -558,6 +578,46 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     });
   };
 
+  const transcribeAll = (mode: "replace" | "keep" | "raw") => {
+    const images = allBlocks(editor.document).filter((b) => b.type === "image" && b.props?.url);
+    for (const image of images) {
+      if (mode === "raw") void transcribeRaw(image.id);
+      else runAI([image.id], mode === "replace" ? TRANSCRIBE_ACTION : SLIDE_ACTION, "");
+    }
+    return images.length;
+  };
+
+  useEffect(() => {
+    const target: PasteTarget = {
+      contains: (node) => Boolean(node && containerRef.current?.querySelector(".bn-editor")?.contains(node)),
+      paste: ({ html, images, source }) => {
+        const blocks = htmlToBlocks(html);
+        if (!blocks.length) return onToast("Rien à coller.");
+        const current = editor.getTextCursorPosition().block as any;
+        const inserted = isEmptyBlock(current) ? editor.replaceBlocks([current], blocks).insertedBlocks : editor.insertBlocks(blocks, current, "after");
+        const last = inserted[inserted.length - 1];
+        if (last) editor.setTextCursorPosition(last, "end");
+        const imageIds = allBlocks(inserted).filter((b) => b.type === "image").map((b) => b.id);
+        if (!images && !imageIds.length) return;
+        const label = source === "rtf" ? "Pages" : source === "webarchive" || source === "html" ? "le document" : "le presse-papiers";
+        if (getAutoTranscribe()) {
+          imageIds.forEach((id) => runAI([id], TRANSCRIBE_ACTION, ""));
+          onToast(`${imageIds.length} image${imageIds.length > 1 ? "s" : ""} collée${imageIds.length > 1 ? "s" : ""}, transcription en cours`);
+        } else {
+          onToast(`${imageIds.length} image${imageIds.length > 1 ? "s" : ""} collée${imageIds.length > 1 ? "s" : ""} depuis ${label}`, {
+            label: "Ajouter le texte de chaque image",
+            run: () => imageIds.forEach((id) => runAI([id], SLIDE_ACTION, "")),
+          });
+        }
+      },
+    };
+    pasteTargets.add(target);
+    return () => {
+      pasteTargets.delete(target);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editor]);
+
   // --- Prédiction du mot suivant --------------------------------------------
   const containerRef = useRef<HTMLDivElement | null>(null);
   containerRef.current = container;
@@ -632,6 +692,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     },
     rework,
     acceptAll,
+    transcribeAll,
     element: () => container?.querySelector(".bn-editor") as HTMLElement | null,
     title: () => latest.current.title,
     insertMarkdown: (markdown: string) => {

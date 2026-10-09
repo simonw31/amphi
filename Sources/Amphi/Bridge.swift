@@ -165,6 +165,16 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             result = true
         case "cardStats":
             result = store.cardStats()
+        case "importDocuments":
+            app.importDocuments(renderImages: string("images") ?? "auto", ocr: params["ocr"] as? Bool ?? true) { results in
+                replyHandler(Self.json(results), nil)
+            }
+            return
+        case "convertFile":
+            app.convertStoredFile(id: string("id") ?? "", renderImages: string("images") ?? "auto", ocr: params["ocr"] as? Bool ?? true) {
+                replyHandler(Self.json($0), nil)
+            }
+            return
         case "runCode":
             app.runCode(language: string("language") ?? "python", code: string("code") ?? "") { output in
                 replyHandler(Self.json(output), nil)

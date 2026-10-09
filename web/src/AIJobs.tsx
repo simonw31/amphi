@@ -138,23 +138,23 @@ export function AIJobsLayer({
             className={`ai-halo ${job.status} engine-${job.engine}`}
             style={{ top: box.top - 4, left: box.left - 10, width: box.width + 20, height: box.height + 8 }}
           >
-            {job.status === "running" && <div className="ai-ring" aria-hidden />}
+            {(job.status === "running" || job.status === "queued") && <div className={`ai-ring${job.status === "queued" ? " queued" : ""}`} aria-hidden />}
           </div>
         );
         const cardTop = box ? box.top + box.height + 10 : 0;
         return (
           <Fragment key={job.id}>
             {halo}
-            {job.status === "running" && box && (
+            {(job.status === "running" || job.status === "queued") && box && (
               <div className={`ai-chip engine-${job.engine}`} style={{ top: box.top - 15, left: box.left + box.width + 6 }}>
                 <span className="ai-chip-dot" />
-                {ENGINE_LABEL[job.engine]} · {job.label.length > 28 ? `${job.label.slice(0, 28)}…` : job.label} · {seconds} s
+                {ENGINE_LABEL[job.engine]} · {job.label.length > 28 ? `${job.label.slice(0, 28)}…` : job.label} · {job.status === "queued" ? "en attente" : `${seconds} s`}
                 <button onClick={() => cancelJob(job.id)} aria-label="Annuler" title="Annuler">
                   <X size={11} />
                 </button>
               </div>
             )}
-            {job.status !== "running" && (
+            {(job.status === "done" || job.status === "error") && (
               <div
                 className={`ai-card ${job.status} engine-${job.engine}${box ? "" : " floating"}`}
                 style={box ? { top: cardTop, left: box.left - 10, width: Math.max(340, box.width + 20) } : undefined}

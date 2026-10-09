@@ -53,6 +53,23 @@ final class EditorWebView: WKWebView, NSServicesMenuRequestor {
         return nsImage.cgImage(forProposedRect: &rect, context: nil, hints: nil)
     }
 
+    /// Collage enrichi (OneNote, Pages, Word…) : renvoie vrai si Amphi s'en charge.
+    var richPaste: (() -> Bool)?
+
+    // WKWebView implémente paste: en Objective-C sans l'exposer à Swift : on le remplace au même sélecteur.
+    @objc(paste:) func amphiPaste(_ sender: Any?) {
+        if richPaste?() == true { return }
+        defaultPaste(sender)
+    }
+
+    /// Collage normal de WebKit, quand l'interface n'a pas pris le contenu enrichi.
+    func defaultPaste(_ sender: Any? = nil) {
+        typealias PasteFunction = @convention(c) (AnyObject, Selector, Any?) -> Void
+        let selector = NSSelectorFromString("paste:")
+        guard let implementation = class_getMethodImplementation(WKWebView.self, selector) else { return }
+        unsafeBitCast(implementation, to: PasteFunction.self)(self, selector, sender)
+    }
+
     // Quick Look : la WebView pilote le panneau d'aperçu quand elle a le focus.
     var quickLook: QuickLookController?
 

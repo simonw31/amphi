@@ -226,7 +226,7 @@ export type Job = {
   label: string;
   engine: Engine;
   startedAt: number;
-  status: "running" | "done" | "error";
+  status: "queued" | "running" | "done" | "error";
   result?: string;
   error?: string;
   code?: string;
@@ -262,6 +262,31 @@ export function updateJob(id: string, patch: Partial<Job>) {
 
 export function removeJob(id: string) {
   publish(jobs.filter((j) => j.id !== id));
+  pump();
+}
+
+/** Au plus 3 agents en même temps ; les autres attendent leur tour. */
+const MAX_RUNNING = 3;
+
+function launch(job: Job) {
+  call("runAgent", { id: job.id, engine: job.engine, ...job.request }).catch((error) => {
+    updateJob(job.id, { status: "error", error: String(error) });
+    waiting.get(job.id)?.reject(new Error(String(error)));
+    waiting.delete(job.id);
+    pump();
+  });
+}
+
+function pump() {
+  let running = jobs.filter((j) => j.status === "running").length;
+  for (const job of jobs) {
+    if (running >= MAX_RUNNING) break;
+    if (job.status !== "queued") continue;
+    running += 1;
+    jobs = jobs.map((j) => (j.id === job.id ? { ...j, status: "running", startedAt: Date.now() } : j));
+    launch(job);
+  }
+  listeners.forEach((l) => l());
 }
 
 /** Lance l'agent. La promesse renvoie le texte produit ; la tâche reste visible jusqu'à ce qu'on la traite. */
@@ -274,14 +299,10 @@ export function startJob(job: Omit<Job, "id" | "startedAt" | "status">): { id: s
       else removeJob(old.id);
     }
   }
-  publish([...jobs, { ...job, id, startedAt: Date.now(), status: "running" }]);
   const done = new Promise<string>((resolve, reject) => waiting.set(id, { resolve, reject }));
   done.catch(() => undefined);
-  call("runAgent", { id, engine: job.engine, ...job.request }).catch((error) => {
-    updateJob(id, { status: "error", error: String(error) });
-    waiting.get(id)?.reject(new Error(String(error)));
-    waiting.delete(id);
-  });
+  publish([...jobs, { ...job, id, startedAt: Date.now(), status: "queued" }]);
+  pump();
   return { id, done };
 }
 
@@ -292,7 +313,7 @@ export function retryJob(job: Job, engine: Engine = job.engine) {
 }
 
 export function cancelJob(id: string) {
-  call("cancelAgent", { id });
+  if (jobs.find((j) => j.id === id)?.status === "running") call("cancelAgent", { id });
   removeJob(id);
   waiting.get(id)?.reject(new Error("Annulé."));
   waiting.delete(id);
@@ -310,6 +331,7 @@ onNative((event: any) => {
     if (job && event.code !== "cancelled") updateJob(event.id, { status: "error", error: event.error, code: event.code });
     pending?.reject(new Error(event.error));
   }
+  pump();
 });
 
 // ---------------------------------------------------------------------------

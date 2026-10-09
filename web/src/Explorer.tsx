@@ -66,6 +66,7 @@ export function Explorer({
   onReveal,
   onOpenExternal,
   onFileTask,
+  onConvert,
 }: {
   folder: PageMeta;
   pages: PageMeta[];
@@ -82,6 +83,7 @@ export function Explorer({
   onReveal(file: FileMeta): void;
   onOpenExternal(file: FileMeta): void;
   onFileTask(file: FileMeta, task: PageTask | "notes"): void;
+  onConvert?(file: FileMeta): void;
 }) {
   const [layout, setLayout] = useState<Layout>(() => readPref("amphi-explorer-layout", "grid"));
   const [sort, setSort] = useState<Sort>(() => readPref("amphi-explorer-sort", "name"));
@@ -159,6 +161,9 @@ export function Explorer({
         { label: "Ouvrir avec l'app par défaut", icon: <ExternalLink size={15} />, run: () => onOpenExternal(item.file) },
         { label: "Afficher dans le Finder", icon: <Search size={15} />, run: () => onReveal(item.file) },
       );
+      if (onConvert && !many && ["pdf", "docx", "doc", "rtf", "rtfd", "odt", "html", "htm", "md", "txt"].includes(item.file.ext.toLowerCase())) {
+        list.push("separator", { label: "Convertir en page Amphi", icon: <FilePlus2 size={15} />, run: () => onConvert(item.file) });
+      }
       if (hasText(item.file.ext) && !many) {
         list.push(
           "separator",

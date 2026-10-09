@@ -20,6 +20,9 @@ App Mac perso de prise de notes de cours, façon Notion. Prototype v0.1.
 - **Export** PDF, Word, Word dans OneDrive, Google Docs (copie + docs.new), Markdown.
 - **Accueil** à widgets (tâches du jour, révisions, examens, minuteur, note rapide…) et **Réglages** (⌘,) : couleur, police, taille, largeur.
 - **Tâches** : création depuis la vue Tâches, l'accueil ou la palette (« Créer la tâche … »).
+- **Collage enrichi** depuis OneNote, Pages, Word, Google Docs, Safari… : titres, gras, italique, listes (y compris celles de Word), tableaux, liens et toutes les images sont gardés. Pages pleines de photos de diapos : un toast propose d'ajouter le texte de chaque image.
+- **Importer comme page** (⇧⌘O) : PDF (diapos → une image + son texte par page ; polycopiés → texte ; scans → OCR), Word, RTF, ODT, HTML, Markdown. Clic droit sur un PDF rangé › Convertir en page Amphi.
+- Agents IA limités à 3 en parallèle (les autres attendent leur tour).
 - Sauvegarde automatique, historique (instantané toutes les 10 min), suppression douce.
 - Mode clair/sombre selon macOS, mode amphi plein cadre.
 
@@ -84,4 +87,5 @@ Journal de diagnostic : `~/Library/Logs/Amphi.log`.
 - Interface : `web/` (React + BlockNote + Vite). `npm --prefix web run dev` l'ouvre dans un navigateur avec des données de démonstration (une photo de diapo factice remplace l'iPhone).
 - App : `Sources/Amphi/` (Swift, AppKit + WKWebView, SQLite, Vision). `swift build`.
 - Interface en direct dans l'app : `AMPHI_DEV_URL=http://localhost:5173 .build/debug/Amphi`.
+- Autotests natifs : `open --env AMPHI_SELFTEST=<dossier> ~/Applications/Amphi.app` (Python, R, PDF, Word) et `AMPHI_SELFTEST_PASTE=1` (collage façon Pages, sur une page temporaire, presse-papiers restauré). Le journal indique les types du presse-papiers à chaque collage enrichi.
 - Diagnostic du menu iPhone : `open --env AMPHI_DEBUG_PHOTO_MENU=1 ~/Applications/Amphi.app`, puis lire le journal.

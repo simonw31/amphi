@@ -47,6 +47,8 @@ import { Home } from "./Home";
 import { QuickSearch } from "./QuickSearch";
 import { applySettings, DEFAULT_SETTINGS, loadSettings, Settings, type UiSettings } from "./Settings";
 import { exportPage, type ExportFormat } from "./exporter";
+import { ImportDialog, type ImportOptions } from "./ImportDialog";
+import { resultToBlocks, type ImportResult } from "./importer";
 
 type UiState = { currentId: string | null; expanded: string[]; sidebar: boolean };
 type View = "page" | "tasks" | "review" | "file" | "home";
@@ -190,6 +192,7 @@ export function App() {
   const [quickSearch, setQuickSearch] = useState<{ initial?: string } | null>(null);
   const [settings, setSettings] = useState<UiSettings>(DEFAULT_SETTINGS);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [importing, setImporting] = useState(false);
   const sideEditorRef = useRef<EditorHandle>(null);
   const [view, setView] = useState<View>("page");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -614,6 +617,41 @@ export function App() {
     if (page) setSide({ kind: "page", page });
   }, [flash]);
 
+  /** Crée une page par document importé (sous la page ouverte) et ouvre la première. */
+  const importResults = useCallback(
+    async (results: ImportResult[], options: Pick<ImportOptions, "format">, parentId: string | null) => {
+      let first: string | null = null;
+      for (const result of results) {
+        const blocks = resultToBlocks(result);
+        const page = await call<Page>("createPage", {
+          parentId,
+          title: result.name,
+          icon: result.kind === "pdf" ? "📑" : "📄",
+          content: JSON.stringify(blocks),
+        });
+        if (result.kind === "pdf" && result.fileId) await call("moveFile", { id: result.fileId, pageId: page.id });
+        first ??= page.id;
+      }
+      if (parentId) setExpanded((set) => new Set(set).add(parentId));
+      await refresh();
+      if (!first) return;
+      await open(first);
+      flash(`${results.length} document${results.length > 1 ? "s" : ""} importé${results.length > 1 ? "s" : ""}`);
+      if (options.format) window.setTimeout(() => editorRef.current?.rework("format"), 900);
+    },
+    [refresh, open, flash],
+  );
+
+  const convertFile = useCallback(
+    async (file: FileMeta) => {
+      flash(`Conversion de « ${file.name} »…`);
+      const result = await call<ImportResult>("convertFile", { id: file.id, images: "auto", ocr: true });
+      if (!result?.name) return flash("Ce fichier ne peut pas être converti.");
+      await importResults([result], { format: false }, file.pageId ?? currentRef.current?.id ?? null);
+    },
+    [flash, importResults],
+  );
+
   const doExport = useCallback(
     async (format: ExportFormat) => {
       const editor = editorRef.current;
@@ -678,6 +716,19 @@ export function App() {
       tasks: () => setView((v) => (v === "tasks" ? "page" : "tasks")),
       openQuiz: openLatestQuiz,
       quickSearch: () => setQuickSearch({}),
+      importAsPage: () => setImporting(true),
+      transcribeAllReplace: () => {
+        const n = editorRef.current?.transcribeAll("replace") ?? 0;
+        flash(n ? `${n} image${n > 1 ? "s" : ""} confiée${n > 1 ? "s" : ""} à ${ENGINE_LABEL[currentEngine()]}` : "Aucune image dans cette page.");
+      },
+      transcribeAllKeep: () => {
+        const n = editorRef.current?.transcribeAll("keep") ?? 0;
+        flash(n ? `Texte ajouté sous ${n} image${n > 1 ? "s" : ""} (en cours)` : "Aucune image dans cette page.");
+      },
+      transcribeAllRaw: () => {
+        const n = editorRef.current?.transcribeAll("raw") ?? 0;
+        if (!n) flash("Aucune image dans cette page.");
+      },
       newTask: () => setView("tasks"),
       openSide: () => {
         setPaletteMode("side");
@@ -704,6 +755,10 @@ export function App() {
         if (event.type === "command") commands[event.name]?.();
         if (event.type === "agentStatus") setAgentStatus(event.status);
         if (event.type === "openFile") void showFile(event.id);
+        if (event.type === "openPage") {
+          await refresh();
+          await open(event.id);
+        }
         if (event.type === "photoIncoming") flash("Photo reçue, préparation…");
         if (event.type === "insertImage") {
           if (!currentRef.current) await create(null);
@@ -775,6 +830,10 @@ export function App() {
 
   const actions: PaletteAction[] = [
     { id: "quick", label: "Recherche rapide (web et notes)", hint: "⇧⌘Espace", run: commands.quickSearch },
+    { id: "importpage", label: "Importer comme page (PDF, Word, OneNote, Pages…)", hint: "⇧⌘O", run: commands.importAsPage },
+    { id: "allkeep", label: "Ajouter le texte sous chaque image de la page (IA)", run: commands.transcribeAllKeep },
+    { id: "allreplace", label: "Remplacer chaque image de la page par son texte (IA)", run: commands.transcribeAllReplace },
+    { id: "allraw", label: "Texte brut de toutes les images (instantané)", run: commands.transcribeAllRaw },
     { id: "home", label: "Accueil", hint: "⇧⌘H", run: () => setView("home") },
     { id: "newtask", label: "Nouvelle tâche", hint: "⌥⌘T", run: commands.newTask },
     { id: "fix", label: "Corriger les fautes de la page (IA)", hint: "⌥⌘K", run: commands.fixPage },
@@ -817,7 +876,7 @@ export function App() {
 
   const showSidebar = sidebar && !focusMode;
   const currentPageJobs = pageJobs.filter((j) => j.pageId === current?.id);
-  const covered = palette || pageMenu || Boolean(playing) || Boolean(renaming) || Boolean(quickSearch) || settingsOpen;
+  const covered = palette || pageMenu || Boolean(playing) || Boolean(renaming) || Boolean(quickSearch) || settingsOpen || importing;
 
   const attachments =
     files.length > 0 && !isFolderView ? (
@@ -1063,6 +1122,7 @@ export function App() {
                     onReveal={(f) => call("revealFile", { id: f.id })}
                     onOpenExternal={(f) => call("openFile", { id: f.id })}
                     onFileTask={(f, task) => void runFileTask(f, task)}
+                    onConvert={(f) => void convertFile(f)}
                   />
                 </div>
               ) : (
@@ -1187,6 +1247,15 @@ export function App() {
           onOpenPage={(id) => void open(id)}
           onOpenFile={(id) => void showFile(id)}
           onInsert={view === "page" && editorRef.current ? (md) => editorRef.current?.insertMarkdown(md) : undefined}
+        />
+      )}
+      {importing && (
+        <ImportDialog
+          onClose={() => setImporting(false)}
+          onDone={(results, options) => {
+            setImporting(false);
+            void importResults(results, options, currentRef.current?.id ?? null);
+          }}
         />
       )}
       {settingsOpen && (
