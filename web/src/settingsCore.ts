@@ -1,6 +1,8 @@
 import { call } from "./bridge";
 
 export type UiSettings = {
+  /** Version du format : la v2 passe l'accent par défaut au noir et blanc. */
+  v?: number;
   accent: string;
   font: "system" | "serif" | "rounded" | "mono";
   size: number;
@@ -9,9 +11,10 @@ export type UiSettings = {
   openHome: boolean;
 };
 
-export const DEFAULT_SETTINGS: UiSettings = { accent: "blue", font: "system", size: 16, width: "normal", prediction: "amphi", openHome: false };
+export const DEFAULT_SETTINGS: UiSettings = { v: 2, accent: "mono", font: "system", size: 16, width: "normal", prediction: "amphi", openHome: false };
 
-export const ACCENTS: Record<string, { light: string; dark: string; label: string }> = {
+export const ACCENTS: Record<string, { light: string; dark: string; label: string; ink?: { light: string; dark: string } }> = {
+  mono: { light: "#111112", dark: "#f2f2f3", label: "Noir et blanc", ink: { light: "#ffffff", dark: "#0b0b0c" } },
   blue: { light: "#2f7cf6", dark: "#3d8bff", label: "Bleu" },
   violet: { light: "#7c5cff", dark: "#9d85ff", label: "Violet" },
   pink: { light: "#d6409f", dark: "#e85fb2", label: "Rose" },
@@ -37,9 +40,10 @@ export const WIDTHS: Record<UiSettings["width"], { px: string; label: string }> 
 export function applySettings(s: UiSettings) {
   const root = document.documentElement;
   const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-  const accent = ACCENTS[s.accent] ?? ACCENTS.blue;
+  const accent = ACCENTS[s.accent] ?? ACCENTS.mono;
   root.style.setProperty("--accent", dark ? accent.dark : accent.light);
-  root.style.setProperty("--accent-soft", `color-mix(in srgb, ${dark ? accent.dark : accent.light} ${dark ? 20 : 12}%, transparent)`);
+  root.style.setProperty("--accent-text", accent.ink ? (dark ? accent.ink.dark : accent.ink.light) : "#ffffff");
+  root.style.setProperty("--accent-soft", `color-mix(in srgb, ${dark ? accent.dark : accent.light} ${accent.ink ? 10 : dark ? 20 : 12}%, transparent)`);
   root.style.setProperty("--editor-font", FONTS[s.font].css);
   root.style.setProperty("--editor-size", `${s.size}px`);
   root.style.setProperty("--page-width", WIDTHS[s.width].px);
@@ -47,7 +51,10 @@ export function applySettings(s: UiSettings) {
 
 export async function loadSettings(): Promise<UiSettings> {
   try {
-    return { ...DEFAULT_SETTINGS, ...JSON.parse((await call<string | null>("getPref", { key: "ui.settings" })) ?? "{}") };
+    const stored = JSON.parse((await call<string | null>("getPref", { key: "ui.settings" })) ?? "{}");
+    // Réglages d'avant la v2 : l'accent bleu n'était qu'un défaut, on passe au noir et blanc.
+    if (!stored.v) delete stored.accent;
+    return { ...DEFAULT_SETTINGS, ...stored, v: 2 };
   } catch {
     return DEFAULT_SETTINGS;
   }

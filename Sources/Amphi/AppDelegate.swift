@@ -151,23 +151,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         window.minSize = NSSize(width: 640, height: 420)
         window.backgroundColor = NSColor(name: nil) { appearance in
             appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                ? NSColor(white: 0.098, alpha: 1) : .white
+                ? NSColor(srgbRed: 0.024, green: 0.024, blue: 0.027, alpha: 1) : NSColor(srgbRed: 0.96, green: 0.96, blue: 0.953, alpha: 1)
         }
 
         let container = NSView()
-        // Fond translucide de macOS sous la barre latérale (l'interface laisse cette zone transparente).
-        let vibrancy = NSVisualEffectView()
-        vibrancy.material = .sidebar
-        vibrancy.blendingMode = .behindWindow
-        vibrancy.state = .followsWindowActiveState
-        vibrancy.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(vibrancy)
-        NSLayoutConstraint.activate([
-            vibrancy.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            vibrancy.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            vibrancy.topAnchor.constraint(equalTo: container.topAnchor),
-            vibrancy.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-        ])
         webView.translatesAutoresizingMaskIntoConstraints = false
         let strip = DragStripView()
         strip.translatesAutoresizingMaskIntoConstraints = false

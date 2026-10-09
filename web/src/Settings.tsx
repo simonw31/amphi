@@ -41,7 +41,7 @@ export function Settings({ value, onChange, onClose }: { value: UiSettings; onCh
                 <button
                   key={id}
                   className={`swatch${value.accent === id ? " on" : ""}`}
-                  style={{ background: a.light }}
+                  style={{ background: a.ink ? `linear-gradient(135deg, ${a.light} 50%, ${a.dark} 50%)` : a.light }}
                   onClick={() => set("accent", id)}
                   title={a.label}
                   aria-label={a.label}

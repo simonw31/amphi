@@ -13,18 +13,21 @@
   --active: rgba(15, 15, 10, 0.075);
   --border: rgba(15, 15, 10, 0.09);
   --border-strong: rgba(15, 15, 10, 0.14);
-  --accent: #2f7cf6;
+  --bg-elev-2: #f7f7f5;
+  --accent: #111112;
   --accent-text: #ffffff;
-  --accent-soft: rgba(47, 124, 246, 0.12);
-  --ai: #7c5cff;
-  --ai-soft: rgba(124, 92, 255, 0.1);
+  --accent-soft: rgba(15, 15, 10, 0.08);
+  --ai: #1f1f1d;
+  --ai-soft: rgba(15, 15, 10, 0.06);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --spring: cubic-bezier(0.34, 1.4, 0.64, 1);
   --claude: #d97757;
   --codex: #10a37f;
   --danger: #e5484d;
   --success: #1f9d55;
   --warning: #e8a33d;
   --mark: rgba(255, 212, 0, 0.45);
-  --folder: #4a9cf5;
+  --folder: #8a8985;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06);
   --shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 4px 10px rgba(0, 0, 0, 0.08), 0 12px 32px rgba(0, 0, 0, 0.12);
   --radius-sm: 6px;
@@ -48,23 +51,26 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #1d1d1f;
-    --bg-elev: #2a2a2d;
-    --sidebar-bg: #232325;
-    --text: rgba(255, 255, 255, 0.9);
-    --text-soft: rgba(255, 255, 255, 0.58);
-    --text-faint: rgba(255, 255, 255, 0.34);
-    --hover: rgba(255, 255, 255, 0.06);
-    --active: rgba(255, 255, 255, 0.1);
-    --border: rgba(255, 255, 255, 0.09);
-    --border-strong: rgba(255, 255, 255, 0.16);
-    --accent: #3d8bff;
-    --accent-soft: rgba(61, 139, 255, 0.2);
-    --ai: #9d85ff;
-    --ai-soft: rgba(157, 133, 255, 0.14);
+    /* Noir profond façon Linear : la hiérarchie vient de l'opacité du blanc, pas de la couleur. */
+    --bg: #0b0b0c;
+    --bg-elev: #141415;
+    --bg-elev-2: #1b1b1d;
+    --sidebar-bg: #060607;
+    --text: #ededee;
+    --text-soft: rgba(255, 255, 255, 0.56);
+    --text-faint: rgba(255, 255, 255, 0.32);
+    --hover: rgba(255, 255, 255, 0.045);
+    --active: rgba(255, 255, 255, 0.08);
+    --border: rgba(255, 255, 255, 0.07);
+    --border-strong: rgba(255, 255, 255, 0.12);
+    --accent: #f2f2f3;
+    --accent-text: #0b0b0c;
+    --accent-soft: rgba(255, 255, 255, 0.1);
+    --ai: #e8e8ea;
+    --ai-soft: rgba(255, 255, 255, 0.07);
     --mark: rgba(255, 200, 0, 0.3);
-    --folder: #5aa8ff;
-    --shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 4px 12px rgba(0, 0, 0, 0.35), 0 14px 36px rgba(0, 0, 0, 0.5);
+    --folder: #a0a0a6;
+    --shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 8px 24px rgba(0, 0, 0, 0.6), 0 24px 60px rgba(0, 0, 0, 0.55);
     color-scheme: dark;
 
     --series-1: #3987e5;
@@ -103,10 +109,6 @@ body {
   cursor: default;
 }
 
-/* Dans l'app Mac, la barre latérale laisse voir le fond translucide de macOS. */
-html.native body {
-  background: transparent;
-}
 
 button {
   font: inherit;
@@ -253,7 +255,7 @@ svg {
   padding: 0 8px;
 }
 
-html:not(.native) .sidebar {
+.sidebar {
   background: var(--sidebar-bg);
 }
 
