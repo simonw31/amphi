@@ -71,6 +71,7 @@ import {
   cleanMarkdown,
   currentEngine,
   getAutoTranscribe,
+  ENGINE_LABEL,
   getJobs,
   parseJsonReply,
   removeJob,
@@ -428,15 +429,26 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     });
   };
 
+  /** Blocs sélectionnés (⌘A compris), sans doublon parent/enfant ; null s'il n'y a qu'un curseur. */
+  const selectedBlocks = (): any[] | null => {
+    const state = editor.prosemirrorState;
+    const { from, to } = state.selection;
+    if (to - from > 0 && from <= 3 && to >= state.doc.content.size - 3) return editor.document as any[];
+    const selected = editor.getSelection()?.blocks as any[] | undefined;
+    if (!selected?.length) return null;
+    const nested = new Set(selected.flatMap((b) => allBlocks(b.children ?? []).map((c) => c.id)));
+    return selected.filter((b) => !nested.has(b.id));
+  };
+
   const openAI = (opts: { blockIds?: string[]; action?: AIAction; customOnly?: boolean } = {}) => {
     let ids = opts.blockIds;
     if (!ids) {
-      const selected = editor.getSelection()?.blocks;
+      const selected = selectedBlocks();
       ids = selected?.length ? selected.map((b) => b.id) : [editor.getTextCursorPosition().block.id];
     }
     const blocks = ids.map((id) => editor.getBlock(id)).filter(Boolean) as any[];
     if (!blocks.length) return;
-    if (opts.action) return runAI(ids, opts.action, "");
+    if (opts.action) return runOnSelection(blocks, opts.action, "");
     setAiTarget({
       blockIds: ids,
       rect: blockRect(ids),
@@ -497,11 +509,12 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     return Boolean(job);
   };
 
-  /** Découpe la sélection (ou la page) en morceaux de blocs de texte, confiés chacun à un agent. */
-  const TEXT_TYPES = new Set(["paragraph", "heading", "bulletListItem", "numberedListItem", "checkListItem", "quote", "toggleListItem"]);
-  const rework = (kind: "fix" | "format") => {
-    const selected = editor.getSelection()?.blocks;
-    const source: any[] = selected?.length ? selected : editor.document;
+  /**
+   * Découpe une grande sélection en sections (on coupe aux titres), confiées chacune à un agent :
+   * plus rapide qu'un seul gros envoi, et chaque section reste cohérente. Images, graphiques, schémas restent en place.
+   */
+  const CHUNKABLE = new Set(["paragraph", "heading", "bulletListItem", "numberedListItem", "checkListItem", "quote", "toggleListItem", "table", "codeBlock"]);
+  const chunkBlocks = (source: any[]) => {
     const chunks: string[][] = [];
     let current: string[] = [];
     let size = 0;
@@ -511,18 +524,37 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
       size = 0;
     };
     for (const block of source) {
-      const text = blocksToText([block]);
-      if (!TEXT_TYPES.has(block.type)) {
+      if (!CHUNKABLE.has(block.type)) {
         flush();
         continue;
       }
+      const text = blocksToText([block]);
       if (!text.trim() && !current.length) continue;
+      const bigHeading = block.type === "heading" && (block.props?.level ?? 1) <= 2;
+      const boldTitle = block.type === "paragraph" && Array.isArray(block.content) && block.content.length && block.content.every((c: any) => c.styles?.bold) && text.length < 90;
+      if ((bigHeading && size > 1200) || ((block.type === "heading" || boldTitle) && size > 3000) || size > 6000) flush();
       current.push(block.id);
       size += text.length;
-      if (current.length >= 25 || size > 3500) flush();
     }
     flush();
+    return chunks;
+  };
+
+  /** Lance une action sur des blocs : directement si c'est court, par sections si c'est long. */
+  const runOnSelection = (blocks: any[], action: AIAction, custom: string) => {
+    const big = blocks.length > 12 || blocksToText(blocks).length > 4000;
+    const chunkable = !["write", "structured", "slide", "transcribe", "chart"].includes(action.id);
+    if (!big || !chunkable) return runAI(blocks.map((b) => b.id), action, custom), 1;
+    const chunks = chunkBlocks(blocks);
+    chunks.forEach((ids) => runAI(ids, action, custom));
+    onToast(`${action.id === "custom" ? custom : action.label} : ${chunks.length} sections confiées à ${ENGINE_LABEL[currentEngine()]} — ⇧⌘↵ pour tout accepter`);
+    return chunks.length;
+  };
+
+  const rework = (kind: "fix" | "format") => {
+    const source = selectedBlocks() ?? (editor.document as any[]);
     const action = kind === "fix" ? BLOCK_ACTIONS.find((a) => a.id === "fix")! : FORMAT_ACTION;
+    const chunks = chunkBlocks(source);
     chunks.forEach((ids) => runAI(ids, action, ""));
     return chunks.length;
   };
@@ -937,7 +969,8 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
           onRun={(action, custom) => {
             const target = aiTarget;
             setAiTarget(null);
-            runAI(target.blockIds, action, custom);
+            const blocks = target.blockIds.map((id) => editor.getBlock(id)).filter(Boolean) as any[];
+            runOnSelection(blocks, action, custom);
             editor.focus();
           }}
         />

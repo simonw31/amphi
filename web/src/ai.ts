@@ -75,12 +75,17 @@ export const CHART_ACTION: AIAction = {
 
 export const FORMAT_ACTION: AIAction = {
   id: "format",
-  label: "Mettre en forme",
+  label: "Mettre en forme joliment",
   icon: "✦",
   instruction:
-    "Ces notes ont été prises vite, en cours. Mets-les en forme : corrige l'orthographe et la grammaire, structure avec des titres, " +
-    "des listes, des tableaux, des encadrés (définitions, points à retenir), des formules, du code ou un schéma là où c'est vraiment utile. " +
-    "Garde TOUT le contenu et le sens, dans le même ordre ; n'invente rien, ne résume pas.",
+    "Transforme ces notes de cours en une fiche claire et agréable à réviser, en gardant TOUT le contenu, dans le même ordre : " +
+    "aucune information, définition, auteur, date ou chiffre ne doit disparaître ; n'invente rien, ne résume pas. " +
+    "Corrige l'orthographe et la grammaire. Garde les niveaux de titres existants et rends-les cohérents (## pour les parties, ### pour les sous-parties, " +
+    "#### au plus profond) ; transforme les faux titres (lignes en gras isolées) en vrais titres. Termes clés en **gras**. " +
+    "Listes à puces : une puce = une idée complète ; ne coupe jamais une phrase en plusieurs puces et ne fais pas plus de deux niveaux d'imbrication. " +
+    "Mets les définitions et citations d'auteurs dans des encadrés [!definition], les points essentiels dans [!retenir], les pièges dans [!attention]. " +
+    "Garde les tableaux (améliore leurs en-têtes si besoin) et fais-en un quand une comparaison s'y prête. " +
+    "Ajoute un schéma mermaid seulement si une structure s'y prête vraiment (modèle, étapes, classification).",
 };
 
 export const CODE_ACTIONS: AIAction[] = [

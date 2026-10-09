@@ -1021,6 +1021,33 @@ export function App() {
                     </button>
                     {pageMenu && (
                       <Dropdown onClose={() => setPageMenu(false)}>
+                        <div className="dropdown-title">Retravailler cette page</div>
+                        <button
+                          className="dropdown-item"
+                          onClick={() => {
+                            setPageMenu(false);
+                            rework("format");
+                          }}
+                        >
+                          <span className="dropdown-emoji">✨</span>
+                          <span>
+                            Mettre en forme joliment <kbd>⌥⌘F</kbd>
+                            <small>Titres, encadrés, tableaux, gras… sans rien perdre</small>
+                          </span>
+                        </button>
+                        <button
+                          className="dropdown-item"
+                          onClick={() => {
+                            setPageMenu(false);
+                            rework("fix");
+                          }}
+                        >
+                          <span className="dropdown-emoji">✍️</span>
+                          <span>
+                            Corriger les fautes <kbd>⌥⌘K</kbd>
+                            <small>Orthographe et grammaire, rien d'autre</small>
+                          </span>
+                        </button>
                         <div className="dropdown-title">Produire à partir de cette page</div>
                         {(
                           [
