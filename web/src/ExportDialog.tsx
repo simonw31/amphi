@@ -370,7 +370,7 @@ export function GoogleSettings() {
                 <button className="link-button" onClick={() => call("openURL", { url: "https://console.cloud.google.com/auth/overview" })}>
                   Écran de consentement
                 </button>{" "}
-                : type « Externe », puis dans « Audience », clique « Publier l'application » (en mode test, Google coupe la connexion tous les 7 jours).
+                : type « Externe ». Dans « Audience », laisse le mode test et ajoute ton adresse Gmail dans « Utilisateurs test ». Google redemande la connexion tous les 7 jours : Amphi rouvre alors la page Google tout seul.
               </li>
               <li>
                 <button className="link-button" onClick={() => call("openURL", { url: "https://console.cloud.google.com/auth/clients/create" })}>

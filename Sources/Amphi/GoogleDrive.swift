@@ -209,9 +209,19 @@ final class GoogleDrive {
     private func withToken(_ completion: @escaping (String?) -> Void) {
         if let token = accessToken, token.expires > Date().addingTimeInterval(60) { return completion(token.value) }
         guard let refresh = refreshToken else { return completion(nil) }
-        tokenRequest(["refresh_token": refresh, "grant_type": "refresh_token"]) { result in
-            let token = (try? result.get())?["access_token"] as? String
-            completion(token)
+        tokenRequest(["refresh_token": refresh, "grant_type": "refresh_token"]) { [weak self] result in
+            // Accès expiré (tous les 7 jours tant que l'app Google est en mode test) ou retiré :
+            // on rouvre la connexion dans le navigateur, puis on reprend l'envoi.
+            if let self, case .failure(let error) = result, case DriveError.http(_, let body) = error, body.contains("invalid_grant") {
+                Log.info("Google : accès expiré, nouvelle connexion")
+                self.refreshToken = nil
+                self.accessToken = nil
+                self.connect { outcome in
+                    if case .success = outcome { self.withToken(completion) } else { completion(nil) }
+                }
+                return
+            }
+            completion((try? result.get())?["access_token"] as? String)
         }
     }
 
