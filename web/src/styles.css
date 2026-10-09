@@ -419,7 +419,7 @@ svg {
   display: grid;
   place-items: center;
   color: var(--text-faint);
-  transition: transform 0.14s ease;
+  transition: transform 0.22s var(--ease);
 }
 
 .tree-chevron.open {
@@ -681,7 +681,7 @@ svg {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
   padding: 5px;
-  animation: pop-in 0.12s ease-out;
+  animation: pop-in 0.2s var(--ease);
 }
 
 .dropdown-title {
@@ -840,7 +840,7 @@ svg {
   box-shadow: var(--shadow);
   padding: 8px;
   width: 316px;
-  animation: pop-in 0.12s ease-out;
+  animation: pop-in 0.2s var(--ease);
 }
 
 .emoji-grid {
@@ -1732,7 +1732,7 @@ svg {
   -webkit-backdrop-filter: blur(24px) saturate(1.6);
   backdrop-filter: blur(24px) saturate(1.6);
   box-shadow: var(--shadow);
-  animation: pop-in 0.1s ease-out;
+  animation: pop-in 0.2s var(--ease);
 }
 
 .menu-item {
@@ -1796,7 +1796,7 @@ svg {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
   padding: 16px;
-  animation: pop-in 0.12s ease-out;
+  animation: pop-in 0.2s var(--ease);
 }
 
 .rename-dialog label {
@@ -1850,7 +1850,7 @@ svg {
   align-items: flex-start;
   padding-top: 13vh;
   z-index: 50;
-  animation: fade-in 0.1s ease-out;
+  animation: fade-in 0.18s var(--ease);
 }
 
 .palette {
@@ -1862,7 +1862,7 @@ svg {
   display: flex;
   flex-direction: column;
   max-height: 66vh;
-  animation: pop-in 0.12s ease-out;
+  animation: pop-in 0.2s var(--ease);
 }
 
 .palette-input {
@@ -1969,25 +1969,27 @@ svg {
   font-size: 13px;
   box-shadow: var(--shadow);
   z-index: 60;
-  animation: toast-in 0.18s ease-out;
+  animation: toast-in 0.36s var(--spring);
 }
 
 .toast button {
-  color: #8ab4ff;
+  color: inherit;
   font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 @keyframes toast-in {
   from {
     opacity: 0;
-    transform: translate(-50%, 6px);
+    transform: translate(-50%, 14px) scale(0.96);
   }
 }
 
 @keyframes pop-in {
   from {
     opacity: 0;
-    transform: translateY(-4px) scale(0.985);
+    transform: translateY(-4px) scale(0.97);
   }
 }
 
@@ -2162,7 +2164,7 @@ svg {
   border-left: 3px solid var(--engine);
   padding: 10px 12px 12px;
   pointer-events: auto;
-  animation: pop-in 0.16s ease-out;
+  animation: pop-in 0.2s var(--ease);
   user-select: text;
   -webkit-user-select: text;
 }
@@ -2295,7 +2297,7 @@ svg {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
   overflow: hidden;
-  animation: pop-in 0.12s ease-out;
+  animation: pop-in 0.2s var(--ease);
 }
 
 .ai-menu-head {
@@ -2448,7 +2450,7 @@ svg {
   -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
   box-shadow: var(--shadow);
-  animation: pop-in 0.12s ease-out;
+  animation: pop-in 0.2s var(--ease);
 }
 
 .image-actions button {
@@ -2650,7 +2652,7 @@ svg {
   line-height: 1.55;
   padding-top: 18px;
   border-top: 1px dashed var(--border-strong);
-  animation: pop-in 0.15s ease-out;
+  animation: pop-in 0.2s var(--ease);
 }
 
 .flashcard-reveal {
@@ -2735,7 +2737,7 @@ svg {
   align-items: center;
   justify-content: center;
   padding: 24px;
-  animation: fade-in 0.1s ease-out;
+  animation: fade-in 0.18s var(--ease);
 }
 
 .quiz {
@@ -2745,7 +2747,7 @@ svg {
   background: var(--bg-elev);
   border-radius: 16px;
   box-shadow: var(--shadow);
-  animation: pop-in 0.16s ease-out;
+  animation: pop-in 0.2s var(--ease);
 }
 
 .quiz-head {
@@ -3176,7 +3178,7 @@ svg {
   font-size: 13px;
   color: var(--text-soft);
   pointer-events: auto;
-  animation: pop-in 0.14s ease-out;
+  animation: pop-in 0.2s var(--ease);
 }
 
 .ai-accept-all svg {
@@ -3194,7 +3196,7 @@ svg {
   background: var(--bg-elev);
   border-radius: 14px;
   box-shadow: var(--shadow);
-  animation: pop-in 0.12s ease-out;
+  animation: pop-in 0.2s var(--ease);
 }
 
 .quick-search .palette-input kbd {
@@ -3299,7 +3301,7 @@ svg {
   border-radius: 16px;
   box-shadow: var(--shadow);
   padding: 6px 22px 22px;
-  animation: pop-in 0.14s ease-out;
+  animation: pop-in 0.2s var(--ease);
 }
 
 .settings-head {
@@ -3672,7 +3674,7 @@ svg {
   border-radius: 16px;
   box-shadow: var(--shadow);
   overflow: hidden;
-  animation: pop-in 0.14s ease-out;
+  animation: pop-in 0.2s var(--ease);
 }
 
 .history-list {
@@ -3800,4 +3802,155 @@ svg {
 
 .sidebar-nav .mini-ring {
   margin-right: 2px;
+}
+
+/* Filet de sécurité (Guard) */
+.guard {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  font-size: 13px;
+  color: var(--text-soft);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.guard button {
+  margin-left: auto;
+  padding: 3px 10px;
+  border-radius: 6px;
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.guard button:hover {
+  background: var(--hover);
+}
+
+.guard-full {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: var(--bg);
+  text-align: center;
+}
+
+.guard-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.guard-text {
+  margin: 0 0 12px;
+  color: var(--text-soft);
+}
+
+/* ==========================================================================
+   Mouvement : des réactions courtes et douces, jamais en boucle au repos.
+   ========================================================================== */
+
+/* Chaque écran et chaque page arrivent en glissant légèrement (sans garder de transformation après). */
+.view,
+.home,
+.planning,
+.page,
+.file-view,
+.explorer {
+  animation: screen-in 0.32s var(--ease) backwards;
+}
+
+@keyframes screen-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* Les boutons s'enfoncent un peu au clic. */
+.primary,
+.small-button,
+.icon-button,
+.icon-text,
+.home-button,
+.home-shortcut,
+.sidebar-nav button,
+.search-pill,
+.segmented button,
+.ax-send {
+  transition:
+    background-color 0.15s var(--ease),
+    color 0.15s var(--ease),
+    box-shadow 0.15s var(--ease),
+    opacity 0.15s var(--ease),
+    transform 0.16s var(--ease);
+}
+
+.primary:active:not(:disabled),
+.small-button:active:not(:disabled),
+.icon-button:active:not(:disabled),
+.icon-text:active:not(:disabled),
+.home-button:active:not(:disabled),
+.home-shortcut:active:not(:disabled),
+.sidebar-nav button:active,
+.search-pill:active,
+.segmented button:active {
+  transform: scale(0.96);
+}
+
+/* Survols fluides dans la barre latérale, les listes et les menus. */
+.tree-row,
+.palette-item,
+.context-menu button,
+.history-item,
+.trash-row,
+.home-row,
+.home-task,
+.home-card {
+  transition:
+    background-color 0.14s var(--ease),
+    color 0.14s var(--ease),
+    box-shadow 0.2s var(--ease);
+}
+
+/* Case cochée : un petit rebond satisfaisant. */
+input[type="checkbox"] {
+  transition: transform 0.2s var(--spring);
+}
+
+input[type="checkbox"]:checked {
+  animation: check-pop 0.36s var(--spring);
+}
+
+input[type="checkbox"]:active {
+  transform: scale(0.88);
+}
+
+@keyframes check-pop {
+  40% {
+    transform: scale(1.22);
+  }
+}
+
+/* Texte barré qui se trace quand une tâche est faite. */
+.home-task-text,
+.task-text {
+  transition:
+    color 0.3s var(--ease),
+    text-decoration-color 0.3s var(--ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

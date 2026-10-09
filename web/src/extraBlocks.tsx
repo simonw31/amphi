@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createReactBlockSpec } from "@blocknote/react";
+import { Guard } from "./Guard";
 import katex from "katex";
 import "katex/dist/katex.min.css";
 import { Pencil } from "lucide-react";
@@ -145,7 +146,9 @@ export const DiagramBlock = createReactBlockSpec(
           <button className="block-edit" onClick={() => setEditing((v) => !v)}>
             <Pencil size={13} /> {editing ? "Terminer" : "Modifier"}
           </button>
-          <MermaidView code={code} />
+          <Guard label="Ce schéma">
+            <MermaidView code={code} />
+          </Guard>
           {editing && (
             <div className="block-editor" onPaste={(e) => e.stopPropagation()}>
               <div className="sample-row">

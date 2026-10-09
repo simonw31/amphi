@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { BlockNoteSchema, defaultBlockSpecs } from "@blocknote/core";
 import { createReactBlockSpec } from "@blocknote/react";
+import { Guard } from "./Guard";
 import { BarChart3, Pencil } from "lucide-react";
 import { CHART_KINDS, ChartView, parseChartData, type ChartKind } from "./Chart";
 
@@ -30,7 +31,9 @@ export const ChartBlock = createReactBlockSpec(
           <button className="chart-edit" onClick={() => setEditing((v) => !v)}>
             <Pencil size={13} /> {editing ? "Terminer" : "Modifier"}
           </button>
-          <ChartView kind={props.kind} title={props.title} unit={props.unit} data={data} />
+          <Guard label="Ce graphique">
+            <ChartView kind={props.kind} title={props.title} unit={props.unit} data={data} />
+          </Guard>
           {editing && (
             <div className="chart-editor" onPaste={(e) => e.stopPropagation()}>
               <label>

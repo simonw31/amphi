@@ -13,11 +13,15 @@ final class GoogleDrive {
     }
 
     enum DriveError: LocalizedError {
-        case notConfigured, notConnected, http(Int, String), invalid
+        case notConfigured, notConnected, http(Int, String), invalid, missingDrive
         var errorDescription: String? {
             switch self {
             case .notConfigured: return "Ajoute l'identifiant client Google dans Réglages › Google Docs."
             case .notConnected: return "Connecte ton compte Google dans Réglages › Google Docs."
+            case .missingDrive:
+                return "Google n'a pas donné l'accès à Drive. Reconnecte-toi et coche la case « Afficher, modifier, créer et supprimer uniquement les fichiers Google Drive que vous utilisez avec cette application »."
+            case .http(403, let body) where body.contains("accessNotConfigured") || body.contains("SERVICE_DISABLED"):
+                return "L'API Google Drive n'est pas activée dans ton projet Google Cloud : console.cloud.google.com/apis/library/drive.googleapis.com › Activer."
             case .http(let code, let body): return "Google a répondu \(code) : \(body.prefix(200))"
             case .invalid: return "Réponse de Google illisible."
             }
@@ -103,6 +107,12 @@ final class GoogleDrive {
             ]) { result in
                 switch result {
                 case .success(let json):
+                    // Google laisse décocher l'accès Drive sur sa page : sans lui, rien ne peut être envoyé.
+                    if let scope = json["scope"] as? String, !scope.contains("drive.file") {
+                        Log.info("Google : connexion sans l'accès Drive (\(scope))")
+                        self.accessToken = nil
+                        return completion(.failure(DriveError.missingDrive))
+                    }
                     if let refresh = json["refresh_token"] as? String { self.refreshToken = refresh }
                     if let email = Self.email(fromIDToken: json["id_token"] as? String) {
                         UserDefaults.standard.set(email, forKey: "google.email")
@@ -125,13 +135,28 @@ final class GoogleDrive {
     // MARK: - Envoi
 
     /// Crée (ou remplace le contenu de) un Google Doc à partir d'un .docx, dans le dossier « Amphi » du Drive.
-    func upload(docx: Data, name: String, existingId: String?, share: Bool, completion: @escaping (Result<Upload, Error>) -> Void) {
+    func upload(docx: Data, name: String, existingId: String?, share: Bool, retried: Bool = false,
+                completion: @escaping (Result<Upload, Error>) -> Void) {
         withToken { [weak self] token in
             guard let self else { return }
             guard let token else { return completion(.failure(DriveError.notConnected)) }
             self.folder(token: token) { folderId in
                 let request = self.uploadRequest(docx: docx, name: name, existingId: existingId, folderId: folderId, token: token)
                 self.send(request) { result in
+                    // Jeton sans l'accès Drive (case décochée chez Google) : on redemande la connexion, une fois.
+                    if !retried, case .failure(let error) = result, case DriveError.http(403, let body) = error,
+                       body.contains("insufficient") || body.contains("ACCESS_TOKEN_SCOPE_INSUFFICIENT") {
+                        Log.info("Google : accès Drive manquant, nouvelle connexion")
+                        self.refreshToken = nil
+                        self.accessToken = nil
+                        UserDefaults.standard.removeObject(forKey: "google.folderId")
+                        return self.connect { outcome in
+                            switch outcome {
+                            case .success: self.upload(docx: docx, name: name, existingId: existingId, share: share, retried: true, completion: completion)
+                            case .failure(let error): completion(.failure(error))
+                            }
+                        }
+                    }
                     self.finishUpload(result, docx: docx, name: name, existingId: existingId, share: share, token: token, completion: completion)
                 }
             }

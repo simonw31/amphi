@@ -30,6 +30,12 @@ cp "$ROOT/.build/release/Amphi" "$APP/Contents/MacOS/Amphi"
 cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
 cp "$ROOT/build/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 cp -R "$ROOT/web/dist" "$APP/Contents/Resources/web"
+# Garde les fichiers d'interface de la version installée (moins d'un jour) : une Amphi déjà ouverte
+# peut encore charger ses écrans à la demande pendant la mise à jour.
+OLD_ASSETS="$HOME/Applications/Amphi.app/Contents/Resources/web/assets"
+if [ -d "$OLD_ASSETS" ]; then
+  find "$OLD_ASSETS" -type f -mtime -1 -exec cp -np {} "$APP/Contents/Resources/web/assets/" \;
+fi
 codesign --force --sign - "$APP"
 
 if [ "${1:-}" != "--no-install" ]; then

@@ -151,8 +151,8 @@ export function Tasks({ onOpenPage, pages = [], onChanged }: { onOpenPage(id: st
           <h2>
             {g.name} <span>{g.items.length}</span>
           </h2>
-          {g.items.map(({ task, date }) => (
-            <div key={task.blockId} className={`task${task.checked ? " done" : ""}`}>
+          {g.items.map(({ task, date }, i) => (
+            <div key={`${task.pageId}:${task.blockId ?? i}`} className={`task${task.checked ? " done" : ""}`}>
               <input type="checkbox" checked={task.checked} onChange={() => toggle(task)} aria-label={task.text} />
               <button className="task-text" onClick={() => onOpenPage(task.pageId)}>
                 {task.text}

@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Guard, Safe } from "./Guard";
 import { BlockNoteEditor } from "@blocknote/core";
 import {
   Camera,
@@ -935,6 +936,7 @@ export function App() {
     ) : null;
 
   const editor = current && (
+    <Guard label="Cette page" key={`guard-${current.id}:${editorRev}`}>
     <PageEditor
       key={`${current.id}:${editorRev}`}
       ref={editorRef}
@@ -947,10 +949,11 @@ export function App() {
       courseRootId={courseRootId}
       prediction={settings.prediction === "amphi"}
     />
+    </Guard>
   );
 
   return (
-    <Suspense fallback={null}>
+    <Safe full>
     <div className={`app${showSidebar ? "" : " no-sidebar"}${focusMode ? " focus" : ""}`}>
       {showSidebar && (
         <Sidebar
@@ -1163,7 +1166,7 @@ export function App() {
         </header>
         <div className={`content${side ? " split" : ""}`} style={side ? ({ "--side": `${sideWidth}%` } as React.CSSProperties) : undefined}>
           <div className="scroll">
-            <Suspense fallback={null}>
+            <Safe>
             {view === "home" && (
               <Home
                 pages={pages}
@@ -1238,7 +1241,7 @@ export function App() {
                 </button>
               </div>
             )}
-            </Suspense>
+            </Safe>
           </div>
           {side && (
             <>
@@ -1270,7 +1273,7 @@ export function App() {
                 title="Glisser pour redimensionner, double-clic pour centrer"
               />
               <div className="side-pane">
-                <Suspense fallback={null}>
+                <Safe>
                 {side.kind === "file" ? (
                   <FileView file={side.file} covered={covered} side onClose={() => setSide(null)} onTask={(task) => void runFileTask(side.file, task)} />
                 ) : (
@@ -1312,13 +1315,13 @@ export function App() {
                     </div>
                   </>
                 )}
-                </Suspense>
+                </Safe>
               </div>
             </>
           )}
         </div>
       </main>
-      <Suspense fallback={null}>
+      <Safe>
       {palette && (
         <Palette
           pages={pages}
@@ -1429,7 +1432,7 @@ export function App() {
           }}
         />
       )}
-      </Suspense>
+      </Safe>
       {moreMenu && (
         <ContextMenu
           x={moreMenu.x}
@@ -1466,6 +1469,6 @@ export function App() {
         </div>
       )}
     </div>
-    </Suspense>
+    </Safe>
   );
 }
