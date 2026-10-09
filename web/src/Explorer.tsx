@@ -47,7 +47,7 @@ function writePref(key: string, value: string) {
 function FileThumb({ file, size }: { file: FileMeta; size: number }) {
   const [failed, setFailed] = useState(false);
   if (failed) return <FileGlyph ext={file.ext} size={size} />;
-  return <img className="file-thumb" src={thumbUrl(file)} alt="" draggable={false} onError={() => setFailed(true)} />;
+  return <img className="file-thumb" src={thumbUrl(file)} alt="" draggable={false} loading="lazy" decoding="async" onError={() => setFailed(true)} />;
 }
 
 export function Explorer({

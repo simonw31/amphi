@@ -1,4 +1,5 @@
-import { Fragment, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { useRelayout } from "./relayout";
 import { Sparkles, X } from "lucide-react";
 import { cancelJob, ENGINE_LABEL, parseJsonReply, removeJob, retryJob, useJobs, type Engine, type Job } from "./ai";
 import { ChartView, parseChartData, type ChartKind } from "./Chart";
@@ -85,38 +86,32 @@ export function AIJobsLayer({
   const [boxes, setBoxes] = useState<Record<string, Box | null>>({});
   const now = useNow(jobs.some((j) => j.status === "running"));
 
-  // Les blocs bougent quand on écrit : on suit leur position à chaque image.
-  useLayoutEffect(() => {
-    if (!jobs.length || !container) return;
-    let frame = 0;
-    let last = "";
-    const measure = () => {
-      const origin = container.getBoundingClientRect();
-      const next: Record<string, Box | null> = {};
-      for (const job of jobs) {
-        const rects = job.blockIds
-          .map((id) => container.querySelector(`.bn-block-outer[data-id="${CSS.escape(id)}"]`)?.getBoundingClientRect())
-          .filter((r): r is DOMRect => Boolean(r));
-        if (!rects.length) {
-          next[job.id] = null;
-          continue;
-        }
-        const top = Math.min(...rects.map((r) => r.top));
-        const bottom = Math.max(...rects.map((r) => r.bottom));
-        const left = Math.min(...rects.map((r) => r.left));
-        const right = Math.max(...rects.map((r) => r.right));
-        next[job.id] = { top: top - origin.top, left: left - origin.left, width: right - left, height: bottom - top };
+  // Les blocs bougent quand on écrit : on recalcule leur position quand la mise en page change.
+  const lastBoxes = useRef("");
+  useRelayout(container, jobs.length > 0, () => {
+    if (!container) return;
+    const origin = container.getBoundingClientRect();
+    const next: Record<string, Box | null> = {};
+    for (const job of jobs) {
+      const rects = job.blockIds
+        .map((id) => container.querySelector(`.bn-block-outer[data-id="${CSS.escape(id)}"]`)?.getBoundingClientRect())
+        .filter((r): r is DOMRect => Boolean(r));
+      if (!rects.length) {
+        next[job.id] = null;
+        continue;
       }
-      const key = JSON.stringify(next);
-      if (key !== last) {
-        last = key;
-        setBoxes(next);
-      }
-      frame = requestAnimationFrame(measure);
-    };
-    measure();
-    return () => cancelAnimationFrame(frame);
-  }, [jobs.map((j) => j.id).join(), container]);
+      const top = Math.min(...rects.map((r) => r.top));
+      const bottom = Math.max(...rects.map((r) => r.bottom));
+      const left = Math.min(...rects.map((r) => r.left));
+      const right = Math.max(...rects.map((r) => r.right));
+      next[job.id] = { top: top - origin.top, left: left - origin.left, width: right - left, height: bottom - top };
+    }
+    const key = JSON.stringify(next);
+    if (key !== lastBoxes.current) {
+      lastBoxes.current = key;
+      setBoxes(next);
+    }
+  }, { key: jobs.map((j) => j.id).join() });
 
   const ready = jobs.filter((j) => j.status === "done").length;
   return (

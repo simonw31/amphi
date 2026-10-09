@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Copy, Play, Sparkles, Trash2, X } from "lucide-react";
 import { call } from "./bridge";
 import { RUNNABLE } from "./schema";
+import { useRelayout } from "./relayout";
 
 export type RunResult = { stdout: string; stderr: string; status: number; seconds: number; images: string[] };
 
@@ -33,37 +34,32 @@ export function CodeRunner({
     return () => container.removeEventListener("mousemove", onMove);
   }, [container]);
 
-  // Suit la position des blocs (le texte bouge quand on écrit).
-  useEffect(() => {
+  // Suit la position des blocs de code survolés ou exécutés, seulement quand la mise en page change.
+  useRelayout(container, Boolean(hover) || Object.keys(runs).length > 0, () => {
     if (!container) return;
-    let frame = 0;
-    const measure = () => {
-      const origin = container.getBoundingClientRect();
-      if (hover) {
-        const el = container.querySelector(`.bn-block-outer[data-id="${CSS.escape(hover)}"] [data-content-type='codeBlock']`);
+    const origin = container.getBoundingClientRect();
+    if (hover) {
+      const el = container.querySelector(`.bn-block-outer[data-id="${CSS.escape(hover)}"] [data-content-type='codeBlock']`);
+      const r = el?.getBoundingClientRect();
+      const next = r ? { top: r.top - origin.top + 6, right: origin.right - r.right + 8 } : null;
+      setBox((prev) => (prev && next && prev.top === next.top && prev.right === next.right ? prev : next));
+    }
+    setRuns((all) => {
+      let changed = false;
+      const next = { ...all };
+      for (const id of Object.keys(all)) {
+        const el = container.querySelector(`.bn-block-outer[data-id="${CSS.escape(id)}"] [data-content-type='codeBlock']`);
         const r = el?.getBoundingClientRect();
-        setBox(r ? { top: r.top - origin.top + 6, right: origin.right - r.right + 8 } : null);
-      }
-      setRuns((all) => {
-        let changed = false;
-        const next = { ...all };
-        for (const id of Object.keys(all)) {
-          const el = container.querySelector(`.bn-block-outer[data-id="${CSS.escape(id)}"] [data-content-type='codeBlock']`);
-          const r = el?.getBoundingClientRect();
-          if (!r) continue;
-          const bottom = r.bottom - origin.top + 6;
-          if (bottom !== all[id].bottom || r.left - origin.left !== all[id].left) {
-            next[id] = { ...all[id], bottom, left: r.left - origin.left, width: r.width };
-            changed = true;
-          }
+        if (!r) continue;
+        const bottom = r.bottom - origin.top + 6;
+        if (bottom !== all[id].bottom || r.left - origin.left !== all[id].left) {
+          next[id] = { ...all[id], bottom, left: r.left - origin.left, width: r.width };
+          changed = true;
         }
-        return changed ? next : all;
-      });
-      frame = requestAnimationFrame(measure);
-    };
-    measure();
-    return () => cancelAnimationFrame(frame);
-  }, [container, hover]);
+      }
+      return changed ? next : all;
+    });
+  }, { key: `${hover}|${Object.keys(runs).join()}` });
 
   const run = async (id: string) => {
     const block = editor.getBlock(id) as any;

@@ -1,5 +1,8 @@
 import { useState } from "react";
 import {
+  Bot,
+  CalendarDays,
+  Trash2 as TrashIcon,
   Columns2,
   House,
   Settings as SettingsIcon,
@@ -44,6 +47,9 @@ type Props = {
   onTasks(): void;
   onReview(): void;
   onHome(): void;
+  onPlanning(): void;
+  onAgents(): void;
+  onTrash(): void;
   onOpenSide(id: string): void;
   onSettings(): void;
 };
@@ -177,6 +183,16 @@ export function Sidebar(props: Props) {
           <House size={16} />
           <span>Accueil</span>
         </button>
+        <button className={props.view === "planning" ? "active" : ""} onClick={props.onPlanning}>
+          <CalendarDays size={16} />
+          <span>Planning</span>
+          <kbd>⇧⌘L</kbd>
+        </button>
+        <button className={props.view === "agents" ? "active" : ""} onClick={props.onAgents}>
+          <Bot size={16} />
+          <span>Agents</span>
+          {props.running > 0 ? <span className="mini-ring" /> : <kbd>⇧⌘A</kbd>}
+        </button>
         <button className={props.view === "tasks" ? "active" : ""} onClick={props.onTasks}>
           <ListChecks size={16} />
           <span>Tâches</span>
@@ -219,6 +235,9 @@ export function Sidebar(props: Props) {
             <span className="mini-ring" /> {props.running} agent{props.running > 1 ? "s" : ""} au travail
           </div>
         )}
+        <button className={`trash-link${props.view === "trash" ? " active" : ""}`} onClick={props.onTrash}>
+          <TrashIcon size={14} /> Corbeille
+        </button>
         <div className="sidebar-foot-row">
           <EngineSwitch />
           <button className="icon-button" onClick={props.onSettings} title="Réglages (⌘,)">

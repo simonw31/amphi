@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BlockNoteEditor } from "@blocknote/core";
 import {
   Camera,
@@ -7,6 +7,13 @@ import {
   FileText,
   LayoutGrid,
   PanelLeft,
+  MoreHorizontal,
+  History as HistoryIcon,
+  FileDown,
+  FileUp,
+  Columns2,
+  Maximize2,
+  Trash2,
   Share2,
   Paperclip,
   Sparkles,
@@ -37,22 +44,34 @@ import {
   type PageTask,
 } from "./ai";
 import { EngineSwitch } from "./AIMenu";
-import { QuizPlayer, type QuizData, type StoredQuiz } from "./Quiz";
-import { Review } from "./Review";
-import { Tasks } from "./Tasks";
-import { Explorer, type Item } from "./Explorer";
-import { FileView } from "./FileView";
+import type { QuizData, StoredQuiz } from "./Quiz";
+import type { Item } from "./Explorer";
 import { FileGlyph } from "./icons";
 import { EmojiPicker } from "./EmojiPicker";
-import { Home } from "./Home";
-import { QuickSearch } from "./QuickSearch";
-import { applySettings, DEFAULT_SETTINGS, loadSettings, Settings, type UiSettings } from "./Settings";
-import { ExportDialog, type ExportFormat } from "./ExportDialog";
-import { ImportDialog, type ImportOptions } from "./ImportDialog";
-import { resultToBlocks, type ImportResult } from "./importer";
+import { ContextMenu, type MenuItem } from "./ContextMenu";
+import { applySettings, DEFAULT_SETTINGS, loadSettings, type UiSettings } from "./settingsCore";
+import type { ExportFormat } from "./ExportDialog";
+import type { ImportOptions } from "./ImportDialog";
+import type { ImportResult } from "./importer";
+
+// Écrans secondaires : chargés seulement quand on les ouvre.
+const QuizPlayer = lazy(() => import("./Quiz").then((m) => ({ default: m.QuizPlayer })));
+const Review = lazy(() => import("./Review").then((m) => ({ default: m.Review })));
+const Tasks = lazy(() => import("./Tasks").then((m) => ({ default: m.Tasks })));
+const Explorer = lazy(() => import("./Explorer").then((m) => ({ default: m.Explorer })));
+const FileView = lazy(() => import("./FileView").then((m) => ({ default: m.FileView })));
+const Home = lazy(() => import("./Home").then((m) => ({ default: m.Home })));
+const QuickSearch = lazy(() => import("./QuickSearch").then((m) => ({ default: m.QuickSearch })));
+const Settings = lazy(() => import("./Settings").then((m) => ({ default: m.Settings })));
+const ExportDialog = lazy(() => import("./ExportDialog").then((m) => ({ default: m.ExportDialog })));
+const ImportDialog = lazy(() => import("./ImportDialog").then((m) => ({ default: m.ImportDialog })));
+const PageHistory = lazy(() => import("./Safety").then((m) => ({ default: m.PageHistory })));
+const Trash = lazy(() => import("./Safety").then((m) => ({ default: m.Trash })));
+const Planning = lazy(() => import("./Planning").then((m) => ({ default: m.Planning })));
+const AgentsView = lazy(() => import("./AgentsView").then((m) => ({ default: m.AgentsView })));
 
 type UiState = { currentId: string | null; expanded: string[]; sidebar: boolean };
-type View = "page" | "tasks" | "review" | "file" | "home";
+type View = "page" | "tasks" | "review" | "file" | "home" | "trash" | "planning" | "agents";
 type Side = { kind: "file"; file: FileMeta } | { kind: "page"; page: Page };
 type Toast = { message: string; action?: { label: string; run(): void } };
 type Task = PageTask | "notes";
@@ -195,6 +214,9 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [importing, setImporting] = useState(false);
   const [exporting, setExporting] = useState<ExportFormat | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [moreMenu, setMoreMenu] = useState<{ x: number; y: number } | null>(null);
+  const [editorRev, setEditorRev] = useState(0);
   const sideEditorRef = useRef<EditorHandle>(null);
   const [view, setView] = useState<View>("page");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -203,7 +225,7 @@ export function App() {
   const [palette, setPalette] = useState(false);
   const [pageMenu, setPageMenu] = useState(false);
   const [renaming, setRenaming] = useState<PageMeta | null>(null);
-  const [saving, setSaving] = useState<"saving" | "saved">("saved");
+  const [saving, setSaving] = useState<"saving" | "saved" | "error">("saved");
   const [toast, setToast] = useState<Toast | null>(null);
   const [ready, setReady] = useState(false);
   const [quizzes, setQuizzes] = useState<StoredQuiz[]>([]);
@@ -624,6 +646,7 @@ export function App() {
     async (results: ImportResult[], options: Pick<ImportOptions, "format">, parentId: string | null) => {
       let first: string | null = null;
       for (const result of results) {
+        const { resultToBlocks } = await import("./importer");
         const blocks = resultToBlocks(result);
         const page = await call<Page>("createPage", {
           parentId,
@@ -745,6 +768,10 @@ export function App() {
       exportMd: () => void doExport("md"),
       exportHtml: () => void doExport("html"),
       share: () => void doExport("google"),
+      history: () => currentRef.current && setHistoryOpen(true),
+      trash: () => setView("trash"),
+      planning: () => setView((v) => (v === "planning" ? "page" : "planning")),
+      agents: () => setView((v) => (v === "agents" ? "page" : "agents")),
     }),
     [create, importFiles, remove, setPageView, goBack, goForward, runPageTask, slidesToNotes, openLatestQuiz, flash, rework, doExport],
   );
@@ -846,6 +873,10 @@ export function App() {
     { id: "side", label: "Ouvrir une page ou un PDF à côté (écran divisé)", hint: "⌥⌘O", run: commands.openSide },
     ...(side ? [{ id: "closeside", label: "Fermer le volet de droite", hint: "⌥⌘W", run: commands.closeSide }] : []),
     { id: "share", label: "Partager le cours (Google Docs, lien pour les amis)", run: commands.share },
+    { id: "history", label: "Historique de la page (revenir à une version)", hint: "⌥⌘Y", run: commands.history },
+    { id: "trash", label: "Corbeille (restaurer une page supprimée)", run: commands.trash },
+    { id: "planning", label: "Planning (emploi du temps, examens, révisions)", hint: "⇧⌘L", run: commands.planning },
+    { id: "agents", label: "Agents (questions sur tes cours, synthèses de plusieurs fichiers)", hint: "⇧⌘A", run: commands.agents },
     { id: "pdf", label: "Exporter en PDF", hint: "⌃⌘E", run: commands.exportPdf },
     { id: "html", label: "Exporter en page web (HTML)", run: commands.exportHtml },
     { id: "docx", label: "Exporter en Word (.docx)", run: commands.exportDocx },
@@ -883,7 +914,8 @@ export function App() {
 
   const showSidebar = sidebar && !focusMode;
   const currentPageJobs = pageJobs.filter((j) => j.pageId === current?.id);
-  const covered = palette || pageMenu || Boolean(playing) || Boolean(renaming) || Boolean(quickSearch) || settingsOpen || importing || Boolean(exporting);
+  const covered =
+    palette || pageMenu || Boolean(playing) || Boolean(renaming) || Boolean(quickSearch) || settingsOpen || importing || Boolean(exporting) || historyOpen;
 
   const attachments =
     files.length > 0 && !isFolderView ? (
@@ -904,7 +936,7 @@ export function App() {
 
   const editor = current && (
     <PageEditor
-      key={current.id}
+      key={`${current.id}:${editorRev}`}
       ref={editorRef}
       page={current}
       dark={dark}
@@ -918,6 +950,7 @@ export function App() {
   );
 
   return (
+    <Suspense fallback={null}>
     <div className={`app${showSidebar ? "" : " no-sidebar"}${focusMode ? " focus" : ""}`}>
       {showSidebar && (
         <Sidebar
@@ -949,6 +982,9 @@ export function App() {
           onTasks={() => setView("tasks")}
           onReview={() => setView("review")}
           onHome={() => setView("home")}
+          onPlanning={() => setView("planning")}
+          onAgents={() => setView("agents")}
+          onTrash={() => setView("trash")}
           onOpenSide={(id) => void openSide({ pageId: id })}
           onSettings={() => setSettingsOpen(true)}
         />
@@ -990,7 +1026,9 @@ export function App() {
                 </>
               ) : (
                 <span className="crumb">
-                  <button onClick={() => setView("page")}>{view === "tasks" ? "Tâches" : view === "home" ? "Accueil" : "Révision"}</button>
+                  <button onClick={() => setView("page")}>
+                    {({ tasks: "Tâches", home: "Accueil", trash: "Corbeille", planning: "Planning", agents: "Agents", review: "Révision" } as Record<string, string>)[view] ?? ""}
+                  </button>
                 </span>
               )}
             </div>
@@ -1007,7 +1045,10 @@ export function App() {
             ))}
             {view === "page" && current && (
               <>
-                {!isFolderView && <span className={`save-dot ${saving}`} title={saving === "saving" ? "Enregistrement…" : "Enregistré"} />}
+                {!isFolderView && <span
+                    className={`save-dot ${saving}`}
+                    title={saving === "saving" ? "Enregistrement…" : saving === "error" ? "Échec d'enregistrement, nouvelle tentative en cours" : "Enregistré"}
+                  />}
                 <div className="segmented icons" role="radiogroup" aria-label="Affichage">
                   <button className={!isFolderView ? "on" : ""} onClick={() => setPageView(current.id, "doc")} title="Document (⇧⌘D)">
                     <FileText size={15} />
@@ -1101,6 +1142,16 @@ export function App() {
                 <button className="topbar-button" onClick={() => void doExport("google")} title="Partager : Google Docs, Word, PDF…">
                   <Share2 size={15} /> Partager
                 </button>
+                <button
+                  className="icon-button"
+                  title="Plus d'options"
+                  onClick={(e) => {
+                    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                    setMoreMenu({ x: r.right - 240, y: r.bottom + 6 });
+                  }}
+                >
+                  <MoreHorizontal size={17} />
+                </button>
                 {!isFolderView && (
                   <button className="icon-button" onClick={() => void requestPhoto()} title="Photo de la diapo depuis l'iPhone (⇧⌘P)">
                     <Camera size={16} />
@@ -1112,6 +1163,7 @@ export function App() {
         </header>
         <div className={`content${side ? " split" : ""}`} style={side ? ({ "--side": `${sideWidth}%` } as React.CSSProperties) : undefined}>
           <div className="scroll">
+            <Suspense fallback={null}>
             {view === "home" && (
               <Home
                 pages={pages}
@@ -1123,6 +1175,19 @@ export function App() {
                 onNewPage={() => void create(null)}
               />
             )}
+            {view === "agents" && (
+              <AgentsView
+                pages={pages}
+                currentPageId={current?.id ?? null}
+                onOpenPage={(id) => void open(id)}
+                onPagesChanged={() => {
+                  void refresh();
+                  if (currentRef.current) void loadQuizzes(currentRef.current.id);
+                }}
+              />
+            )}
+            {view === "planning" && <Planning pages={pages} onOpenPage={(id) => void open(id)} />}
+            {view === "trash" && <Trash onRestored={() => void refresh()} onOpenPage={(id) => void open(id)} />}
             {view === "tasks" && <Tasks onOpenPage={(id) => void open(id)} pages={pages} onChanged={() => void refreshCounts()} />}
             {view === "review" && <Review onDone={() => setView("page")} onOpenPage={(id) => void open(id)} />}
             {view === "file" && openFile && (
@@ -1173,6 +1238,7 @@ export function App() {
                 </button>
               </div>
             )}
+            </Suspense>
           </div>
           {side && (
             <>
@@ -1204,6 +1270,7 @@ export function App() {
                 title="Glisser pour redimensionner, double-clic pour centrer"
               />
               <div className="side-pane">
+                <Suspense fallback={null}>
                 {side.kind === "file" ? (
                   <FileView file={side.file} covered={covered} side onClose={() => setSide(null)} onTask={(task) => void runFileTask(side.file, task)} />
                 ) : (
@@ -1245,11 +1312,13 @@ export function App() {
                     </div>
                   </>
                 )}
+                </Suspense>
               </div>
             </>
           )}
         </div>
       </main>
+      <Suspense fallback={null}>
       {palette && (
         <Palette
           pages={pages}
@@ -1304,6 +1373,24 @@ export function App() {
           }}
         />
       )}
+      {historyOpen && currentMeta && (
+        <PageHistory
+          page={currentMeta as PageMeta}
+          onClose={() => setHistoryOpen(false)}
+          onRestored={async () => {
+            setHistoryOpen(false);
+            const id = currentRef.current?.id;
+            if (!id) return;
+            const fresh = await call<Page | null>("getPage", { id });
+            if (fresh) {
+              setCurrent(fresh);
+              setEditorRev((r) => r + 1);
+              await refresh();
+              flash("Version restaurée (la précédente reste dans l'historique)");
+            }
+          }}
+        />
+      )}
       {importing && (
         <ImportDialog
           onClose={() => setImporting(false)}
@@ -1342,6 +1429,27 @@ export function App() {
           }}
         />
       )}
+      </Suspense>
+      {moreMenu && (
+        <ContextMenu
+          x={moreMenu.x}
+          y={moreMenu.y}
+          onClose={() => setMoreMenu(null)}
+          items={
+            [
+              { label: "Historique de la page", icon: <HistoryIcon size={15} />, hint: "⌥⌘Y", run: commands.history },
+              { label: "Partager ou exporter…", icon: <FileDown size={15} />, hint: "⌥⌘S", run: commands.share },
+              { label: "Importer comme page…", icon: <FileUp size={15} />, hint: "⇧⌘O", run: commands.importAsPage },
+              "separator",
+              { label: isFolderView ? "Afficher en document" : "Afficher en dossier", icon: isFolderView ? <FileText size={15} /> : <LayoutGrid size={15} />, hint: "⇧⌘D", run: commands.toggleView },
+              { label: "Ouvrir une page à côté…", icon: <Columns2 size={15} />, hint: "⌥⌘O", run: commands.openSide },
+              { label: focusMode ? "Quitter le mode amphi" : "Mode amphi (plein cadre)", icon: <Maximize2 size={15} />, hint: "⇧⌘F", run: commands.focusMode },
+              "separator",
+              { label: "Supprimer la page", icon: <Trash2 size={15} />, danger: true, run: commands.deletePage },
+            ] as MenuItem[]
+          }
+        />
+      )}
       {toast && (
         <div className="toast">
           {toast.message}
@@ -1358,5 +1466,6 @@ export function App() {
         </div>
       )}
     </div>
+    </Suspense>
   );
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Check, Copy, ExternalLink, FileDown, FileText, FileType2, Globe, Hash, Share2, X } from "lucide-react";
+import { Check, Copy, Eye, ExternalLink, FileDown, FileText, FileType2, Globe, Hash, Share2, X } from "lucide-react";
+import { PreviewSurface } from "./FileView";
 import { call, type PageMeta } from "./bridge";
 import { buildDocx, buildMarkdown, buildPrintHTML, collectPages } from "./exportDoc";
 
@@ -44,8 +45,42 @@ export function ExportDialog({
   const [link, setLink] = useState<DocLink | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [result, setResult] = useState<{ message: string; url?: string } | null>(null);
+  // Aperçu : fichier temporaire (PDF ou Word) affiché tel qu'il sera enregistré ou envoyé.
+  const [preview, setPreview] = useState<{ path: string; format: ExportFormat; docx?: string; key: string } | null>(null);
 
   const key = `${page.id}${withChildren ? ":all" : ""}`;
+  const previewKey = `${key}|${format}`;
+  const canPreview = format === "pdf" || format === "docx" || format === "onedrive" || (format === "google" && google?.connected);
+
+  const gather = async () => {
+    const blocks = live ? await live() : null;
+    return collectPages(page.id, withChildren, pages, blocks ? { id: page.id, blocks } : undefined);
+  };
+
+  const makePreview = async () => {
+    setBusy("Préparation de l'aperçu…");
+    setResult(null);
+    try {
+      const exportPages = await gather();
+      if (format === "pdf") {
+        const path = await call<string | null>("exportDocument", { format: "pdf", title: page.title || "Sans titre", html: await buildPrintHTML(exportPages), destination: "temp" });
+        if (path) setPreview({ path, format, key: previewKey });
+      } else {
+        const docx = await buildDocx(exportPages);
+        const path = await call<string | null>("exportDocument", { format: "docx", title: page.title || "Sans titre", html: docx, destination: "temp" });
+        if (path) setPreview({ path, format, docx, key: previewKey });
+      }
+    } catch (error) {
+      setResult({ message: error instanceof Error ? error.message : String(error) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // L'aperçu ne correspond plus si on change de format ou de périmètre.
+  useEffect(() => {
+    if (preview && preview.key !== previewKey) setPreview(null);
+  }, [previewKey, preview]);
 
   useEffect(() => {
     call<GoogleStatus>("googleStatus").then(setGoogle);
@@ -67,12 +102,17 @@ export function ExportDialog({
     setBusy("Préparation…");
     setResult(null);
     try {
-      const blocks = live ? await live() : null;
-      const exportPages = await collectPages(page.id, withChildren, pages, blocks ? { id: page.id, blocks } : undefined);
       const name = page.title || "Sans titre";
+      // Déjà construit pour l'aperçu : on enregistre ou on envoie exactement ce fichier.
+      if (preview && preview.key === previewKey && (format === "pdf" || format === "docx")) {
+        const saved = await call<string | null>("saveFileAs", { path: preview.path, name: `${name}.${format}` });
+        if (saved) setResult({ message: format === "pdf" ? "PDF enregistré." : "Document Word enregistré." });
+        return;
+      }
+      const exportPages = preview?.docx && preview.key === previewKey ? [] : await gather();
       if (format === "google" && google?.connected) {
         setBusy("Construction du document…");
-        const data = await buildDocx(exportPages);
+        const data = preview?.docx && preview.key === previewKey ? preview.docx : await buildDocx(exportPages);
         setBusy(link ? "Mise à jour du Google Doc…" : "Création du Google Doc…");
         const uploaded = await call<{ id: string; url: string; shared: boolean }>("googleUpload", { data, name, fileId: link?.id, share });
         const links = await readLinks();
@@ -94,7 +134,7 @@ export function ExportDialog({
         setResult({ message: "Page copiée : colle-la (⌘V) dans le document Google qui vient de s'ouvrir." });
       } else if (format === "docx" || format === "onedrive") {
         setBusy("Construction du document Word…");
-        const data = await buildDocx(exportPages);
+        const data = preview?.docx && preview.key === previewKey ? preview.docx : await buildDocx(exportPages);
         const path = await call<string | null>("exportDocument", { format: "docx", title: name, html: data, destination: format === "onedrive" ? "onedrive" : "ask" });
         if (path) setResult({ message: format === "onedrive" ? "Enregistré dans OneDrive › Amphi." : "Document Word enregistré." });
       } else if (format === "md") {
@@ -129,7 +169,8 @@ export function ExportDialog({
 
   return (
     <div className="overlay" onMouseDown={() => !busy && onClose()}>
-      <div className="settings export-dialog" onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label="Exporter">
+      <div className={`settings export-dialog${preview ? " with-preview" : ""}`} onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label="Exporter">
+        <div className="export-main">
         <div className="settings-head">
           <h2>Exporter « {page.title || "Sans titre"} »</h2>
           <button className="icon-button" onClick={onClose} disabled={Boolean(busy)} aria-label="Fermer">
@@ -222,6 +263,11 @@ export function ExportDialog({
           <button onClick={onClose} disabled={Boolean(busy)}>
             Fermer
           </button>
+          {canPreview && (
+            <button onClick={() => void makePreview()} disabled={Boolean(busy)}>
+              <Eye size={15} /> {preview ? "Actualiser l'aperçu" : "Aperçu"}
+            </button>
+          )}
           <button
             className="primary"
             disabled={Boolean(busy)}
@@ -230,9 +276,22 @@ export function ExportDialog({
               if (format !== "google" || !google?.connected) onToast("Export en cours…");
             }}
           >
-            {busy ? <span className="mini-ring" /> : <FileDown size={15} />} {busy ?? (format === "google" && link && google?.connected ? "Mettre à jour" : "Exporter")}
+            {busy ? <span className="mini-ring" /> : <FileDown size={15} />}{" "}
+            {busy ?? (format === "google" && link && google?.connected ? "Mettre à jour" : preview && (format === "pdf" || format === "docx") ? "Enregistrer…" : "Exporter")}
           </button>
         </div>
+        </div>
+        {preview && (
+          <div className="export-preview-pane">
+            <div className="export-preview-head">
+              Aperçu fidèle — {preview.format === "pdf" ? "PDF" : "document Word"}
+              <button className="icon-button" onClick={() => setPreview(null)} aria-label="Fermer l'aperçu">
+                <X size={14} />
+              </button>
+            </div>
+            <PreviewSurface path={preview.path} covered={false} />
+          </div>
+        )}
       </div>
     </div>
   );

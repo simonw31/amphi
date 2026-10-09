@@ -83,8 +83,8 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
         case "fileText":
             app.fileText(id: string("id") ?? "") { text in replyHandler(Self.json(text), nil) }
             return
-        case "showPDF":
-            app.showPDF(id: string("id") ?? "", rect: params["rect"] as? [String: Double] ?? [:])
+        case "showPDF", "showPreview":
+            app.showPreview(id: string("id"), path: string("path"), rect: params["rect"] as? [String: Double] ?? [:])
             result = true
         case "hidePDF":
             app.hidePDF()
@@ -175,6 +175,9 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
                 replyHandler(Self.json($0), nil)
             }
             return
+        case "saveFileAs":
+            app.saveFileAs(path: string("path") ?? "", name: string("name") ?? "Export") { replyHandler(Self.json($0 ?? NSNull()), nil) }
+            return
         case "rasterize":
             app.rasterize(html: string("html") ?? "", width: params["width"] as? Double ?? 640) { replyHandler(Self.json($0 ?? NSNull()), nil) }
             return
@@ -209,6 +212,38 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
         case "copyText":
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(string("text") ?? "", forType: .string)
+            result = true
+        case "listEvents":
+            result = store.listEvents()
+        case "saveEvent":
+            result = store.saveEvent(params["event"] as? [String: Any] ?? params)
+        case "deleteEvent":
+            store.deleteEvent(id: string("id") ?? "")
+            result = true
+        case "listRuns":
+            result = store.listRuns(limit: params["limit"] as? Int ?? 200)
+        case "saveRun":
+            store.saveRun(params["run"] as? [String: Any] ?? params)
+            result = true
+        case "deleteRun":
+            store.deleteRun(id: string("id") ?? "")
+            result = true
+        case "listVersions":
+            result = store.listVersions(pageId: string("pageId") ?? "")
+        case "getVersion":
+            result = store.getVersion(id: params["id"] as? Int ?? 0) ?? NSNull()
+        case "snapshot":
+            store.snapshot(pageId: string("pageId") ?? "")
+            result = true
+        case "listTrash":
+            result = store.listTrash()
+        case "restorePage":
+            store.restorePage(id: string("id") ?? "")
+            result = true
+        case "backupNow":
+            result = store.backup(force: true)?.path ?? NSNull()
+        case "revealBackups":
+            NSWorkspace.shared.open(store.directory.appendingPathComponent("backups", isDirectory: true))
             result = true
         case "runCode":
             app.runCode(language: string("language") ?? "python", code: string("code") ?? "") { output in

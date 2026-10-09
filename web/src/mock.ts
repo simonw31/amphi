@@ -243,6 +243,54 @@ export async function mockCall(method: string, params: Record<string, any>): Pro
       return true;
     case "cardStats":
       return { total: (db.cards ?? []).length, due: (db.cards ?? []).filter((c) => c.due <= now).length, perPage: {} };
+    case "listEvents":
+      return ((db as any).events ?? []).filter((e: any) => !e.deleted);
+    case "saveEvent": {
+      const event = params.event ?? params;
+      const events = ((db as any).events ??= []);
+      const id = event.id || crypto.randomUUID();
+      const existing = events.find((e: any) => e.id === id);
+      if (existing) Object.assign(existing, event, { id });
+      else events.push({ ...event, id });
+      save(db);
+      return id;
+    }
+    case "deleteEvent": {
+      const event = ((db as any).events ?? []).find((e: any) => e.id === params.id);
+      if (event) event.deleted = true;
+      save(db);
+      return true;
+    }
+    case "listRuns":
+      return [...((db as any).runs ?? [])].sort((a: any, b: any) => b.createdAt - a.createdAt).slice(0, params.limit ?? 200);
+    case "saveRun": {
+      const run = params.run ?? params;
+      const runs = ((db as any).runs ??= []);
+      const existing = runs.find((r: any) => r.id === run.id);
+      if (existing) Object.assign(existing, run);
+      else runs.push({ createdAt: now, ...run });
+      save(db);
+      return true;
+    }
+    case "deleteRun":
+      (db as any).runs = ((db as any).runs ?? []).filter((r: any) => r.id !== params.id && r.thread !== params.id);
+      save(db);
+      return true;
+    case "listVersions":
+    case "listTrash":
+      return method === "listTrash"
+        ? db.pages.filter((p) => p.deleted).map((p) => ({ id: p.id, parentId: p.parentId, title: p.title, icon: p.icon, deletedAt: now }))
+        : [];
+    case "restorePage": {
+      const page = db.pages.find((p) => p.id === params.id);
+      if (page) page.deleted = false;
+      save(db);
+      return true;
+    }
+    case "snapshot":
+    case "backupNow":
+    case "revealBackups":
+      return true;
     case "runCode":
       return { stdout: "[1] 4.5\nMoyenne calculée.\n", stderr: "", status: 0, seconds: 0.4, images: [] };
     case "corpus":

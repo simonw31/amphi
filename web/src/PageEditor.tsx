@@ -46,6 +46,19 @@ import { useGhost } from "./Ghost";
 import { CodeRunner, blockMenuItems, normalizeLanguage, type RunResult } from "./BlockTools";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { htmlToBlocks } from "./importer";
+import { useRelayout } from "./relayout";
+
+/** Tout ce qui reste à enregistrer, dans tous les éditeurs ouverts (appelé par l'app Mac avant de quitter). */
+const flushers = new Set<() => Promise<void>>();
+(window as any).amphiFlush = () => Promise.all([...flushers].map((flush) => flush().catch(() => undefined))).then(() => true);
+
+/** Instantané de la page avant une modification par l'IA (au plus une fois par minute). */
+const lastSnapshot = new Map<string, number>();
+function snapshotBeforeAI(pageId: string) {
+  if (Date.now() - (lastSnapshot.get(pageId) ?? 0) < 60_000) return;
+  lastSnapshot.set(pageId, Date.now());
+  void call("snapshot", { pageId });
+}
 
 /** Collage enrichi envoyé par l'app Mac : l'éditeur qui a le curseur le prend. */
 type PasteTarget = { contains(node: Node | null): boolean; paste(payload: { html: string; images: number; source: string }): void };
@@ -113,7 +126,7 @@ type Props = {
   dark: boolean;
   header?: ReactNode;
   onMetaChange(id: string, title: string, icon: string): void;
-  onSaving(state: "saving" | "saved"): void;
+  onSaving(state: "saving" | "saved" | "error"): void;
   onToast(message: string, action?: { label: string; run(): void }): void;
   /** Page racine du cours, pour la prédiction du mot suivant. */
   courseRootId?: string;
@@ -121,7 +134,7 @@ type Props = {
 };
 
 /** Texte brut d'un document BlockNote, pour la recherche. */
-function blocksToText(blocks: any[]): string {
+export function blocksToText(blocks: any[]): string {
   const out: string[] = [];
   const inline = (content: any[]): string =>
     content.map((c) => (c.type === "text" ? c.text : Array.isArray(c.content) ? inline(c.content) : "")).join("");
@@ -254,18 +267,16 @@ function ImageActions({
   }, [container]);
 
   useEffect(() => {
-    if (!target || !container) return setBox(null);
-    let frame = 0;
-    const measure = () => {
-      const img = container.querySelector(`.bn-block-outer[data-id="${CSS.escape(target)}"] img`);
-      const origin = container.getBoundingClientRect();
-      const rect = img?.getBoundingClientRect();
-      setBox(rect && rect.width ? { top: rect.top - origin.top + 8, right: origin.right - rect.right + 8 } : null);
-      frame = requestAnimationFrame(measure);
-    };
-    measure();
-    return () => cancelAnimationFrame(frame);
-  }, [target, container]);
+    if (!target) setBox(null);
+  }, [target]);
+  useRelayout(container, Boolean(target), () => {
+    if (!container || !target) return;
+    const img = container.querySelector(`.bn-block-outer[data-id="${CSS.escape(target)}"] img`);
+    const origin = container.getBoundingClientRect();
+    const rect = img?.getBoundingClientRect();
+    const next = rect && rect.width ? { top: rect.top - origin.top + 8, right: origin.right - rect.right + 8 } : null;
+    setBox((prev) => (prev && next && prev.top === next.top && prev.right === next.right ? prev : next));
+  }, { key: target ?? "" });
 
   if (!target || !box || jobs.some((j) => j.blockIds.includes(target))) return null;
   return (
@@ -319,42 +330,76 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     [page.id],
   );
 
-  const save = async () => {
+  const lastMarkdown = useRef(0);
+  const saving = useRef<Promise<void> | null>(null);
+  const failures = useRef(0);
+
+  /** Enregistre si besoin. `force` : copie Markdown aussi (sinon au plus toutes les 15 s, c'est le plus coûteux). */
+  const save = async (force = false): Promise<void> => {
     window.clearTimeout(timer.current);
+    if (saving.current) await saving.current;
     if (!dirty.current) return;
     dirty.current = false;
     const blocks = editor.document;
     let markdown: string | undefined;
-    try {
-      markdown = editor.blocksToMarkdownLossy(blocks);
-    } catch {
-      markdown = undefined;
+    if (force || Date.now() - lastMarkdown.current > 15_000) {
+      try {
+        markdown = editor.blocksToMarkdownLossy(blocks);
+        lastMarkdown.current = Date.now();
+      } catch {
+        markdown = undefined;
+      }
     }
-    await call("savePage", {
+    const attempt = call("savePage", {
       id: page.id,
       title: latest.current.title,
       icon: latest.current.icon,
       content: JSON.stringify(blocks),
       plain: blocksToText(blocks as any[]),
       markdown,
-    });
-    onSaving("saved");
+    })
+      .then(() => {
+        failures.current = 0;
+        if (!dirty.current) onSaving("saved");
+      })
+      .catch(() => {
+        // Échec : on garde la page « à enregistrer » et on réessaie bientôt.
+        dirty.current = true;
+        failures.current += 1;
+        onSaving("error");
+        if (failures.current === 1) onToast("Enregistrement impossible pour l'instant, nouvelle tentative…");
+        window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(() => void save(), Math.min(10_000, 1000 * 2 ** failures.current));
+      });
+    saving.current = attempt;
+    await attempt;
+    saving.current = null;
   };
 
   const schedule = () => {
     dirty.current = true;
     onSaving("saving");
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(save, 400);
+    timer.current = window.setTimeout(() => void save(), 400);
   };
 
-  // Enregistre ce qui reste en attente quand on change de page ou qu'on ferme.
+  // Enregistre ce qui reste en attente : changement de page, d'app, fermeture, et toutes les 5 s par sécurité.
   useEffect(() => {
-    const onHide = () => void save();
+    const flush = () => save(true);
+    const onHide = () => void save(true);
+    const onVisibility = () => document.visibilityState === "hidden" && void save(true);
+    flushers.add(flush);
     window.addEventListener("pagehide", onHide);
+    window.addEventListener("blur", onHide);
+    document.addEventListener("visibilitychange", onVisibility);
+    const interval = window.setInterval(() => dirty.current && void save(), 5000);
     return () => {
+      flushers.delete(flush);
       window.removeEventListener("pagehide", onHide);
-      void save();
+      window.removeEventListener("blur", onHide);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.clearInterval(interval);
+      void save(true);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page.id]);
@@ -463,6 +508,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
   const applyJob = (job: Job, how: "replace" | "insert") => {
     let parsed: any[];
     if (job.action.id === "structured") {
+      snapshotBeforeAI(page.id);
       const block = editor.getBlock(job.blockIds[0]) as any;
       if (block) {
         const text = cleanMarkdown(job.result ?? "").replace(/^```\w*\n?|```$/g, "").trim();
@@ -493,6 +539,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
       parsed = enrichBlocks(editor.tryParseMarkdownToBlocks(cleanMarkdown(job.result ?? "")) as any[]);
     }
     if (!parsed.length) return removeJob(job.id);
+    snapshotBeforeAI(page.id);
     const existing = job.blockIds.map((id) => editor.getBlock(id)).filter(Boolean) as any[];
     if (!existing.length) {
       editor.insertBlocks(parsed, editor.document[editor.document.length - 1], "after");
@@ -708,7 +755,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
   );
 
   useImperativeHandle(ref, () => ({
-    flush: save,
+    flush: () => save(true),
     markdown: () => editor.blocksToMarkdownLossy(editor.document),
     imageUrls: () => allBlocks(editor.document).filter((b) => b.type === "image" && b.props?.url).map((b) => b.props.url),
     openAI: (customOnly?: boolean) => openAI({ customOnly }),

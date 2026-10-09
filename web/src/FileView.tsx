@@ -1,45 +1,61 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { Columns2, Eye, ExternalLink, Search, Sparkles, X } from "lucide-react";
 import { call, fileUrl, isNative, thumbUrl, type FileMeta } from "./bridge";
 import { FileGlyph, fileKind, formatSize, hasText } from "./icons";
 import type { PageTask } from "./ai";
 
-/** Zone où l'app Mac pose son lecteur PDF natif (PDFKit). Masqué quand un menu passe par-dessus. */
-function PdfSurface({ file, covered }: { file: FileMeta; covered: boolean }) {
+/**
+ * Zone où l'app Mac pose son aperçu natif (PDF : PDFKit ; Word, PowerPoint, Excel, Pages… : Quick Look).
+ * Masqué quand un menu ou une fenêtre passe par-dessus. Repositionné seulement quand sa taille ou la fenêtre change.
+ */
+export function PreviewSurface({ fileId, path, covered, fallback }: { fileId?: string; path?: string; covered: boolean; fallback?: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const el = ref.current;
     if (!el || !isNative) return;
-    let frame = 0;
     let last = "";
+    let frame = 0;
     const place = () => {
+      frame = 0;
       const r = el.getBoundingClientRect();
       const key = `${r.x}|${r.y}|${r.width}|${r.height}|${covered}`;
-      if (key !== last) {
-        last = key;
-        if (covered || !r.width) call("hidePDF");
-        else call("showPDF", { id: file.id, rect: { x: r.x, y: r.y, width: r.width, height: r.height } });
-      }
-      frame = requestAnimationFrame(place);
+      if (key === last) return;
+      last = key;
+      if (covered || !r.width) call("hidePDF");
+      else call("showPreview", { id: fileId, path, rect: { x: r.x, y: r.y, width: r.width, height: r.height } });
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(place);
     };
     place();
+    const observer = new ResizeObserver(schedule);
+    observer.observe(el);
+    observer.observe(document.body);
+    window.addEventListener("resize", schedule);
+    // Les panneaux voisins (barre latérale, écran divisé) peuvent déplacer la zone sans la redimensionner.
+    const content = el.closest(".content, .export-preview-pane");
+    if (content) observer.observe(content);
     return () => {
       cancelAnimationFrame(frame);
+      observer.disconnect();
+      window.removeEventListener("resize", schedule);
       call("closePDF");
     };
-  }, [file.id, covered]);
+  }, [fileId, path, covered]);
 
   return (
     <div className="pdf-surface" ref={ref}>
-      {!isNative && <iframe title={file.name} src={fileUrl(file)} />}
+      {!isNative && (fallback ?? <div className="preview-placeholder">L'aperçu s'affiche dans l'app Mac.</div>)}
     </div>
   );
 }
 
 function FileBody({ file, covered }: { file: FileMeta; covered: boolean }) {
   const ext = file.ext.toLowerCase();
-  if (ext === "pdf") return <PdfSurface file={file} covered={covered} />;
+  if (["pdf", "doc", "docx", "rtf", "odt", "pages", "ppt", "pptx", "key", "xls", "xlsx", "numbers", "csv", "txt", "md"].includes(ext)) {
+    return <PreviewSurface fileId={file.id} covered={covered} />;
+  }
   if (["png", "jpg", "jpeg", "gif", "webp", "heic"].includes(ext))
     return (
       <div className="file-image">

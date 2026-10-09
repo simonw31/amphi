@@ -3,39 +3,57 @@ import PDFKit
 import Quartz
 import QuickLookThumbnailing
 
-/// Lecteur PDF natif posé par-dessus la zone que l'interface lui réserve.
-final class PDFOverlay {
-    private let view = PDFView()
-    private(set) var fileId: String?
+/// Aperçu natif posé par-dessus la zone que l'interface lui réserve :
+/// PDFKit pour les PDF (recherche, sélection, zoom), Quick Look pour Word, PowerPoint, Excel, Pages, Keynote…
+final class PreviewOverlay {
+    private let pdfView = PDFView()
+    private var quickLook: QLPreviewView?
+    private(set) var key: String?
 
     init() {
-        view.autoScales = true
-        view.displayMode = .singlePageContinuous
-        view.displaysPageBreaks = true
-        view.backgroundColor = .clear
-        view.wantsLayer = true
-        view.layer?.cornerRadius = 10
-        view.layer?.masksToBounds = true
+        pdfView.autoScales = true
+        pdfView.displayMode = .singlePageContinuous
+        pdfView.displaysPageBreaks = true
+        pdfView.backgroundColor = .clear
+        pdfView.wantsLayer = true
+        pdfView.layer?.cornerRadius = 10
+        pdfView.layer?.masksToBounds = true
     }
 
-    func show(url: URL, fileId: String, frame: NSRect, in container: NSView, above sibling: NSView) {
-        if self.fileId != fileId {
-            view.document = PDFDocument(url: url)
-            self.fileId = fileId
+    func show(url: URL, key: String, frame: NSRect, in container: NSView, above sibling: NSView) {
+        let isPDF = url.pathExtension.lowercased() == "pdf"
+        if self.key != key {
+            close()
+            self.key = key
+            if isPDF {
+                pdfView.document = PDFDocument(url: url)
+            } else if let view = QLPreviewView(frame: frame, style: .normal) {
+                view.autostarts = true
+                view.wantsLayer = true
+                view.layer?.cornerRadius = 10
+                view.layer?.masksToBounds = true
+                view.previewItem = url as NSURL
+                quickLook = view
+            }
         }
+        let view: NSView = isPDF ? pdfView : (quickLook ?? pdfView)
         view.frame = frame
         if view.superview == nil { container.addSubview(view, positioned: .above, relativeTo: sibling) }
         view.isHidden = false
     }
 
     func hide() {
-        view.isHidden = true
+        pdfView.isHidden = true
+        quickLook?.isHidden = true
     }
 
     func close() {
-        view.removeFromSuperview()
-        view.document = nil
-        fileId = nil
+        pdfView.removeFromSuperview()
+        pdfView.document = nil
+        quickLook?.close()
+        quickLook?.removeFromSuperview()
+        quickLook = nil
+        key = nil
     }
 }
 

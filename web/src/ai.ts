@@ -221,7 +221,7 @@ export function cleanMarkdown(text: string) {
 export type Job = {
   id: string;
   pageId: string | null;
-  kind: "block" | "page" | "search";
+  kind: "block" | "page" | "search" | "agent";
   /** Type du bloc visé pour une modification structurée (chart, diagram, math). */
   target?: string;
   blockIds: string[];

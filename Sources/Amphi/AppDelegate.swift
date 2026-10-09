@@ -15,7 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var importMenuItem: NSMenuItem?
     private let menuAnchor = NSView()
     private var insertMenu: NSMenu?
-    private let pdfOverlay = PDFOverlay()
+    private let preview = PreviewOverlay()
     private let quickLook = QuickLookController()
     private var contentContainer: NSView?
     private let processingQueue = DispatchQueue(label: "amphi.images", qos: .userInitiated)
@@ -59,6 +59,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         buildMenu()
         buildWindow()
         detectAgents()
+        // Sauvegarde du jour de la base (une copie par jour, 21 jours gardés), un peu après le lancement.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in self?.store?.backup() }
         // Autotest : AMPHI_SELFTEST=<dossier> exécute du Python et du R et exporte un PDF et un .docx dans ce dossier.
         if let folder = ProcessInfo.processInfo.environment["AMPHI_SELFTEST"] {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.selfTest(URL(fileURLWithPath: folder)) }
@@ -86,6 +88,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    /// Avant de quitter : l'interface enregistre tout (3 s au plus), puis la base est écrite et sauvegardée.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let webView else { return .terminateNow }
+        var answered = false
+        let finish = { [weak self] in
+            guard !answered else { return }
+            answered = true
+            self?.store?.backup()
+            self?.store?.checkpoint()
+            Log.info("Fermeture : tout est enregistré")
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        webView.callAsyncJavaScript("return window.amphiFlush ? await window.amphiFlush() : true", arguments: [:], in: nil, in: .page) { _ in
+            finish()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { finish() }
+        return .terminateLater
+    }
+
+    func applicationWillResignActive(_ notification: Notification) {
+        webView?.evaluateJavaScript("window.amphiFlush && window.amphiFlush()")
+    }
 
     private func buildWindow() {
         let config = WKWebViewConfiguration()
@@ -218,6 +243,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         export.addItem(command("Markdown…", "exportMd", key: ""))
         export.addItem(command("Page web (HTML)…", "exportHtml", key: ""))
         add(export, title: "Exporter", to: file)
+        file.addItem(command("Historique de la page…", "history", key: "y", modifiers: [.command, .option]))
+        file.addItem(command("Corbeille", "trash", key: ""))
         file.addItem(.separator())
         file.addItem(withTitle: "Fermer la fenêtre", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         add(file, title: "Fichier", to: main)
@@ -292,6 +319,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         add(ai, title: "IA", to: main)
 
         let study = NSMenu(title: "Révision")
+        study.addItem(command("Planning", "planning", key: "l", modifiers: [.command, .shift]))
+        study.addItem(command("Agents (questions, synthèses, plusieurs fichiers)", "agents", key: "a", modifiers: [.command, .shift]))
+        study.addItem(.separator())
         study.addItem(command("Réviser les flashcards", "review", key: "r", modifiers: [.command, .shift]))
         study.addItem(command("Quiz de la page", "openQuiz", key: ""))
         study.addItem(command("Tâches", "tasks", key: "t", modifiers: [.command, .shift]))
@@ -566,17 +596,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         quickLook.show(urls)
     }
 
-    /// Place le lecteur PDF natif sur le rectangle (en points CSS) que l'interface lui réserve.
-    func showPDF(id: String, rect: [String: Double]) {
-        guard let url = store?.fileURL(id: id), let container = contentContainer,
+    /// Place l'aperçu natif (PDF, Word, PowerPoint…) sur le rectangle (en points CSS) que l'interface lui réserve.
+    /// `id` = fichier rangé ; `path` = fichier temporaire (aperçu d'un export).
+    func showPreview(id: String?, path: String?, rect: [String: Double]) {
+        let url = id.flatMap { store?.fileURL(id: $0) } ?? path.map { URL(fileURLWithPath: $0) }
+        guard let url, let container = contentContainer,
               let x = rect["x"], let y = rect["y"], let width = rect["width"], let height = rect["height"] else { return }
         let zoom = webView.pageZoom
         let flippedY = webView.bounds.height - (y + height) * zoom
-        pdfOverlay.show(url: url, fileId: id, frame: NSRect(x: x * zoom, y: flippedY, width: width * zoom, height: height * zoom),
-                        in: container, above: webView)
+        let key = id ?? "\(path ?? "")@\((try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate?.timeIntervalSince1970) ?? 0)"
+        preview.show(url: url, key: key, frame: NSRect(x: x * zoom, y: flippedY, width: width * zoom, height: height * zoom),
+                     in: container, above: webView)
     }
 
-    func hidePDF() { pdfOverlay.hide() }
+    func hidePDF() { preview.hide() }
 
     /// Un lien amphi://file/… (bloc fichier dans une note) s'ouvre dans le lecteur de l'app.
     private func openAmphiFile(_ url: URL) -> Bool {
@@ -584,7 +617,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         emit(["type": "openFile", "id": url.deletingPathExtension().lastPathComponent])
         return true
     }
-    func closePDF() { pdfOverlay.close() }
+    func closePDF() { preview.close() }
 
     func ocrImage(url: String, completion: @escaping (String) -> Void) {
         guard let store, let name = URL(string: url)?.lastPathComponent else { return completion("") }
@@ -722,6 +755,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 completion(nil)
             }
         }
+        // Aperçu : fichier temporaire, sans fenêtre Enregistrer.
+        if destination == "temp" {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("amphi-apercu", isDirectory: true)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let url = folder.appendingPathComponent("\(UUID().uuidString.prefix(8))-\(name)")
+            switch format {
+            case "pdf":
+                return exporter.pdf(html: html, to: url) { completion($0 ? url.path : nil) }
+            case "docx":
+                completion((Data(base64Encoded: html).map { (try? $0.write(to: url)) != nil } ?? false) ? url.path : nil)
+            default:
+                completion(nil)
+            }
+            return
+        }
         // Autotest : chemin de dossier fourni directement.
         if destination.hasPrefix("/") {
             return write(URL(fileURLWithPath: destination).appendingPathComponent(name))
@@ -803,6 +851,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     func rasterize(html: String, width: Double, completion: @escaping ([String: Any]?) -> Void) {
         exporter.rasterize(html: html, width: width, completion: completion)
+    }
+
+    /// Enregistre sous… un fichier déjà prêt (après l'aperçu d'un export).
+    func saveFileAs(path: String, name: String, completion: @escaping (String?) -> Void) {
+        let source = URL(fileURLWithPath: path)
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = name
+        panel.canCreateDirectories = true
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url else { return completion(nil) }
+            try? FileManager.default.removeItem(at: url)
+            do {
+                try FileManager.default.copyItem(at: source, to: url)
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+                completion(url.path)
+            } catch {
+                completion(nil)
+            }
+        }
     }
 
     /// Google Docs : on copie la page en texte riche puis on ouvre un nouveau document (⌘V pour coller).

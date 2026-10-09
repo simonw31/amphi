@@ -4,59 +4,7 @@ import { call } from "./bridge";
 import { EngineSwitch } from "./AIMenu";
 import { setAutoTranscribe, useAutoTranscribe } from "./ai";
 import { GoogleSettings } from "./ExportDialog";
-
-export type UiSettings = {
-  accent: string;
-  font: "system" | "serif" | "rounded" | "mono";
-  size: number;
-  width: "normal" | "wide" | "full";
-  prediction: "amphi" | "macos" | "off";
-  openHome: boolean;
-};
-
-export const DEFAULT_SETTINGS: UiSettings = { accent: "blue", font: "system", size: 16, width: "normal", prediction: "amphi", openHome: false };
-
-const ACCENTS: Record<string, { light: string; dark: string; label: string }> = {
-  blue: { light: "#2f7cf6", dark: "#3d8bff", label: "Bleu" },
-  violet: { light: "#7c5cff", dark: "#9d85ff", label: "Violet" },
-  pink: { light: "#d6409f", dark: "#e85fb2", label: "Rose" },
-  orange: { light: "#e5772f", dark: "#f0883e", label: "Orange" },
-  green: { light: "#1f9d55", dark: "#2fb36a", label: "Vert" },
-  graphite: { light: "#5b5b60", dark: "#9a9aa0", label: "Graphite" },
-};
-
-const FONTS: Record<UiSettings["font"], { css: string; label: string }> = {
-  system: { css: "-apple-system, BlinkMacSystemFont, sans-serif", label: "Système" },
-  serif: { css: '"New York", ui-serif, Georgia, serif', label: "Serif" },
-  rounded: { css: "ui-rounded, -apple-system, sans-serif", label: "Arrondie" },
-  mono: { css: "ui-monospace, Menlo, monospace", label: "Mono" },
-};
-
-const WIDTHS: Record<UiSettings["width"], { px: string; label: string }> = {
-  normal: { px: "820px", label: "Normale" },
-  wide: { px: "1040px", label: "Large" },
-  full: { px: "100%", label: "Pleine" },
-};
-
-/** Applique les réglages d'apparence (variables CSS sur la racine). */
-export function applySettings(s: UiSettings) {
-  const root = document.documentElement;
-  const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-  const accent = ACCENTS[s.accent] ?? ACCENTS.blue;
-  root.style.setProperty("--accent", dark ? accent.dark : accent.light);
-  root.style.setProperty("--accent-soft", `color-mix(in srgb, ${dark ? accent.dark : accent.light} ${dark ? 20 : 12}%, transparent)`);
-  root.style.setProperty("--editor-font", FONTS[s.font].css);
-  root.style.setProperty("--editor-size", `${s.size}px`);
-  root.style.setProperty("--page-width", WIDTHS[s.width].px);
-}
-
-export async function loadSettings(): Promise<UiSettings> {
-  try {
-    return { ...DEFAULT_SETTINGS, ...JSON.parse((await call<string | null>("getPref", { key: "ui.settings" })) ?? "{}") };
-  } catch {
-    return DEFAULT_SETTINGS;
-  }
-}
+import { ACCENTS, FONTS, WIDTHS, type UiSettings } from "./settingsCore";
 
 export function Settings({ value, onChange, onClose }: { value: UiSettings; onChange(next: UiSettings): void; onClose(): void }) {
   const auto = useAutoTranscribe();

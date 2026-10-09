@@ -7,7 +7,7 @@ const models = new Map<string, { model: CourseModel; at: number }>();
 /** Modèle du cours (notes de la page parente et de ses sous-pages, plus un peu de toutes les notes), mis en cache 2 min. */
 async function modelFor(rootId: string): Promise<CourseModel> {
   const cached = models.get(rootId);
-  if (cached && Date.now() - cached.at < 120_000) return cached.model;
+  if (cached && Date.now() - cached.at < 600_000) return cached.model;
   const [course, all] = await Promise.all([call<string>("corpus", { rootId }), call<string>("corpus", {})]);
   const model = new CourseModel();
   // Le vocabulaire du cours compte double.

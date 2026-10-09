@@ -31,7 +31,7 @@ final class Store {
         }
         try exec("""
             PRAGMA journal_mode = WAL;
-            PRAGMA synchronous = NORMAL;
+            PRAGMA synchronous = FULL;
             CREATE TABLE IF NOT EXISTS pages (
                 id TEXT PRIMARY KEY,
                 parent_id TEXT,
@@ -104,6 +104,7 @@ final class Store {
         if !query("PRAGMA table_info(pages)").contains(where: { $0["name"] as? String == "view" }) {
             run("ALTER TABLE pages ADD COLUMN view TEXT NOT NULL DEFAULT 'doc'")
         }
+        migratePlanning()
         Log.info("Base ouverte : \(path)")
     }
 
@@ -219,6 +220,38 @@ final class Store {
             [pageId, row["title"] as? String ?? "", (row["plain"] as? String ?? "") + "\n" + ocr])
     }
 
+    func reindexPublic(pageId: String) {
+        reindex(pageId: pageId)
+    }
+
+    /// Copie de sauvegarde cohérente de la base (une par jour, les 21 dernières gardées).
+    @discardableResult
+    func backup(force: Bool = false) -> URL? {
+        let folder = directory.appendingPathComponent("backups", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let formatter = DateFormatter()
+        formatter.dateFormat = force ? "yyyy-MM-dd-HHmmss" : "yyyy-MM-dd"
+        let url = folder.appendingPathComponent("amphi-\(formatter.string(from: Date())).sqlite")
+        if !force && FileManager.default.fileExists(atPath: url.path) { return nil }
+        let escaped = url.path.replacingOccurrences(of: "'", with: "''")
+        do {
+            try exec("VACUUM INTO '\(escaped)'")
+        } catch {
+            Log.info("Sauvegarde impossible : \(error)")
+            return nil
+        }
+        let old = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])
+            .filter { $0.hasPrefix("amphi-") && $0.hasSuffix(".sqlite") }.sorted()
+        for name in old.dropLast(21) { try? FileManager.default.removeItem(at: folder.appendingPathComponent(name)) }
+        Log.info("Sauvegarde : \(url.lastPathComponent)")
+        return url
+    }
+
+    /// Écrit le journal WAL dans la base principale (à la fermeture).
+    func checkpoint() {
+        try? exec("PRAGMA wal_checkpoint(TRUNCATE)")
+    }
+
     func search(_ text: String) -> [[String: Any]] {
         let terms = text
             .components(separatedBy: CharacterSet.alphanumerics.inverted)
@@ -237,7 +270,7 @@ final class Store {
 
     // MARK: - SQLite
 
-    private func exec(_ sql: String) throws {
+    func exec(_ sql: String) throws {
         var error: UnsafeMutablePointer<CChar>?
         if sqlite3_exec(db, sql, nil, nil, &error) != SQLITE_OK {
             let message = error.map { String(cString: $0) } ?? "erreur inconnue"
