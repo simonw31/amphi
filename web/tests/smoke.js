@@ -475,6 +475,131 @@ scenario("OneNote", { url: "/?demo" }, () => {
   noNewErrors();
 });
 
+scenario("Édition", { url: "/?demo" }, () => {
+  const items = (type) => $$(`.scroll .bn-editor [data-content-type="${type}"]`);
+  const inlineOf = (type, text) => items(type).map((el) => el.querySelector(".bn-inline-content")).find((el) => el?.textContent === text);
+  async function caretIn(el, atEnd = true) {
+    editorDom().focus();
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    range.collapse(!atEnd);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    await sleep(80);
+  }
+  async function numberedList() {
+    await newBlock();
+    await typeText("1. un");
+    key("Enter");
+    await sleep(60);
+    await typeText("deux");
+    key("Enter");
+    await sleep(60);
+    await typeText("trois");
+    await sleep(100);
+  }
+  const numbers = () => items("numberedListItem").map((el) => `${el.getAttribute("data-index")}:${el.querySelector(".bn-inline-content")?.textContent}`);
+
+  test("liste numérotée : Entrée au milieu garde la numérotation", async () => {
+    await booted();
+    await numberedList();
+    await caretIn(inlineOf("numberedListItem", "deux"));
+    key("Enter");
+    await sleep(80);
+    await typeText("insérée");
+    await waitFor(() => numbers().join(",") === "1:un,2:deux,3:insérée,4:trois", { message: `numérotation ${numbers().join(",")}` });
+  });
+
+  test("photo au milieu d'une liste numérotée : sous la puce, la numérotation continue", async () => {
+    await caretIn(inlineOf("numberedListItem", "deux"));
+    window.amphiNative({ type: "insertImage", url: "amphi://asset/test-photo.jpg", pageId: null });
+    await sleep(300);
+    assertEqual(numbers().join(","), "1:un,2:deux,3:insérée,4:trois", "numérotation après la photo");
+    const deux = items("numberedListItem").find((el) => el.textContent === "deux").closest(".bn-block");
+    assert(deux.querySelector('.bn-block-group [data-content-type="image"]'), "la photo est rangée sous la puce « deux »");
+  });
+
+  test("coller une image dans une puce : sous la puce, la liste reste entière", async () => {
+    await newBlock();
+    await typeText("- point A");
+    key("Enter");
+    await sleep(60);
+    await typeText("point B");
+    await caretIn(inlineOf("bulletListItem", "point A"));
+    const done = window.amphiPaste({ html: '<p><img src="amphi://asset/capture.png"></p>', images: 1, source: "images" });
+    assert(done, "collage pris en charge par l'éditeur");
+    await sleep(300);
+    const a = items("bulletListItem").find((el) => el.textContent === "point A").closest(".bn-block");
+    assert(a.querySelector('.bn-block-group [data-content-type="image"]'), "image sous « point A »");
+    assertEqual(items("bulletListItem").map((el) => el.textContent).filter(Boolean).join(","), "point A,point B", "puces intactes");
+  });
+
+  test("coller une image sur une puce vide : elle va sous la puce précédente, on continue la liste", async () => {
+    await caretIn(inlineOf("bulletListItem", "point B"));
+    key("Enter");
+    await sleep(80);
+    window.amphiPaste({ html: '<p><img src="amphi://asset/capture2.png"></p>', images: 1, source: "images" });
+    await sleep(300);
+    const b = items("bulletListItem").find((el) => el.textContent === "point B").closest(".bn-block");
+    assert(b.querySelector('.bn-block-group [data-content-type="image"]'), "image sous « point B »");
+    const sel = window.getSelection();
+    const host = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement).closest("[data-content-type]");
+    assertEqual(host?.getAttribute("data-content-type"), "bulletListItem", "curseur resté sur une puce");
+  });
+
+  test("curseur : position juste après du gras et en début de ligne", async () => {
+    const { caretPoint } = await import("/src/SmoothCaret.tsx");
+    await newBlock();
+    await typeText("avant ");
+    key("b", { metaKey: true });
+    await typeText("gras");
+    key("b", { metaKey: true });
+    await typeText(" après");
+    await sleep(100);
+    const line = $$(".scroll .bn-editor .bn-inline-content").find((el) => el.textContent === "avant gras après");
+    assert(line, "ligne tapée");
+    const strong = line.querySelector("strong, b, [data-style-type='bold']") ?? line;
+    // Juste après le gras : la position est entre deux nœuds (là où WebKit ne donne parfois aucun rectangle).
+    const range = document.createRange();
+    range.setStartAfter(strong);
+    range.collapse(true);
+    const point = caretPoint(range, line);
+    const glyph = document.createRange();
+    const text = [...strong.childNodes].find((n) => n.nodeType === 3) ?? strong.firstChild;
+    glyph.setStart(text, text.data.length - 1);
+    glyph.setEnd(text, text.data.length);
+    const expected = glyph.getBoundingClientRect().right;
+    assert(point, "position trouvée");
+    assert(Math.abs(point.x - expected) < 3, `x=${point.x} attendu ≈ ${expected}`);
+    assert(point.x > line.getBoundingClientRect().left + 20, "pas renvoyé au début de la ligne");
+    // Début de ligne.
+    const start = document.createRange();
+    start.selectNodeContents(line);
+    start.collapse(true);
+    const p0 = caretPoint(start, line);
+    assert(p0 && Math.abs(p0.x - line.getBoundingClientRect().left) < 4, `début de ligne x=${p0?.x}`);
+  });
+
+  test("frappe : chaque touche est traitée en moins de 16 ms (une image d'écran)", async () => {
+    await newBlock();
+    const times = [];
+    for (const ch of "Le besoin en fonds de roulement finance le cycle d'exploitation") {
+      const t = performance.now();
+      document.execCommand("insertText", false, ch);
+      times.push(performance.now() - t);
+      await sleep(12);
+    }
+    times.sort((a, b) => a - b);
+    const median = times[Math.floor(times.length / 2)];
+    const worst = times[Math.floor(times.length * 0.95)];
+    window.__typing = { median, worst };
+    assert(median < 8 && worst < 16, `médiane ${median.toFixed(1)} ms, 95e centile ${worst.toFixed(1)} ms`);
+  });
+
+  noNewErrors();
+});
+
 scenario("Modules", { url: "/?demo" }, () => {
   test("pasteClean : HTML de Word et Google Docs nettoyé", async () => {
     const { cleanPastedHTML, textToBlocks } = await import("/src/pasteClean.ts");

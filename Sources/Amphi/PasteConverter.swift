@@ -24,8 +24,10 @@ enum PasteConverter {
             return true
         }
         if types.contains(.rtf) && !types.contains(.html) { return true }
-        // Plusieurs images à la fois (sélection de photos dans Pages, Keynote, Photos…).
-        return (pasteboard.pasteboardItems ?? []).filter { item in imageTypes.contains { item.types.contains($0) } }.count > 1
+        // Fichiers copiés dans le Finder : l'éditeur les range lui-même (sinon on collerait leur icône).
+        if types.contains(.fileURL) { return false }
+        // Images (capture d'écran, photo copiée, sélection de diapos…) : notre insertion respecte les listes.
+        return (pasteboard.pasteboardItems ?? []).contains { item in imageTypes.contains { item.types.contains($0) } }
     }
 
     static func convert(_ pasteboard: NSPasteboard, save: @escaping (Data, String) -> String?) -> Payload? {

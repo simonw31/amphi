@@ -4,6 +4,73 @@ import { useEffect, useRef } from "react";
  * Curseur de texte de l'éditeur : un trait fin qui glisse d'une position à l'autre
  * et clignote doucement au repos (le curseur natif de WebKit est masqué dans .bn-editor).
  */
+/** Rectangle d'un caractère du nœud texte, entre deux positions. */
+function charRect(node: Text, from: number, to: number): DOMRect | null {
+  const r = document.createRange();
+  r.setStart(node, from);
+  r.setEnd(node, to);
+  const rects = [...r.getClientRects()].filter((x) => x.height > 0);
+  return rects.length ? rects[rects.length - 1] : null;
+}
+
+/** Dernier nœud texte non vide dans un élément (pour se caler sur le caractère qui précède le curseur). */
+function lastText(node: Node | null): Text | null {
+  if (!node) return null;
+  if (node.nodeType === Node.TEXT_NODE) return (node as Text).data.length ? (node as Text) : null;
+  for (let child = node.lastChild; child; child = child.previousSibling) {
+    const found = lastText(child);
+    if (found) return found;
+  }
+  return null;
+}
+
+function firstText(node: Node | null): Text | null {
+  if (!node) return null;
+  if (node.nodeType === Node.TEXT_NODE) return (node as Text).data.length ? (node as Text) : null;
+  for (let child = node.firstChild; child; child = child.nextSibling) {
+    const found = firstText(child);
+    if (found) return found;
+  }
+  return null;
+}
+
+/**
+ * Où dessiner le curseur. WebKit ne donne pas toujours de rectangle pour une position vide
+ * (juste après du gras, un lien, au début d'un nœud texte) : on se cale alors sur le caractère voisin.
+ */
+export function caretPoint(range: Range, box: Element): { x: number; mid: number } | null {
+  const direct = [...range.getClientRects()].find((r) => r.height > 0);
+  if (direct) return { x: direct.left, mid: direct.top + direct.height / 2 };
+
+  const { startContainer: node, startOffset: offset } = range;
+  // Caractère juste avant le curseur : son bord droit.
+  let before: DOMRect | null = null;
+  if (node.nodeType === Node.TEXT_NODE && offset > 0) before = charRect(node as Text, offset - 1, offset);
+  else if (node.nodeType !== Node.TEXT_NODE && offset > 0) {
+    const prev = node.childNodes[offset - 1];
+    const text = lastText(prev);
+    if (text) before = charRect(text, text.data.length - 1, text.data.length);
+    else if (prev instanceof Element) before = prev.getBoundingClientRect();
+  }
+  if (before && before.height > 0) return { x: before.right, mid: before.top + before.height / 2 };
+
+  // Sinon le caractère juste après : son bord gauche.
+  let after: DOMRect | null = null;
+  if (node.nodeType === Node.TEXT_NODE && offset < (node as Text).data.length) after = charRect(node as Text, offset, offset + 1);
+  else if (node.nodeType !== Node.TEXT_NODE) {
+    const text = firstText(node.childNodes[offset] ?? null);
+    if (text) after = charRect(text, 0, 1);
+  }
+  if (after && after.height > 0) return { x: after.left, mid: after.top + after.height / 2 };
+
+  // Ligne vraiment vide : début de la zone de texte, au milieu de la première ligne.
+  if (box.textContent?.length) return null;
+  const style = getComputedStyle(box);
+  const r = box.getBoundingClientRect();
+  const line = parseFloat(style.lineHeight) || (parseFloat(style.fontSize) || 16) * 1.5;
+  return { x: r.left + parseFloat(style.paddingLeft || "0"), mid: r.top + parseFloat(style.paddingTop || "0") + line / 2 };
+}
+
 export function SmoothCaret() {
   const ref = useRef<HTMLDivElement>(null);
 
@@ -14,6 +81,10 @@ export function SmoothCaret() {
     let pending = false;
     let rest = 0;
     let shown = false;
+    let keyboardUntil = 0;
+    const onKey = () => {
+      keyboardUntil = performance.now() + 160;
+    };
 
     const hide = () => {
       if (!shown) return;
@@ -39,19 +110,14 @@ export function SmoothCaret() {
       const size = parseFloat(style.fontSize) || 16;
       const height = Math.round(size * 1.18);
 
-      let x: number;
-      let mid: number;
-      const rect = [...sel.getRangeAt(0).getClientRects()].find((r) => r.height > 0);
-      if (rect) {
-        x = rect.left;
-        mid = rect.top + rect.height / 2;
-      } else {
-        // Ligne vide : début de la zone de texte, au milieu de la première ligne.
-        const r = box.getBoundingClientRect();
-        const line = parseFloat(style.lineHeight) || size * 1.5;
-        x = r.left + parseFloat(style.paddingLeft || "0");
-        mid = r.top + parseFloat(style.paddingTop || "0") + line / 2;
+      const measured = caretPoint(sel.getRangeAt(0), box);
+      if (!measured) {
+        // Position introuvable : le curseur natif reprend la main plutôt qu'un trait au mauvais endroit.
+        document.documentElement.classList.add("caret-native");
+        return hide();
       }
+      document.documentElement.classList.remove("caret-native");
+      const { x, mid } = measured;
 
       // Hors de la zone visible (sous la barre du haut, par exemple) : rien à montrer.
       const view = editor.closest(".scroll, .side-pane, .split-pane")?.getBoundingClientRect() ?? document.body.getBoundingClientRect();
@@ -60,7 +126,8 @@ export function SmoothCaret() {
       const first = !shown;
       shown = true;
       caret.style.height = `${height}px`;
-      caret.classList.toggle("instant", first);
+      // Au clavier, le trait suit la frappe sans délai ; il ne glisse qu'au clic de souris.
+      caret.classList.toggle("instant", first || performance.now() < keyboardUntil);
       caret.style.transform = `translate3d(${Math.round(x * 2) / 2 - 1}px, ${Math.round(mid - height / 2)}px, 0)`;
       caret.classList.add("on");
       // Pendant la frappe le trait reste plein ; il se met à clignoter après une courte pause.
@@ -76,6 +143,7 @@ export function SmoothCaret() {
       queueMicrotask(place);
     };
 
+    document.addEventListener("keydown", onKey, true);
     document.addEventListener("selectionchange", schedule);
     document.addEventListener("input", schedule, true);
     document.addEventListener("scroll", schedule, { capture: true, passive: true });
@@ -87,7 +155,8 @@ export function SmoothCaret() {
     window.addEventListener("focus", schedule);
     return () => {
       window.clearTimeout(rest);
-      document.documentElement.classList.remove("smooth-caret");
+      document.documentElement.classList.remove("smooth-caret", "caret-native");
+      document.removeEventListener("keydown", onKey, true);
       document.removeEventListener("selectionchange", schedule);
       document.removeEventListener("input", schedule, true);
       document.removeEventListener("scroll", schedule, { capture: true });

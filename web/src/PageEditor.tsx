@@ -187,6 +187,31 @@ export async function fileToBase64(file: Blob): Promise<string> {
 const isEmptyBlock = (block: any) =>
   block?.type === "paragraph" && (!Array.isArray(block.content) || block.content.every((c: any) => !c.text?.trim()));
 
+const LIST_TYPES = new Set(["bulletListItem", "numberedListItem", "checkListItem", "toggleListItem"]);
+const isEmptyText = (block: any) => !Array.isArray(block?.content) || block.content.every((c: any) => !c.text?.trim() && c.type !== "pageLink");
+
+/**
+ * Insère des blocs au curseur sans casser une liste. Dans une liste, une photo ou un collage qui n'est pas
+ * lui-même une liste se range sous la puce (en retrait) : la liste et sa numérotation continuent.
+ * Renvoie les blocs insérés.
+ */
+function insertAtCursor(editor: any, blocks: any[]): any[] {
+  const current = editor.getTextCursorPosition().block as any;
+  const allList = blocks.every((b) => LIST_TYPES.has(b.type));
+  if (LIST_TYPES.has(current?.type) && !allList) {
+    // Puce vide (on vient d'appuyer sur Entrée) : sous la puce précédente, et la puce vide reste pour continuer.
+    const previous = editor.getTextCursorPosition().prevBlock as any;
+    const host = isEmptyText(current) && previous && LIST_TYPES.has(previous.type) ? previous : current;
+    const before = new Set((host.children ?? []).map((b: any) => b.id));
+    const atStart = host === current;
+    const children = atStart ? [...blocks, ...(host.children ?? [])] : [...(host.children ?? []), ...blocks];
+    editor.updateBlock(host, { children });
+    return (editor.getBlock(host.id)?.children ?? []).filter((b: any) => !before.has(b.id));
+  }
+  if (isEmptyBlock(current)) return editor.replaceBlocks([current], blocks).insertedBlocks;
+  return editor.insertBlocks(blocks, current, "after");
+}
+
 const cell = (text: string, bold = false) => [{ type: "text", text, styles: bold ? { bold: true } : {} }];
 
 const SWOT_TABLE = {
@@ -693,9 +718,12 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
         const blocks = htmlToBlocks(html);
         if (!blocks.length) return onToast("Rien à coller.");
         const current = editor.getTextCursorPosition().block as any;
-        const inserted = isEmptyBlock(current) ? editor.replaceBlocks([current], blocks).insertedBlocks : editor.insertBlocks(blocks, current, "after");
+        const inList = LIST_TYPES.has(current?.type) && !blocks.every((b: any) => LIST_TYPES.has(b.type));
+        const inserted = insertAtCursor(editor, blocks);
+        // Dans une liste, le curseur reste sur la puce pour continuer à écrire.
         const last = inserted[inserted.length - 1];
-        if (last) editor.setTextCursorPosition(last, "end");
+        if (inList) editor.setTextCursorPosition(editor.getBlock(current.id) ?? current, "end");
+        else if (last) editor.setTextCursorPosition(last, last.type === "image" ? "start" : "end");
         const imageIds = allBlocks(inserted).filter((b) => b.type === "image").map((b) => b.id);
         if (!images && !imageIds.length) return;
         const label = source === "rtf" ? "Pages" : source === "webarchive" || source === "html" ? "le document" : "le presse-papiers";
@@ -851,7 +879,11 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
       const current = editor.getTextCursorPosition().block as any;
       const image = { type: "image", props: { url } } as any;
       let inserted: any;
-      if (isEmptyBlock(current)) {
+      if (LIST_TYPES.has(current?.type)) {
+        // Prise de notes en liste : la diapo se range sous la puce, la numérotation continue.
+        inserted = insertAtCursor(editor, [image])[0];
+        editor.setTextCursorPosition(editor.getBlock(current.id) ?? current, "end");
+      } else if (isEmptyBlock(current)) {
         // On garde la ligne vide sous la photo pour continuer à écrire.
         inserted = editor.insertBlocks([image], current, "before")[0];
         editor.setTextCursorPosition(current, "start");

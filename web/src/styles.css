@@ -3334,8 +3334,12 @@ input[type="checkbox"]:active {
 }
 
 /* Curseur de texte fin et fluide (SmoothCaret.tsx) */
-html.smooth-caret .bn-editor {
+html.smooth-caret:not(.caret-native) .bn-editor {
   caret-color: transparent;
+}
+
+html.caret-native .bn-editor {
+  caret-color: var(--caret);
 }
 
 .smooth-caret-bar {

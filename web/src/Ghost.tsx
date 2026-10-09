@@ -4,6 +4,9 @@ import { CourseModel } from "./prediction";
 
 const models = new Map<string, { model: CourseModel; at: number }>();
 
+/** Une seule suggestion visible dans toute l'app (écran divisé compris). */
+let hideOther: (() => void) | null = null;
+
 /** Modèle du cours (notes de la page parente et de ses sous-pages, plus un peu de toutes les notes), mis en cache 2 min. */
 async function modelFor(rootId: string): Promise<CourseModel> {
   const cached = models.get(rootId);
@@ -61,21 +64,28 @@ export function useGhost(rootId: string, enabled: boolean, insert: (text: string
     window.clearTimeout(timer.current);
     setGhost(null);
     if (!enabled) return;
+    // Seulement quand on marque une pause : pendant la frappe, rien ne clignote ni ne se superpose.
     timer.current = window.setTimeout(() => {
       const at = textBeforeCaret(container());
       const suggestion = at && model.current?.suggest(at.text);
-      if (!at || !suggestion) return setGhost(null);
+      if (!at || !suggestion || !at.rect.height) return setGhost(null);
+      hideOther?.();
+      hideOther = () => setGhost(null);
       setGhost({ text: suggestion, x: at.rect.right, y: at.rect.top, h: at.rect.height });
-    }, 140);
+    }, 380);
   }, [enabled]);
 
   useEffect(() => {
     const hide = () => setGhost(null);
+    // Toute touche efface la suggestion tout de suite (Tab est traité avant, par l'éditeur).
+    const onKey = (e: KeyboardEvent) => e.key !== "Tab" && e.key !== "Shift" && setGhost(null);
+    document.addEventListener("keydown", onKey, true);
     document.addEventListener("selectionchange", update);
     document.addEventListener("scroll", hide, true);
     window.addEventListener("blur", hide);
     document.addEventListener("focusout", hide);
     return () => {
+      document.removeEventListener("keydown", onKey, true);
       document.removeEventListener("selectionchange", update);
       document.removeEventListener("scroll", hide, true);
       window.removeEventListener("blur", hide);
