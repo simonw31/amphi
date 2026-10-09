@@ -30,6 +30,9 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             guard let id = string("id") else { return replyHandler(nil, "id manquant") }
             store.savePage(id: id, title: string("title") ?? "", icon: string("icon") ?? "",
                            content: string("content") ?? "", plain: string("plain") ?? "")
+            if let markdown = string("markdown") {
+                store.exportMarkdown(id: id, title: string("title") ?? "", markdown: markdown)
+            }
             result = true
         case "movePage":
             guard let id = string("id") else { return replyHandler(nil, "id manquant") }
@@ -59,6 +62,62 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
         case "setState":
             UserDefaults.standard.set(string("state"), forKey: "uiState")
             result = true
+        case "agentStatus":
+            result = app.agents?.status.json ?? [:]
+        case "detectAgents":
+            app.detectAgents()
+            result = true
+        case "runAgent":
+            guard let id = string("id"), let engine = AgentRunner.Engine(rawValue: string("engine") ?? "") else {
+                return replyHandler(nil, "Paramètres invalides")
+            }
+            let images = params["images"] as? [String] ?? []
+            var prompt = string("prompt") ?? ""
+            let ocr = store.ocrText(urls: images)
+            if !ocr.isEmpty { prompt += "\n\nTexte lu automatiquement sur l'image (OCR, peut contenir des erreurs) :\n\(ocr)" }
+            let attach = params["attachImages"] as? Bool ?? true
+            app.agents?.run(id: id, engine: engine, system: string("system") ?? "", prompt: prompt,
+                            images: attach ? images : []) { [weak app] outcome in
+                switch outcome {
+                case .success(let text):
+                    app?.emit(["type": "agentDone", "id": id, "ok": true, "text": text])
+                case .failure(let error):
+                    app?.emit(["type": "agentDone", "id": id, "ok": false, "error": error.message, "code": error.code])
+                }
+            }
+            result = true
+        case "cancelAgent":
+            app.agents?.cancel(id: string("id") ?? "")
+            result = true
+        case "saveQuiz":
+            result = store.saveQuiz(pageId: string("pageId"), title: string("title") ?? "", data: string("data") ?? "{}")
+        case "listQuizzes":
+            result = store.listQuizzes(pageId: string("pageId") ?? "")
+        case "setQuizBest":
+            store.setQuizBest(id: string("id") ?? "", score: params["score"] as? Double ?? 0)
+            result = true
+        case "deleteQuiz":
+            store.deleteQuiz(id: string("id") ?? "")
+            result = true
+        case "addCards":
+            result = store.addCards(pageId: string("pageId"), cards: params["cards"] as? [[String: Any]] ?? [])
+        case "dueCards":
+            result = store.dueCards(pageId: string("pageId"), limit: params["limit"] as? Int ?? 50)
+        case "updateCard":
+            store.updateCard(id: string("id") ?? "", due: params["due"] as? Double ?? 0,
+                             interval: params["interval"] as? Double ?? 0, ease: params["ease"] as? Double ?? 2.5,
+                             reps: params["reps"] as? Int ?? 0, lapses: params["lapses"] as? Int ?? 0)
+            result = true
+        case "deleteCard":
+            store.deleteCard(id: string("id") ?? "")
+            result = true
+        case "cardStats":
+            result = store.cardStats()
+        case "allTasks":
+            result = store.allTasks()
+        case "setTaskChecked":
+            result = store.setTaskChecked(pageId: string("pageId") ?? "", blockId: string("blockId") ?? "",
+                                          checked: params["checked"] as? Bool ?? false)
         case "log":
             Log.info(string("message") ?? "")
             result = true

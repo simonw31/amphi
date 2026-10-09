@@ -3,6 +3,7 @@ import WebKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, WKNavigationDelegate, WKUIDelegate {
     var store: Store?
+    var agents: AgentRunner?
     var currentPageId: String?
 
     private var window: NSWindow!
@@ -10,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private let bridge = Bridge()
     private var importMenuItem: NSMenuItem?
     private let menuAnchor = NSView()
+    private var insertMenu: NSMenu?
     private let processingQueue = DispatchQueue(label: "amphi.images", qos: .userInitiated)
 
     private var straightenSlides: Bool {
@@ -30,8 +32,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             NSApp.terminate(nil)
             return
         }
+        agents = AgentRunner(directory: store!.directory, assetsDirectory: store!.assetsDirectory)
         buildMenu()
         buildWindow()
+        detectAgents()
         NSApp.activate(ignoringOtherApps: true)
         Log.info("Amphi lancé")
         // Diagnostic : AMPHI_DEBUG_PHOTO_MENU=1 ouvre le menu iPhone, le décrit dans le journal et le referme.
@@ -115,6 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         appMenu.addItem(withTitle: "À propos d'Amphi", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Ouvrir le dossier des données", action: #selector(revealData(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "Ouvrir les notes en Markdown", action: #selector(revealMarkdown(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Masquer Amphi", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let hideOthers = appMenu.addItem(withTitle: "Masquer les autres", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
@@ -149,6 +154,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         add(edit, title: "Édition", to: main)
 
         let insert = NSMenu(title: "Insertion")
+        insert.delegate = self
+        insertMenu = insert
         let photo = insert.addItem(withTitle: "Photo de la diapo (iPhone)", action: #selector(takeSlidePhoto(_:)), keyEquivalent: "p")
         photo.keyEquivalentModifierMask = [.command, .shift]
         photo.target = self
@@ -165,6 +172,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let straighten = insert.addItem(withTitle: "Redresser automatiquement les diapos", action: #selector(toggleStraighten(_:)), keyEquivalent: "")
         straighten.target = self
         add(insert, title: "Insertion", to: main)
+
+        let ai = NSMenu(title: "IA")
+        ai.addItem(command("Agent sur le bloc…", "aiBlock", key: "j"))
+        ai.addItem(command("Prompt personnalisé sur le bloc…", "aiCustom", key: "j", modifiers: [.command, .shift]))
+        ai.addItem(.separator())
+        ai.addItem(command("Fiche de révision de la page", "aiSheet", key: ""))
+        ai.addItem(command("Quiz sur la page", "aiQuiz", key: ""))
+        ai.addItem(command("Flashcards de la page", "aiCards", key: ""))
+        ai.addItem(command("Diapos de la page → notes", "aiSlides", key: ""))
+        ai.addItem(.separator())
+        ai.addItem(command("Utiliser Claude", "engineClaude", key: ""))
+        ai.addItem(command("Utiliser Codex", "engineCodex", key: ""))
+        ai.addItem(withTitle: "Revérifier Claude et Codex", action: #selector(redetect(_:)), keyEquivalent: "").target = self
+        add(ai, title: "IA", to: main)
+
+        let study = NSMenu(title: "Révision")
+        study.addItem(command("Réviser les flashcards", "review", key: "r", modifiers: [.command, .shift]))
+        study.addItem(command("Quiz de la page", "openQuiz", key: ""))
+        study.addItem(command("Tâches", "tasks", key: "t", modifiers: [.command, .shift]))
+        add(study, title: "Révision", to: main)
 
         let view = NSMenu(title: "Présentation")
         view.addItem(command("Afficher/masquer la barre latérale", "toggleSidebar", key: "s", modifiers: [.command, .control]))
@@ -217,6 +244,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc private func zoomIn(_ sender: Any?) { webView.pageZoom = min(webView.pageZoom + 0.1, 2) }
     @objc private func zoomOut(_ sender: Any?) { webView.pageZoom = max(webView.pageZoom - 0.1, 0.6) }
     @objc private func zoomReset(_ sender: Any?) { webView.pageZoom = 1 }
+    @objc private func redetect(_ sender: Any?) { detectAgents() }
+    @objc private func revealMarkdown(_ sender: Any?) {
+        if let directory = store?.markdownDirectory { NSWorkspace.shared.open(directory) }
+    }
     @objc private func revealData(_ sender: Any?) {
         if let directory = store?.directory { NSWorkspace.shared.activateFileViewerSelecting([directory]) }
     }
@@ -226,8 +257,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         return true
     }
 
+    func detectAgents() {
+        agents?.detect { [weak self] status in
+            self?.emit(["type": "agentStatus", "status": status.json])
+            // Diagnostic : AMPHI_DEBUG_AGENT=codex|claude lance une petite tâche et note le résultat.
+            if let name = ProcessInfo.processInfo.environment["AMPHI_DEBUG_AGENT"],
+               let engine = AgentRunner.Engine(rawValue: name) {
+                self?.agents?.run(id: "debug", engine: engine, system: "Réponds uniquement avec le texte demandé.",
+                                  prompt: "Reformule en une phrase : le bfr c'est ce que la boite doit financer pour tourner", images: []) { result in
+                    switch result {
+                    case .success(let text): Log.info("Test agent \(name) OK : \(text)")
+                    case .failure(let error): Log.info("Test agent \(name) KO : \(error.message)")
+                    }
+                }
+            }
+        }
+    }
+
     /// Envoie un événement à l'interface : `window.amphiNative(objet)`.
-    private func emit(_ event: [String: Any]) {
+    func emit(_ event: [String: Any]) {
         let json = Bridge.json(event)
         webView.evaluateJavaScript("window.amphiNative && window.amphiNative(\(json).v)")
     }
@@ -261,19 +309,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 let y = bottom * zoom + 6
                 point = NSPoint(x: x * zoom, y: self.webView.isFlipped ? y : self.webView.bounds.height - y)
             }
-            // Menu contextuel vide : AppKit y ajoute lui-même les entrées iPhone/iPad (doc Continuity Camera).
-            let menu = NSMenu(title: "Photo")
-            menu.delegate = self
+            // On ouvre le vrai menu « Insertion » (celui de la barre des menus, que macOS sait remplir)
+            // sous le curseur, positionné sur « Importer depuis l'iPhone ».
+            guard let menu = self.insertMenu else { return }
             self.photoMenu = menu
             self.autoTakePhoto = autoTakePhoto
-            let location = self.webView.convert(point, to: nil)
-            guard let event = NSEvent.mouseEvent(with: .rightMouseDown, location: location, modifierFlags: [],
-                                                 timestamp: ProcessInfo.processInfo.systemUptime,
-                                                 windowNumber: self.window.windowNumber, context: nil,
-                                                 eventNumber: 0, clickCount: 1, pressure: 1) else { return }
-            let requestor = self.window.firstResponder?.validRequestor(forSendType: nil, returnType: NSPasteboard.PasteboardType("public.jpeg"))
-            Log.info("Menu photo : app active=\(NSApp.isActive) fenêtre clé=\(self.window.isKeyWindow) répondeur=\(type(of: self.window.firstResponder as Any)) receveur=\(requestor.map { "\(type(of: $0))" } ?? "aucun")")
-            NSMenu.popUpContextMenu(menu, with: event, for: self.menuAnchor)
+            menu.popUp(positioning: self.importMenuItem, at: point, in: self.webView)
             self.photoMenu = nil
         }
     }
@@ -414,18 +455,33 @@ extension AppDelegate: NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) {
         guard menu === photoMenu else { return }
         Log.info("Menu photo ouvert :\n\(Self.describe(menu))")
-        if debugPhotoMenu {
-            // Le système peut remplir le menu juste après son ouverture : on regarde une seconde plus tard.
-            let timer = Timer(timeInterval: 1, repeats: false) { _ in
-                Log.info("Menu photo 1 s après :\n\(Self.describe(menu))")
-                menu.cancelTracking()
-            }
-            RunLoop.main.add(timer, forMode: .common)
+        if autoTakePhoto, !debugPhotoMenu, let (owner, index) = Self.findTakePhoto(in: menu) {
+            Log.info("Déclenchement immédiat de « \(owner.items[index].title) »")
+            menu.cancelTracking()
+            DispatchQueue.main.async { owner.performActionForItem(at: index) }
             return
         }
-        guard autoTakePhoto, let (owner, index) = Self.findTakePhoto(in: menu) else { return }
-        Log.info("Déclenchement automatique de « \(owner.items[index].title) »")
-        menu.cancelTracking()
-        DispatchQueue.main.async { owner.performActionForItem(at: index) }
+        // macOS remplit le sous-menu iPhone juste après l'ouverture : on surveille pendant 3 s.
+        var ticks = 0
+        let timer = Timer(timeInterval: 0.15, repeats: true) { [weak self] timer in
+            ticks += 1
+            guard let self, self.photoMenu === menu else { return timer.invalidate() }
+            if self.debugPhotoMenu, ticks == 7 {
+                Log.info("Menu photo 1 s après :\n\(Self.describe(menu))")
+                timer.invalidate()
+                menu.cancelTracking()
+                return
+            }
+            if self.autoTakePhoto, !self.debugPhotoMenu, let (owner, index) = Self.findTakePhoto(in: menu) {
+                Log.info("Déclenchement automatique de « \(owner.items[index].title) »")
+                timer.invalidate()
+                menu.cancelTracking()
+                DispatchQueue.main.async { owner.performActionForItem(at: index) }
+            } else if ticks > 20 {
+                Log.info("Pas de « Prendre une photo » après 3 s :\n\(Self.describe(menu))")
+                timer.invalidate()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
     }
 }

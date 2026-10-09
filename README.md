@@ -6,6 +6,10 @@ App Mac perso de prise de notes de cours, façon Notion. Prototype v0.1.
 - Éditeur à blocs [BlockNote](https://www.blocknotejs.org) : `/` pour insérer titre, liste, tableau, citation, code, image…
 - **Photo de la diapo depuis l'iPhone** (Continuity Camera) insérée au curseur, redressée, texte lu (OCR) et cherchable.
 - Palette de commandes et recherche plein texte (notes + texte des diapos).
+- **Agents IA sur les blocs** (Claude Code ou Codex installés sur le Mac) : améliorer, reformuler, simplifier, développer, corriger, résumer, en liste, en tableau, traduire, prompt personnalisé, diapo → notes. Plusieurs agents en parallèle, halo et cercle animés pendant le travail, résultat à accepter ou non.
+- **Produire** à partir d'une page : fiche de révision (sous-page), quiz QCM jouable au clavier, flashcards avec répétition espacée.
+- **Tâches** : toutes les cases à cocher de toutes les pages, triées par échéance (« 12/10 », « demain », « vendredi »…).
+- **Export Markdown** automatique de chaque page (lisible par Claude Code, Codex, Obsidian).
 - Sauvegarde automatique, historique (instantané toutes les 10 min), suppression douce.
 - Mode clair/sombre selon macOS, mode amphi plein cadre.
 
@@ -24,6 +28,12 @@ Construit `build/Amphi.app` puis l'installe dans `~/Applications` (Spotlight la 
 | ⌘⇧P | Photo de la diapo avec l'iPhone |
 | ⌥⌘P | Choisir l'appareil, scanner un document, croquis |
 | ⌘K ou ⌘P | Palette : pages, recherche dans le contenu, commandes |
+| ⌘J | Agent IA sur le bloc ou la sélection (⇥ pour passer de Claude à Codex) |
+| ⌘⇧J | Prompt personnalisé sur le bloc |
+| ⌘↵ | Accepter le dernier résultat d'agent |
+| `/` puis « IA » | Faire écrire l'agent à l'endroit du curseur |
+| ⌘⇧R | Réviser les flashcards |
+| ⌘⇧T | Tâches |
 | ⌘N / ⌘⇧N | Nouvelle page / sous-page |
 | ⌃⌘S | Barre latérale |
 | ⌘⇧F | Mode amphi |
@@ -37,10 +47,19 @@ Le menu **Insertion › Importer depuis l'iPhone** (rempli par macOS) et le clic
 Même compte Apple sur le Mac et l'iPhone, Wi-Fi et Bluetooth activés sur les deux, Handoff activé
 (Réglages Système › Général › AirDrop et Handoff). Pas besoin d'être sur le même réseau.
 
+## Agents : prérequis
+
+- **Codex** : fourni avec l'app ChatGPT ; être connecté dans ChatGPT › Codex.
+- **Claude Code** : `claude` dans le Terminal, puis `/login`. Menu IA › Revérifier Claude et Codex après connexion.
+
+Les agents tournent en local via leur ligne de commande (`claude -p`, `codex exec`), sans outils sauf la lecture d'images
+pour les diapos, dans `~/Library/Application Support/Amphi/agent/`. Test : `open --env AMPHI_DEBUG_AGENT=codex ~/Applications/Amphi.app`.
+
 ## Où sont les données
 
 `~/Library/Application Support/Amphi/` (menu Amphi › Ouvrir le dossier des données) :
-`amphi.sqlite` (pages, index de recherche, historique) et `assets/` (photos ; `*-original.jpg` = photo avant redressement).
+`amphi.sqlite` (pages, index de recherche, historique, quiz, flashcards), `assets/` (photos ; `*-original.jpg` = photo avant redressement)
+et `markdown/` (une copie .md de chaque page, menu Amphi › Ouvrir les notes en Markdown).
 
 Journal de diagnostic : `~/Library/Logs/Amphi.log`.
 

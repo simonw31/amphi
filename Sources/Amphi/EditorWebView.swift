@@ -55,7 +55,7 @@ final class EditorWebView: WKWebView, NSServicesMenuRequestor {
     /// Ajoute l'entrée iPhone au menu contextuel (clic droit) de l'éditeur.
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
-        guard !menu.items.contains(where: { $0.identifier == NSMenuItem.importFromDeviceIdentifier }) else { return }
+        guard menu.title != "Photo", !menu.items.contains(where: { $0.identifier == NSMenuItem.importFromDeviceIdentifier }) else { return }
         let item = NSMenuItem(title: "Photo depuis l'iPhone", action: nil, keyEquivalent: "")
         item.identifier = NSMenuItem.importFromDeviceIdentifier
         menu.insertItem(.separator(), at: 0)

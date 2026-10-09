@@ -1,7 +1,28 @@
 // Remplace l'app Mac quand l'interface tourne dans un simple navigateur (développement).
 import { emitNative, type Page } from "./bridge";
 
-type Db = { pages: (Page & { plain: string; deleted?: boolean })[]; state: string | null };
+type Db = {
+  pages: (Page & { plain: string; deleted?: boolean })[];
+  state: string | null;
+  quizzes?: any[];
+  cards?: any[];
+};
+
+function fakeAgentReply(prompt: string): string {
+  if (prompt.includes('"questions"'))
+    return JSON.stringify({
+      title: "Quiz — démonstration",
+      questions: [
+        { question: "Que mesure le BFR ?", choices: ["Le résultat net", "Le besoin de financement du cycle d'exploitation", "La dette à long terme", "Le chiffre d'affaires"], answer: 1, explanation: "Le BFR mesure l'argent immobilisé par le cycle d'exploitation." },
+        { question: "Laquelle n'est pas une force de Porter ?", choices: ["Pouvoir des clients", "Menace des substituts", "Inflation", "Rivalité entre concurrents"], answer: 2, explanation: "L'inflation relève du macro-environnement (PESTEL)." },
+      ],
+    });
+  if (prompt.includes('"cards"'))
+    return JSON.stringify({ cards: [{ front: "Que mesure le **BFR** ?", back: "Le besoin de financement du cycle d'exploitation." }, { front: "Citer les 5 forces de Porter", back: "Rivalité, nouveaux entrants, substituts, pouvoir des clients, pouvoir des fournisseurs." }] });
+  if (prompt.includes("fiche de révision")) return "## L'essentiel\n- Le **BFR** finance le cycle d'exploitation.\n## Notions clés\n- **BFR** : stocks + créances clients − dettes fournisseurs.";
+  const text = prompt.match(/<<<\n([\s\S]*?)\n>>>/)?.[1] ?? "Texte écrit par l'agent de démonstration.";
+  return `**Version retravaillée.** ${text.replace(/\*\*/g, "")}`;
+}
 
 const KEY = "amphi-mock";
 
@@ -98,6 +119,85 @@ export async function mockCall(method: string, params: Record<string, any>): Pro
       setTimeout(() => emitNative({ type: "photoIncoming" }), 300);
       setTimeout(() => emitNative({ type: "insertImage", url: fakeSlide(), pageId: null, straightened: true }), 900);
       return true;
+    case "agentStatus":
+      return { claude: { installed: true, loggedIn: true }, codex: { installed: true, loggedIn: true } };
+    case "runAgent":
+      window.setTimeout(
+        () => emitNative({ type: "agentDone", id: params.id, ok: true, text: fakeAgentReply(String(params.prompt)) } as any),
+        5000,
+      );
+      return true;
+    case "cancelAgent":
+      return true;
+    case "saveQuiz": {
+      const id = crypto.randomUUID();
+      db.quizzes = [{ id, pageId: params.pageId, title: params.title, data: params.data, best: null, createdAt: now }, ...(db.quizzes ?? [])];
+      save(db);
+      return id;
+    }
+    case "listQuizzes":
+      return (db.quizzes ?? []).filter((q) => q.pageId === params.pageId);
+    case "setQuizBest": {
+      const quiz = (db.quizzes ?? []).find((q) => q.id === params.id);
+      if (quiz) quiz.best = Math.max(quiz.best ?? 0, params.score);
+      save(db);
+      return true;
+    }
+    case "addCards": {
+      const cards = (params.cards ?? []).map((c: any) => ({ id: crypto.randomUUID(), pageId: params.pageId, front: c.front, back: c.back, due: now, interval: 0, ease: 2.5, reps: 0, lapses: 0 }));
+      db.cards = [...(db.cards ?? []), ...cards];
+      save(db);
+      return cards.length;
+    }
+    case "dueCards":
+      return (db.cards ?? [])
+        .filter((c) => c.due <= now)
+        .map((c) => ({ ...c, pageTitle: db.pages.find((p) => p.id === c.pageId)?.title ?? null, pageIcon: db.pages.find((p) => p.id === c.pageId)?.icon ?? null }));
+    case "updateCard": {
+      const card = (db.cards ?? []).find((c) => c.id === params.id);
+      if (card) Object.assign(card, params);
+      save(db);
+      return true;
+    }
+    case "deleteCard":
+      db.cards = (db.cards ?? []).filter((c) => c.id !== params.id);
+      save(db);
+      return true;
+    case "cardStats":
+      return { total: (db.cards ?? []).length, due: (db.cards ?? []).filter((c) => c.due <= now).length, perPage: {} };
+    case "allTasks": {
+      const tasks: any[] = [];
+      for (const page of db.pages.filter((p) => !p.deleted)) {
+        const walk = (blocks: any[]) =>
+          blocks.forEach((b) => {
+            if (b.type === "checkListItem") {
+              const text = (b.content ?? []).map((c: any) => c.text ?? "").join("");
+              if (text.trim()) tasks.push({ pageId: page.id, pageTitle: page.title, pageIcon: page.icon, blockId: b.id, text, checked: Boolean(b.props?.checked) });
+            }
+            walk(b.children ?? []);
+          });
+        try {
+          walk(JSON.parse(page.content || "[]"));
+        } catch {
+          // contenu illisible
+        }
+      }
+      return tasks;
+    }
+    case "setTaskChecked": {
+      const page = db.pages.find((p) => p.id === params.pageId);
+      if (!page) return false;
+      const blocks = JSON.parse(page.content || "[]");
+      const walk = (list: any[]) =>
+        list.forEach((b) => {
+          if (b.id === params.blockId) b.props = { ...b.props, checked: params.checked };
+          walk(b.children ?? []);
+        });
+      walk(blocks);
+      page.content = JSON.stringify(blocks);
+      save(db);
+      return true;
+    }
     case "getState":
       return db.state;
     case "setState":

@@ -1,0 +1,170 @@
+import { Fragment, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { cancelJob, ENGINE_LABEL, removeJob, retryJob, useJobs, type Engine, type Job } from "./ai";
+
+type Box = { top: number; left: number; width: number; height: number };
+
+/** Petit rendu Markdown pour l'aperçu du résultat (titres, listes, gras, italique, code). */
+export function MiniMarkdown({ text }: { text: string }) {
+  const inline = (line: string): ReactNode[] =>
+    line.split(/(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/).map((part, i) => {
+      if (part.startsWith("**") && part.endsWith("**")) return <strong key={i}>{part.slice(2, -2)}</strong>;
+      if (part.startsWith("`") && part.endsWith("`")) return <code key={i}>{part.slice(1, -1)}</code>;
+      if (part.startsWith("*") && part.endsWith("*") && part.length > 2) return <em key={i}>{part.slice(1, -1)}</em>;
+      return <Fragment key={i}>{part}</Fragment>;
+    });
+  return (
+    <div className="mini-md">
+      {text.split("\n").map((raw, i) => {
+        const line = raw.trimEnd();
+        if (!line.trim()) return <div key={i} className="md-gap" />;
+        const heading = line.match(/^(#{1,4})\s+(.*)/);
+        if (heading) return <div key={i} className={`md-h${heading[1].length}`}>{inline(heading[2])}</div>;
+        const bullet = line.match(/^(\s*)([-*•]|\d+[.)])\s+(.*)/);
+        if (bullet)
+          return (
+            <div key={i} className="md-li" style={{ paddingLeft: 14 + bullet[1].length * 6 }}>
+              <span className="md-bullet">{/\d/.test(bullet[2]) ? bullet[2] : "•"}</span>
+              {inline(bullet[3])}
+            </div>
+          );
+        if (line.startsWith("|")) return <div key={i} className="md-table">{line}</div>;
+        if (line.startsWith(">")) return <div key={i} className="md-quote">{inline(line.replace(/^>\s?/, ""))}</div>;
+        return <div key={i}>{inline(line)}</div>;
+      })}
+    </div>
+  );
+}
+
+function useNow(active: boolean) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [active]);
+  return now;
+}
+
+/**
+ * Calque posé sur la page : un halo et un cercle qui tourne autour des blocs confiés à un agent,
+ * puis une carte avec le résultat à accepter ou non.
+ */
+export function AIJobsLayer({
+  pageId,
+  container,
+  onApply,
+}: {
+  pageId: string;
+  container: HTMLElement | null;
+  onApply(job: Job, how: "replace" | "insert"): void;
+}) {
+  const jobs = useJobs().filter((j) => j.kind === "block" && j.pageId === pageId);
+  const [boxes, setBoxes] = useState<Record<string, Box | null>>({});
+  const now = useNow(jobs.some((j) => j.status === "running"));
+
+  // Les blocs bougent quand on écrit : on suit leur position à chaque image.
+  useLayoutEffect(() => {
+    if (!jobs.length || !container) return;
+    let frame = 0;
+    let last = "";
+    const measure = () => {
+      const origin = container.getBoundingClientRect();
+      const next: Record<string, Box | null> = {};
+      for (const job of jobs) {
+        const rects = job.blockIds
+          .map((id) => container.querySelector(`.bn-block-outer[data-id="${CSS.escape(id)}"]`)?.getBoundingClientRect())
+          .filter((r): r is DOMRect => Boolean(r));
+        if (!rects.length) {
+          next[job.id] = null;
+          continue;
+        }
+        const top = Math.min(...rects.map((r) => r.top));
+        const bottom = Math.max(...rects.map((r) => r.bottom));
+        const left = Math.min(...rects.map((r) => r.left));
+        const right = Math.max(...rects.map((r) => r.right));
+        next[job.id] = { top: top - origin.top, left: left - origin.left, width: right - left, height: bottom - top };
+      }
+      const key = JSON.stringify(next);
+      if (key !== last) {
+        last = key;
+        setBoxes(next);
+      }
+      frame = requestAnimationFrame(measure);
+    };
+    measure();
+    return () => cancelAnimationFrame(frame);
+  }, [jobs.map((j) => j.id).join(), container]);
+
+  return (
+    <div className="ai-layer" aria-live="polite">
+      {jobs.map((job) => {
+        const box = boxes[job.id];
+        const other: Engine = job.engine === "claude" ? "codex" : "claude";
+        const seconds = Math.max(0, Math.round((now - job.startedAt) / 1000));
+        const halo = box && (
+          <div
+            className={`ai-halo ${job.status} engine-${job.engine}`}
+            style={{ top: box.top - 4, left: box.left - 10, width: box.width + 20, height: box.height + 8 }}
+          >
+            {job.status === "running" && <div className="ai-ring" aria-hidden />}
+          </div>
+        );
+        const cardTop = box ? box.top + box.height + 10 : 0;
+        return (
+          <Fragment key={job.id}>
+            {halo}
+            {job.status === "running" && box && (
+              <div className={`ai-chip engine-${job.engine}`} style={{ top: box.top - 15, left: box.left + box.width + 6 }}>
+                <span className="ai-chip-dot" />
+                {ENGINE_LABEL[job.engine]} · {job.label.length > 28 ? `${job.label.slice(0, 28)}…` : job.label} · {seconds} s
+                <button onClick={() => cancelJob(job.id)} aria-label="Annuler" title="Annuler">
+                  ✕
+                </button>
+              </div>
+            )}
+            {job.status !== "running" && (
+              <div
+                className={`ai-card ${job.status} engine-${job.engine}${box ? "" : " floating"}`}
+                style={box ? { top: cardTop, left: box.left - 10, width: Math.max(340, box.width + 20) } : undefined}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") removeJob(job.id);
+                }}
+              >
+                <div className="ai-card-head">
+                  <span className="ai-spark">✦</span>
+                  {ENGINE_LABEL[job.engine]} — {job.label}
+                </div>
+                {job.status === "done" ? (
+                  <>
+                    <div className="ai-card-body">
+                      <MiniMarkdown text={job.result ?? ""} />
+                    </div>
+                    <div className="ai-card-actions">
+                      <button className="primary" onClick={() => onApply(job, job.mode)}>
+                        {job.mode === "insert" ? "Insérer sous le bloc" : "Remplacer"} <kbd>⌘↵</kbd>
+                      </button>
+                      {job.mode === "replace" && <button onClick={() => onApply(job, "insert")}>Insérer dessous</button>}
+                      <button onClick={() => retryJob(job)}>Réessayer</button>
+                      <button onClick={() => removeJob(job.id)}>Ignorer</button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="ai-card-body error">{job.error}</div>
+                    <div className="ai-card-actions">
+                      <button className="primary" onClick={() => retryJob(job, other)}>
+                        Essayer avec {ENGINE_LABEL[other]}
+                      </button>
+                      <button onClick={() => retryJob(job)}>Réessayer</button>
+                      <button onClick={() => removeJob(job.id)}>Fermer</button>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </Fragment>
+        );
+      })}
+    </div>
+  );
+}

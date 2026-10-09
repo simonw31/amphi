@@ -1,10 +1,15 @@
 import { useState } from "react";
 import type { PageMeta } from "./bridge";
+import { EngineSwitch } from "./AIMenu";
 
 type Props = {
   pages: PageMeta[];
   currentId: string | null;
+  view: "page" | "tasks" | "review";
   expanded: Set<string>;
+  dueCount: number;
+  running: number;
+  busyPages: Set<string>;
   onToggle(id: string): void;
   onOpen(id: string): void;
   onCreate(parentId: string | null): void;
@@ -12,6 +17,8 @@ type Props = {
   onMove(id: string, parentId: string | null): void;
   onSearch(): void;
   onPhoto(): void;
+  onTasks(): void;
+  onReview(): void;
 };
 
 export function Sidebar(props: Props) {
@@ -69,6 +76,7 @@ export function Sidebar(props: Props) {
             </button>
             <span className="tree-icon">{page.icon || (kids.length ? "📁" : "📄")}</span>
             <span className="tree-title">{page.title || "Sans titre"}</span>
+            {props.busyPages.has(page.id) && <span className="mini-ring" title="Un agent travaille sur cette page" />}
             <span className="tree-actions">
               <button
                 title="Supprimer"
@@ -108,6 +116,13 @@ export function Sidebar(props: Props) {
         <button onClick={props.onPhoto}>
           <span className="action-icon">◉</span> Photo de la diapo <kbd>⌘⇧P</kbd>
         </button>
+        <button className={props.view === "tasks" ? "active" : ""} onClick={props.onTasks}>
+          <span className="action-icon">☑</span> Tâches <kbd>⌘⇧T</kbd>
+        </button>
+        <button className={props.view === "review" ? "active" : ""} onClick={props.onReview}>
+          <span className="action-icon">🃏</span> Réviser
+          {props.dueCount > 0 ? <span className="badge">{props.dueCount}</span> : <kbd>⌘⇧R</kbd>}
+        </button>
       </nav>
       <div
         className={`sidebar-section${dropTarget === "root" ? " drop" : ""}`}
@@ -121,6 +136,14 @@ export function Sidebar(props: Props) {
         Pages
       </div>
       <div className="tree">{renderTree(null, 0)}</div>
+      <div className="sidebar-foot">
+        {props.running > 0 && (
+          <div className="agents-busy">
+            <span className="mini-ring" /> {props.running} agent{props.running > 1 ? "s" : ""} au travail
+          </div>
+        )}
+        <EngineSwitch />
+      </div>
     </aside>
   );
 }

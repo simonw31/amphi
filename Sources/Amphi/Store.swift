@@ -8,13 +8,16 @@ private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.sel
 final class Store {
     let directory: URL
     let assetsDirectory: URL
+    let markdownDirectory: URL
     private var db: OpaquePointer?
 
     init() throws {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         directory = support.appendingPathComponent("Amphi", isDirectory: true)
         assetsDirectory = directory.appendingPathComponent("assets", isDirectory: true)
+        markdownDirectory = directory.appendingPathComponent("markdown", isDirectory: true)
         try FileManager.default.createDirectory(at: assetsDirectory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: markdownDirectory, withIntermediateDirectories: true)
 
         let path = directory.appendingPathComponent("amphi.sqlite").path
         guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK else {
@@ -50,6 +53,27 @@ final class Store {
                 created_at REAL NOT NULL
             );
             CREATE INDEX IF NOT EXISTS versions_page ON versions(page_id, created_at);
+            CREATE TABLE IF NOT EXISTS quizzes (
+                id TEXT PRIMARY KEY,
+                page_id TEXT,
+                title TEXT NOT NULL DEFAULT '',
+                data TEXT NOT NULL,
+                best REAL,
+                created_at REAL NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS cards (
+                id TEXT PRIMARY KEY,
+                page_id TEXT,
+                front TEXT NOT NULL,
+                back TEXT NOT NULL,
+                due REAL NOT NULL,
+                interval REAL NOT NULL DEFAULT 0,
+                ease REAL NOT NULL DEFAULT 2.5,
+                reps INTEGER NOT NULL DEFAULT 0,
+                lapses INTEGER NOT NULL DEFAULT 0,
+                created_at REAL NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS cards_due ON cards(due);
             CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(
                 page_id UNINDEXED, title, body,
                 tokenize = 'unicode61 remove_diacritics 2'
@@ -123,6 +147,7 @@ final class Store {
         for pageId in ids {
             run("UPDATE pages SET deleted_at = ? WHERE id = ?", [now, pageId])
             run("DELETE FROM search WHERE page_id = ?", [pageId])
+            removeMarkdown(id: pageId)
         }
     }
 
@@ -201,7 +226,7 @@ final class Store {
     }
 
     @discardableResult
-    private func run(_ sql: String, _ args: [Any?] = []) -> Bool {
+    func run(_ sql: String, _ args: [Any?] = []) -> Bool {
         guard let stmt = prepare(sql, args) else { return false }
         defer { sqlite3_finalize(stmt) }
         let result = sqlite3_step(stmt)
@@ -212,7 +237,7 @@ final class Store {
         return true
     }
 
-    private func query(_ sql: String, _ args: [Any?] = []) -> [[String: Any]] {
+    func query(_ sql: String, _ args: [Any?] = []) -> [[String: Any]] {
         guard let stmt = prepare(sql, args) else { return [] }
         defer { sqlite3_finalize(stmt) }
         var rows: [[String: Any]] = []
