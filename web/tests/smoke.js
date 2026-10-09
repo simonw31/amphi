@@ -1,0 +1,569 @@
+// Tests de fumée d'Amphi, exécutés dans la page par scripts/webtest.swift (vrai WebKit, hors écran).
+// Lancer : ./scripts/test.sh (voir l'en-tête du script).
+//
+// Chaque scénario part d'une page fraîchement chargée avec un stockage préparé : le harnais note sa
+// progression dans sessionStorage, recharge la page, et le lanceur réinjecte ce fichier qui reprend
+// au test suivant. Hors écran, requestAnimationFrame peut ne jamais se déclencher : on attend
+// uniquement avec setTimeout.
+// Dans un scénario, les tests s'enchaînent sur la même page (chacun part de l'état laissé par le
+// précédent) : pour en isoler un, filtrer plutôt sur le nom du scénario (AMPHI_TEST_ONLY="Démo").
+
+// ---------------------------------------------------------------------------
+// Harnais
+
+const STATE_KEY = "webtest-state";
+const MOCK_KEY = "amphi-mock";
+const all = [];
+let declaring = null;
+
+/** Scénario : une page chargée depuis `url` sur un localStorage vidé (clear) puis rempli (local). */
+function scenario(name, setup, body) {
+  declaring = { name, ...setup };
+  body();
+  declaring = null;
+}
+
+function test(name, fn, { timeout = 15000 } = {}) {
+  all.push({ scenario: declaring, name: `${declaring.name} › ${name}`, fn, timeout });
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+class AssertionError extends Error {}
+
+function assert(condition, message = "assertion fausse") {
+  if (!condition) throw new AssertionError(message);
+}
+
+function assertEqual(actual, expected, message = "") {
+  const a = JSON.stringify(actual);
+  const e = JSON.stringify(expected);
+  if (a !== e) throw new AssertionError(`${message ? `${message} : ` : ""}attendu ${e}, obtenu ${a}`);
+}
+
+function assertIncludes(haystack, needle, message = "") {
+  if (!String(haystack).includes(needle))
+    throw new AssertionError(`${message ? `${message} : ` : ""}« ${String(haystack).slice(0, 300)} » ne contient pas « ${needle} »`);
+}
+
+/** Attend qu'une fonction renvoie une valeur vraie (sondage par setTimeout, pas de rAF). */
+async function waitFor(fn, { timeout = 5000, interval = 40, message = "condition" } = {}) {
+  const end = Date.now() + timeout;
+  let lastError;
+  for (;;) {
+    try {
+      const value = await fn();
+      if (value) return value;
+    } catch (error) {
+      lastError = error;
+    }
+    if (Date.now() > end) throw new AssertionError(`délai dépassé (${timeout} ms) : ${message}${lastError ? ` (${lastError.message})` : ""}`);
+    await sleep(interval);
+  }
+}
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+/** Premier élément `sel` dont le texte contient `text`. */
+const byText = (sel, text, root = document) => $$(sel, root).find((el) => el.textContent.includes(text)) ?? null;
+
+const waitForSelector = (sel, opts = {}) =>
+  waitFor(() => (opts.text ? byText(sel, opts.text) : $(sel)), { message: `${sel}${opts.text ? ` « ${opts.text} »` : ""}`, ...opts });
+
+/** Clic complet : certains menus réagissent à mousedown, d'autres à click. */
+function click(el) {
+  assert(el, "élément à cliquer introuvable");
+  const opts = { bubbles: true, cancelable: true, composed: true, view: window, button: 0 };
+  el.dispatchEvent(new PointerEvent("pointerdown", opts));
+  el.dispatchEvent(new MouseEvent("mousedown", opts));
+  el.dispatchEvent(new PointerEvent("pointerup", opts));
+  el.dispatchEvent(new MouseEvent("mouseup", opts));
+  el.dispatchEvent(new MouseEvent("click", opts));
+}
+
+/** Touche clavier (keydown puis keyup) sur l'élément actif. */
+function key(name, mods = {}, target = document.activeElement ?? document.body) {
+  const code = name.length === 1 ? (/[a-z]/i.test(name) ? `Key${name.toUpperCase()}` : name === " " ? "Space" : "") : name;
+  const init = { key: name, code, bubbles: true, cancelable: true, composed: true, ...mods };
+  const down = new KeyboardEvent("keydown", init);
+  target.dispatchEvent(down);
+  target.dispatchEvent(new KeyboardEvent("keyup", init));
+  return down;
+}
+
+/** Saisie dans un champ contrôlé par React (input, textarea). */
+function fill(el, value) {
+  const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(proto, "value").set.call(el, value);
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+/** Zone éditable de BlockNote dans la page principale. */
+const editorDom = () => $(".scroll .bn-editor[contenteditable='true']");
+
+/** Place le curseur à la fin du dernier bloc de texte de l'éditeur. */
+async function caretAtEnd() {
+  const dom = await waitFor(editorDom, { message: "éditeur BlockNote" });
+  dom.focus();
+  const inline = $$(".bn-inline-content", dom).pop();
+  assert(inline, "aucun bloc de texte dans l'éditeur");
+  const range = document.createRange();
+  range.selectNodeContents(inline);
+  range.collapse(false);
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  // ProseMirror lit la sélection sur selectionchange.
+  await sleep(60);
+  return dom;
+}
+
+/** Tape du texte caractère par caractère, comme au clavier (déclenche les menus « / » et « @ »). */
+async function typeText(text) {
+  for (const ch of text) {
+    document.execCommand("insertText", false, ch);
+    await sleep(15);
+  }
+  await sleep(60);
+}
+
+/** Nouveau bloc vide à la fin de la page, curseur dedans. */
+async function newBlock() {
+  await caretAtEnd();
+  key("Enter");
+  await sleep(80);
+}
+
+const mockDb = () => JSON.parse(localStorage.getItem(MOCK_KEY) ?? "null");
+
+/** Erreurs JavaScript de la page (capturées par le lanceur avant le chargement). L'avertissement
+ *  « ResizeObserver loop » est bénin (une mise en page relancée dans la même image), on l'ignore. */
+const pageErrors = () => (window.__webtestErrors ?? []).filter((e) => !/Download the React DevTools|ResizeObserver loop/.test(e));
+
+/** Attend que l'app ait démarré (barre latérale ou accueil du premier lancement). */
+const booted = () => waitFor(() => $(".sidebar .tree, .ob"), { timeout: 10000, message: "démarrage de l'app" });
+
+const openSidebarPage = async (title) => {
+  const row = await waitForSelector(".tree-row", { text: title });
+  click(row);
+  await waitFor(() => $(".page-title")?.value === title, { message: `page « ${title} » ouverte` });
+  await sleep(150);
+};
+
+async function runAll() {
+  let state;
+  try {
+    state = JSON.parse(sessionStorage.getItem(STATE_KEY) ?? "null");
+  } catch {
+    state = null;
+  }
+  if (!state) state = { results: [], next: 0, loaded: null, only: new URLSearchParams(location.search).get("webtest-only") ?? "" };
+  const publish = (done = false) => {
+    window.__webtest = { results: state.results, done };
+    sessionStorage.setItem(STATE_KEY, JSON.stringify(state));
+  };
+  const wanted = (t) => !state.only || t.name.toLowerCase().includes(state.only.toLowerCase());
+  publish();
+  for (let i = state.next; i < all.length; i++) {
+    const t = all[i];
+    if (!wanted(t)) continue;
+    if (state.loaded !== t.scenario.name) {
+      // Nouveau scénario : stockage préparé avant les scripts de l'app, puis rechargement.
+      state.loaded = t.scenario.name;
+      state.next = i;
+      publish();
+      sessionStorage.setItem("webtest-prep", JSON.stringify({ clear: true, local: t.scenario.local ?? {} }));
+      location.href = t.scenario.url;
+      return;
+    }
+    const started = Date.now();
+    let error = null;
+    try {
+      await Promise.race([t.fn(), sleep(t.timeout).then(() => Promise.reject(new AssertionError(`délai du test dépassé (${t.timeout} ms)`)))]);
+    } catch (e) {
+      error = e instanceof AssertionError ? e.message : `${e?.message ?? e}\n${e?.stack ?? ""}`.trim();
+    }
+    state.results.push({ name: t.name, ok: !error, error, ms: Date.now() - started });
+    state.next = i + 1;
+    publish();
+  }
+  sessionStorage.removeItem(STATE_KEY);
+  window.__webtest = { results: state.results, done: true };
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+
+const noNewErrors = () => test("aucune erreur JavaScript pendant le scénario", async () => assertEqual(pageErrors(), [], "erreurs JavaScript"));
+
+scenario("Démo", { url: "/?demo" }, () => {
+  test("l'app démarre sans erreur", async () => {
+    await booted();
+    await waitForSelector(".page-title");
+    assert(!$(".ob"), "l'accueil du premier lancement ne doit pas s'afficher avec des pages");
+    assertEqual(pageErrors(), [], "erreurs JavaScript");
+  });
+
+  test("la barre latérale liste les pages de démonstration", async () => {
+    const titles = await waitFor(() => {
+      const list = $$(".tree-row .tree-title").map((el) => el.textContent);
+      return list.includes("Stratégie — séance 4") && list;
+    });
+    for (const t of ["Cours", "Stratégie — séance 4", "Finance d'entreprise"]) assert(titles.includes(t), `« ${t} » absente de ${JSON.stringify(titles)}`);
+    assertEqual($(".page-title").value, "Stratégie — séance 4", "page ouverte au démarrage (état sauvegardé)");
+  });
+
+  test("ouvrir une page et taper du texte l'enregistre", async () => {
+    await openSidebarPage("Finance d'entreprise");
+    assert($(".tree-row.active")?.textContent.includes("Finance d'entreprise"), "la page ouverte est surlignée");
+    await caretAtEnd();
+    await typeText("Le BFR se finance");
+    // Enregistrement après 400 ms sans frappe.
+    const page = await waitFor(() => {
+      const p = mockDb()?.pages.find((x) => x.id === "p2");
+      return p?.content.includes("Le BFR se finance") && p;
+    }, { timeout: 3000, message: "texte enregistré dans le stockage simulé" });
+    assertIncludes(page.plain, "Le BFR se finance", "texte brut pour la recherche");
+    await waitFor(() => $(".save-dot.saved"), { message: "pastille « Enregistré »" });
+  });
+
+  test("« / » ouvre le menu des blocs", async () => {
+    await newBlock();
+    await typeText("/");
+    const menu = await waitForSelector(".bn-suggestion-menu", { message: "menu « / »" });
+    for (const item of ["Graphique", "Schéma", "Demander à l'IA"]) assert(byText(".bn-suggestion-menu-item", item, menu), `entrée « ${item} » absente`);
+    await typeText("graph");
+    // Filtré par la saisie : le graphique reste, le schéma (sans alias « graph ») disparaît.
+    await waitFor(() => byText(".bn-suggestion-menu-item", "Graphique") && !byText(".bn-suggestion-menu-item", "Schéma"), { message: "menu filtré" });
+    key("Escape");
+    await waitFor(() => !$(".bn-suggestion-menu"), { message: "menu fermé par Échap" });
+    // On efface « /graph » pour laisser la page propre.
+    for (let i = 0; i < 6; i++) document.execCommand("delete");
+  });
+
+  test("« @ » insère un lien de page, et la page citée affiche « Citée dans »", async () => {
+    await newBlock();
+    await typeText("Voir @Strat");
+    const item = await waitForSelector(".bn-suggestion-menu-item", { text: "Stratégie — séance 4", message: "page proposée par « @ »" });
+    click(item);
+    const chip = await waitForSelector(".scroll .bn-editor .page-link", { message: "lien de page inséré" });
+    assertEqual(chip.dataset.pageId, "demo");
+    assertIncludes(chip.textContent, "Stratégie — séance 4");
+    await waitFor(() => mockDb()?.pages.find((x) => x.id === "p2")?.content.includes('"pageId":"demo"'), { timeout: 3000, message: "lien enregistré" });
+    // Clic sur le lien : ouvre la page citée, qui liste la page qui la cite.
+    click(chip);
+    await waitFor(() => $(".page-title")?.value === "Stratégie — séance 4", { message: "page citée ouverte par le lien" });
+    const back = await waitForSelector(".backlinks", { text: "Citée dans", timeout: 4000 });
+    assertIncludes(back.textContent, "Finance d'entreprise");
+  });
+
+  test("⌘K ouvre la palette et trouve une page", async () => {
+    document.activeElement?.blur?.();
+    key("k", { metaKey: true }, document.body);
+    const input = await waitForSelector(".palette-input input", { message: "palette ouverte" });
+    fill(input, "finance");
+    const item = await waitForSelector(".palette-item", { text: "Finance d'entreprise", message: "page trouvée" });
+    // Recherche dans le texte des notes (tapé plus haut).
+    fill(input, "se finance");
+    await waitForSelector(".palette-item", { text: "Finance d'entreprise", message: "page trouvée par son contenu" });
+    key("Enter", {}, input);
+    await waitFor(() => !$(".palette"), { message: "palette fermée" });
+    await waitFor(() => $(".page-title")?.value === "Finance d'entreprise", { message: "page ouverte depuis la palette" });
+    assert(item, "résultat");
+  });
+
+  test("enregistrer le cours depuis le micro de la barre du haut ajoute une puce", async () => {
+    const mic = await waitForSelector(".topbar .rec-toggle");
+    assert(!$(".rec-chip"), "pas d'enregistrement au départ");
+    click(mic);
+    await waitFor(() => $(".topbar .rec-toggle.on"), { message: "enregistrement en cours" });
+    await sleep(1500);
+    click($(".topbar .rec-toggle"));
+    await waitFor(() => !$(".topbar .rec-toggle.on"), { message: "enregistrement arrêté" });
+    const chip = await waitForSelector(".attachments .rec-chip", { timeout: 4000, message: "puce de l'enregistrement" });
+    assertEqual(mockDb().recordings?.length, 1, "enregistrement rangé");
+    const seconds = Math.floor(mockDb().recordings[0].duration);
+    assert(seconds >= 1, `durée enregistrée (${mockDb().recordings[0].duration} s)`);
+    assertIncludes(chip.textContent, `0:0${seconds}`, "durée affichée sur la puce");
+    assertEqual(mockDb().recordings[0].pageId, "p2", "relié à la page ouverte");
+  });
+
+  test("Agents : une question reçoit une réponse écrite en direct puis finale", async () => {
+    click(byText(".sidebar-nav button", "Agents"));
+    const input = await waitForSelector(".ax-input", { message: "écran Agents" });
+    input.focus();
+    fill(input, "Quelle différence entre BFR et trésorerie ?");
+    key("Enter", {}, input);
+    await waitForSelector(".ax-live", { timeout: 6000, message: "texte en cours d'écriture" });
+    const answer = await waitForSelector(".ax-answer", { timeout: 15000, message: "réponse finale" });
+    await waitFor(() => !$(".ax-live"), { message: "fin du direct" });
+    assertIncludes(answer.textContent, "Version retravaillée");
+    assert(byText(".ax-answer button", "Essayer avec"), "actions de la réponse");
+  }, { timeout: 25000 });
+
+  test("les écrans principaux s'ouvrent depuis la barre latérale", async () => {
+    const screens = [
+      ["Accueil", ".scroll .home", "Accueil"],
+      ["Planning", ".scroll .plan-week, .scroll [class^='plan']", "Planning"],
+      ["Tâches", ".scroll .tk", "Tâches"],
+      ["Réviser", ".scroll .rv", "Révision"],
+    ];
+    for (const [button, selector, crumb] of screens) {
+      click(byText(".sidebar-nav button", button));
+      await waitForSelector(selector, { message: `écran ${button}` });
+      assertIncludes($(".breadcrumbs").textContent, crumb, `fil d'Ariane de ${button}`);
+    }
+    click($(".sidebar .trash-link"));
+    await waitForSelector(".scroll .bin", { text: "Corbeille", message: "corbeille" });
+    click($(".sidebar-foot-row .icon-button[title^='Réglages']"));
+    const settings = await waitForSelector(".sx-dialog.st", { message: "réglages" });
+    click(settings.closest(".sx-overlay"));
+    await waitFor(() => !$(".sx-dialog.st"), { message: "réglages fermés" });
+  });
+
+  test("un dossier affiche ses fichiers et ses pages", async () => {
+    click(await waitForSelector(".tree-row", { text: "Cours" }));
+    const explorer = await waitForSelector(".folder-page .explorer", { message: "vue dossier" });
+    assertEqual($(".folder-title").value, "Cours");
+    await waitFor(() => explorer.textContent.includes("Slides séance 4.pptx"), { message: "fichiers du dossier" });
+    for (const name of ["Cours 3 - Stratégie concurrentielle.pdf", "Cas Tereos.docx", "Stratégie — séance 4", "Finance d'entreprise"]) assertIncludes(explorer.textContent, name);
+    assert($(".topbar .segmented.icons button.on[title^='Dossier']"), "bascule Document/Dossier sur « Dossier »");
+  });
+
+  test("barre du haut : précédent et suivant, menus, écran divisé, renommage", async () => {
+    const title = () => $(".page-title")?.value ?? $(".folder-title")?.value;
+    // Historique : … → Finance d'entreprise (palette) → Cours (dossier).
+    click($(".topbar .icon-button[title^='Page précédente']"));
+    await waitFor(() => title() === "Finance d'entreprise", { message: "retour à la page précédente" });
+    assert(!$(".topbar .icon-button[title^='Page suivante']").disabled, "« suivant » actif après un retour");
+    click($(".topbar .icon-button[title^='Page suivante']"));
+    await waitFor(() => title() === "Cours", { message: "page suivante" });
+    click($(".topbar .icon-button[title^='Page précédente']"));
+    await waitFor(() => title() === "Finance d'entreprise", { message: "retour à la page" });
+
+    click($(".topbar-button.ai"));
+    const dropdown = await waitForSelector(".topbar .dropdown", { message: "menu Produire" });
+    for (const label of ["Mettre en forme joliment", "Fiche de révision", "Quiz", "Flashcards", "Diapos → notes"]) assertIncludes(dropdown.textContent, label);
+    key("Escape", {}, document.body);
+    await waitFor(() => !$(".topbar .dropdown"), { message: "menu Produire fermé par Échap" });
+
+    click($(".topbar .icon-button[title=\"Plus d'options\"]"));
+    const menu = await waitForSelector(".context-menu", { message: "menu Plus d'options" });
+    assertIncludes(menu.textContent, "Historique de la page");
+    click(byText(".context-menu .menu-item", "Ouvrir une page à côté"));
+    const input = await waitForSelector(".palette-input input", { message: "palette en mode « à côté »" });
+    assertIncludes(input.placeholder, "Ouvrir à côté");
+    fill(input, "Stratégie");
+    await waitForSelector(".palette-item", { text: "Stratégie — séance 4" });
+    key("Enter", {}, input);
+    await waitForSelector(".side-pane .file-bar-name", { text: "Stratégie — séance 4", message: "volet de droite" });
+    assert($(".content.split"), "écran divisé");
+    assertEqual(title(), "Finance d'entreprise", "la page principale ne change pas");
+    click($(".side-pane .icon-button[title^='Fermer']"));
+    await waitFor(() => !$(".side-pane"), { message: "volet fermé" });
+
+    // ⌥⌘N : nouveau dossier, puis la fenêtre de renommage.
+    key("n", { metaKey: true, altKey: true }, document.body);
+    const field = await waitForSelector(".rename-dialog input", { message: "fenêtre Renommer" });
+    assertEqual(field.value, "Nouveau dossier");
+    field.value = "Partiels";
+    click($(".rename-dialog button[type='submit']"));
+    await waitFor(() => !$(".rename-dialog"), { message: "fenêtre fermée" });
+    await waitForSelector(".tree-row .tree-title", { text: "Partiels", message: "dossier renommé dans la barre latérale" });
+    await waitFor(() => $(".folder-title")?.value === "Partiels", { message: "en-tête du dossier à jour" });
+    assertEqual(mockDb().pages.find((p) => p.title === "Partiels")?.parentId, "cours", "créé à côté de la page ouverte");
+  });
+
+  test("export Markdown d'une page complète", async () => {
+    const { buildMarkdown } = await import("/src/exportDoc.ts");
+    const page = mockDb().pages.find((p) => p.id === "demo");
+    const md = buildMarkdown([{ id: page.id, title: page.title, icon: page.icon, blocks: JSON.parse(page.content), depth: 0 }]);
+    assert(md.length > 200, `Markdown trop court (${md.length})`);
+    assert(md.startsWith("# ♟️ Stratégie — séance 4"), `titre : ${md.slice(0, 60)}`);
+    for (const part of ["analyse concurrentielle", "```chart", "```mermaid", "```math", "```python", "**BFR**"]) assertIncludes(md, part);
+    // Le graphique reste réimportable : JSON valide dans le bloc ```chart.
+    const chart = md.match(/```chart\n([\s\S]*?)\n```/)?.[1];
+    assertEqual(JSON.parse(chart).kind, "bar", "graphique exporté");
+    // Sous-page : titre de niveau 2.
+    assert(buildMarkdown([{ id: "x", title: "Annexe", icon: "", blocks: [], depth: 1 }]).startsWith("## Annexe"), "profondeur → niveau de titre");
+  });
+
+  noNewErrors();
+});
+
+scenario("Premier lancement", { url: "/" }, () => {
+  test("stockage vide : l'accueil s'affiche", async () => {
+    await booted();
+    await waitForSelector(".ob", { message: "accueil du premier lancement" });
+    assertEqual($$(".tree-row").length, 0, "aucune page avant l'accueil");
+    assertIncludes($(".ob-next").textContent, "Commencer");
+  });
+
+  test("terminer l'accueil crée « Prise en main » et les cours choisis", async () => {
+    click($(".ob-next"));
+    await waitForSelector(".ob-suggest button", { text: "Stratégie", message: "étape des cours" });
+    click(byText(".ob-suggest button", "Stratégie"));
+    const input = $(".ob-field input");
+    fill(input, "Comptabilité");
+    key("Enter", {}, input);
+    await waitFor(() => $$(".ob-chip").length === 2, { message: "deux cours choisis" });
+    for (let i = 0; i < 3; i++) {
+      click($(".ob-next"));
+      await sleep(120);
+    }
+    await waitFor(() => $(".ob-next")?.textContent.includes("Ouvrir Amphi"), { message: "dernière étape" });
+    click($(".ob-next"));
+    await waitFor(() => !$(".ob"), { message: "accueil fermé" });
+    await waitFor(() => $(".page-title")?.value === "Prise en main", { message: "page « Prise en main » ouverte" });
+    const titles = await waitFor(() => {
+      const list = $$(".tree-row .tree-title").map((el) => el.textContent);
+      return list.includes("Comptabilité") && list;
+    }, { message: "cours visibles dans la barre latérale (dossier déplié)" });
+    for (const t of ["Prise en main", "Cours", "Stratégie", "Comptabilité"]) assert(titles.includes(t), `« ${t} » absente de ${JSON.stringify(titles)}`);
+    const db = mockDb();
+    const folder = db.pages.find((p) => p.title === "Cours" && !p.parentId);
+    assertEqual(folder?.view, "folder", "« Cours » est un dossier");
+    assertEqual(db.pages.filter((p) => p.parentId === folder.id).map((p) => [p.title, p.icon]), [["Stratégie", "🧭"], ["Comptabilité", "📒"]]);
+    assert(JSON.parse(db.prefs.onboarding).welcomed, "accueil marqué comme vu");
+    assert(editorDom()?.textContent.length > 100, "la page de prise en main a du contenu");
+  });
+
+  noNewErrors();
+});
+
+scenario("OneNote", { url: "/?demo" }, () => {
+  const runImport = async () => {
+    document.activeElement?.blur?.();
+    key("k", { metaKey: true }, document.body);
+    const input = await waitForSelector(".palette-input input", { message: "palette ouverte" });
+    fill(input, "OneNote");
+    await waitForSelector(".palette-item", { text: "depuis OneNote", message: "commande d'import trouvée" });
+    key("Enter", {}, input);
+    const token = await waitForSelector(".on-token input", { message: "assistant OneNote ouvert" });
+    fill(token, "jeton-de-test");
+    click(byText(".on-primary", "Se connecter"));
+    await waitForSelector(".on-row", { text: "Stratégie de l'entreprise", message: "sections listées" });
+    click(byText(".on-primary", "Importer"));
+    return waitForSelector(".on-verdict", { timeout: 15000, message: "bilan de l'import" });
+  };
+
+  test("importe Semestre 1 avec la structure et la mise en forme", async () => {
+    await booted();
+    const verdict = await runImport();
+    assertIncludes(verdict.textContent, "3 pages importées sur 3");
+    assertIncludes(verdict.textContent, "Tout le texte est là");
+    const db = mockDb();
+    const byId = Object.fromEntries(db.pages.map((p) => [p.id, p]));
+    const path = (p) => (p ? [...path(byId[p.parentId]), p.title] : []);
+    const td = db.pages.find((p) => p.title === "TD 1");
+    assertEqual(path(td).join(" › "), "Cours › Semestre 1 › Stratégie de l'entreprise › CM 1 › TD 1", "sous-page rangée sous sa page");
+    const blocks = JSON.parse(db.pages.find((p) => p.title === "CM 1").content);
+    assert(blocks.some((b) => b.type === "checkListItem"), "case à cocher OneNote");
+    assert(blocks.some((b) => (b.content ?? []).some?.((c) => c.styles?.backgroundColor === "yellow")), "surlignage jaune");
+    click(byText(".on-primary", "Voir mes cours"));
+    await waitFor(() => !$(".on-dialog"), { message: "assistant fermé" });
+  });
+
+  test("un deuxième import met à jour sans doublon", async () => {
+    const before = mockDb().pages.length;
+    await runImport();
+    assertEqual(mockDb().pages.length, before, "nombre de pages inchangé");
+    click(byText(".on-primary", "Voir mes cours"));
+  });
+
+  noNewErrors();
+});
+
+scenario("Modules", { url: "/?demo" }, () => {
+  test("pasteClean : HTML de Word et Google Docs nettoyé", async () => {
+    const { cleanPastedHTML, textToBlocks } = await import("/src/pasteClean.ts");
+    const word = `<html><head><style>p{}</style></head><body><!--[if gte mso 9]><xml></xml><![endif]-->
+      <p class="MsoTitle">Stratégie</p>
+      <p class="MsoListParagraph" style="mso-list:l0 level1 lfo1"><span style="mso-list:Ignore">·</span>Rivalité</p>
+      <p class="MsoListParagraph" style="mso-list:l0 level1 lfo1"><span style="mso-list:Ignore">·</span>Substituts</p>
+      <p style="color:red"><span style="font-weight:bold">BFR</span> : besoin</p></body></html>`;
+    const out = cleanPastedHTML(word);
+    assertIncludes(out, "<h1>Stratégie</h1>", "titre Word");
+    assert(/<ul><li>Rivalité<\/li><li>Substituts<\/li><\/ul>/.test(out), `liste Word reconstruite : ${out}`);
+    assertIncludes(out, "<b>BFR</b>", "gras en CSS → <b>");
+    assert(!/style=|class=|mso|<!--/.test(out), `attributs Office retirés : ${out}`);
+    const gdocs = cleanPastedHTML(`<b style="font-weight:normal;" id="docs-internal-guid-1"><p><span style="font-style:italic">Note</span></p></b>`);
+    assertEqual(gdocs, "<p><span><i>Note</i></span></p>", "enveloppe Google Docs retirée");
+
+    const blocks = textToBlocks("Introduction au cours\nsuite de la phrase.\n\n• Premier point\n• Second point\nqui continue\n1. Étape\n1. Étape");
+    assertEqual(blocks.map((b) => b.type), ["paragraph", "bulletListItem", "bulletListItem", "numberedListItem"]);
+    assertEqual(blocks[0].content, "Introduction au cours suite de la phrase.", "ligne coupée recollée");
+    assertEqual(blocks[2].content, "Second point qui continue", "puce sur deux lignes");
+  });
+
+  test("richMarkdown : blocs ```chart, ```mermaid, ```math et encadrés", async () => {
+    const { enrichBlocks } = await import("/src/richMarkdown.ts");
+    const code = (language, text) => ({ type: "codeBlock", props: { language }, content: [{ type: "text", text, styles: {} }] });
+    const out = enrichBlocks([
+      code("mermaid", "flowchart LR\n  A-->B"),
+      code("math", " E = mc^2 "),
+      code("chart", '{"kind":"line","title":"CA","data":"A;1"}'),
+      code("chart", "pas du json"),
+      code("python", "print(1)"),
+      {
+        type: "quote",
+        content: [
+          { type: "text", text: "[!definition] ", styles: {} },
+          { type: "text", text: "BFR", styles: { bold: true } },
+          { type: "text", text: " : besoin", styles: {} },
+        ],
+        children: [{ type: "bulletListItem", content: [], children: [code("latex", "x")] }],
+      },
+    ]);
+    assertEqual(out[0], { type: "diagram", props: { code: "flowchart LR\n  A-->B" } });
+    assertEqual(out[1], { type: "math", props: { latex: "E = mc^2" } });
+    assertEqual(out[2].props, { kind: "line", title: "CA", unit: "", data: "A;1" });
+    assertEqual(out[3].type, "codeBlock", "JSON invalide : bloc de code conservé");
+    assertEqual(out[4].type, "codeBlock", "code ordinaire conservé");
+    assertEqual(out[5].type, "callout");
+    assertEqual(out[5].props, { icon: "📖", tone: "purple" });
+    assertEqual(out[5].content.map((c) => c.text), ["BFR", " : besoin"], "marqueur [!definition] retiré");
+    assertEqual(out[5].children[0].children[0].type, "math", "enfants enrichis aussi");
+  });
+
+  test("prediction : complète le mot et propose le suivant", async () => {
+    const { CourseModel } = await import("/src/prediction.ts");
+    assertEqual(new CourseModel("trop court").suggest("trop "), null, "pas de suggestion sans assez de texte");
+    const text = Array.from({ length: 6 }, () => "La stratégie concurrentielle repose sur l'avantage concurrentiel. Le besoin en fonds de roulement finance l'exploitation.").join(" ");
+    const model = new CourseModel(text);
+    assert(model.size >= 30, "modèle entraîné");
+    assertEqual(model.suggest("La stratégie concurr"), "entielle", "complétion du mot en cours");
+    assertEqual(model.suggest("Le besoin en fonds de "), "roulement", "mot suivant");
+    assertEqual(model.suggest("Zèbre"), null, "aucun mot du cours ne commence ainsi");
+    assertEqual(model.suggest("La stratégie "), "concurrentielle", "mot suivant d'après les deux précédents");
+    assertEqual(model.suggest("Le besoin en fonds de ro"), null, "moins de 3 lettres : rien");
+    assertEqual(model.suggest("Conc"), "urrentielle", "majuscule tapée conservée");
+  });
+
+  test("agentsCore : budget des sources partagé équitablement", async () => {
+    const { allot, fitSources, shrink, BUDGET } = await import("/src/agentsCore.tsx");
+    assertEqual(allot([10, 100, 1000], 300), [10, 100, 190], "petites sources entières, la grande prend le reste");
+    assertEqual(allot([500, 500], 300), [150, 150], "partage égal");
+    const small = [{ title: "A", text: "court" }];
+    const fit = fitSources(small);
+    assertEqual([fit.truncated, fit.total, fit.sources[0].text], [false, 5, "court"], "sous le budget : rien ne change");
+    const big = [
+      { title: "Petit", text: "x".repeat(1000) },
+      { title: "Gros", text: "Une phrase. ".repeat(20000) },
+      { title: "Moyen", text: "y".repeat(BUDGET / 2) },
+    ];
+    const cut = fitSources(big);
+    assert(cut.truncated, "sources raccourcies");
+    assertEqual(cut.sources[0].text.length, 1000, "la petite source passe entière");
+    assertIncludes(cut.sources[1].text, "[… tronqué", "mention de la coupe");
+    const sent = cut.sources.reduce((n, s) => n + s.text.replace(/\n\n\[… tronqué[^\]]*\]$/, "").length, 0);
+    assert(sent <= BUDGET, `budget respecté (${sent} > ${BUDGET})`);
+    const shrunk = shrink("Une phrase. ".repeat(20), 100);
+    assertEqual(shrunk.split("\n\n")[0], "Une phrase. ".repeat(8).trim(), "coupe en fin de phrase");
+  });
+
+  noNewErrors();
+});
+
+runAll();

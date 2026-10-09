@@ -2,64 +2,31 @@ import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Guard, Safe } from "./Guard";
 import { setLinkPages } from "./pageLinks";
 import { RecorderBar, TranscriptPanel } from "./Recorder";
-import { clock, lectureTitle, playRecording, startRecording, stopRecording, useRecorder, type RecordingMeta } from "./recordingStore";
-import { BlockNoteEditor } from "@blocknote/core";
-import {
-  Camera,
-  Mic,
-  ChevronLeft,
-  ChevronRight,
-  FileText,
-  LayoutGrid,
-  PanelLeft,
-  MoreHorizontal,
-  History as HistoryIcon,
-  FileDown,
-  FileUp,
-  Columns2,
-  Maximize2,
-  Trash2,
-  Share2,
-  Paperclip,
-  Sparkles,
-  Target,
-  X,
-} from "lucide-react";
-import { call, isNative, onNative, type FileMeta, type Page, type PageMeta } from "./bridge";
-import { PageEditor, fileToBase64, type EditorHandle } from "./PageEditor";
-import { Palette, type PaletteAction } from "./Palette";
+import { playRecording, useRecorder } from "./recordingStore";
+import { call, isNative, type FileMeta, type Page, type PageMeta } from "./bridge";
+import { PageEditor, type EditorHandle } from "./PageEditor";
+import { Palette } from "./Palette";
 import { Sidebar } from "./Sidebar";
 import { WELCOME_TITLE, welcomeBlocks } from "./welcome";
-import { finishWelcome, loadOnboarding, markStep, replayWelcome, useOnboarding } from "./onboardingStore";
+import { finishWelcome, markStep, useOnboarding } from "./onboardingStore";
 import { Welcome } from "./Onboarding";
-import {
-  cancelJob,
-  cleanMarkdown,
-  currentEngine,
-  ENGINE_LABEL,
-  getAutoTranscribe,
-  PAGE_TASKS,
-  pagePrompt,
-  parseJsonReply,
-  removeJob,
-  setAgentStatus,
-  setAutoTranscribe,
-  setEngine,
-  startJob,
-  useJobs,
-  type AgentStatus,
-  type PageTask,
-} from "./ai";
-import { EngineSwitch } from "./AIMenu";
-import type { QuizData, StoredQuiz } from "./Quiz";
-import type { Item } from "./Explorer";
-import { FileGlyph } from "./icons";
-import { EmojiPicker } from "./EmojiPicker";
-import { ContextMenu, type MenuItem } from "./ContextMenu";
-import { applySettings, DEFAULT_SETTINGS, loadSettings, type UiSettings } from "./settingsCore";
+import { currentEngine, ENGINE_LABEL, getAutoTranscribe, setAutoTranscribe, setEngine, useJobs } from "./ai";
+import type { StoredQuiz } from "./Quiz";
+import { ContextMenu } from "./ContextMenu";
+import { applySettings, DEFAULT_SETTINGS, type UiSettings } from "./settingsCore";
 import type { ExportFormat } from "./ExportDialog";
-import type { ImportOptions } from "./ImportDialog";
-import type { ImportResult } from "./importer";
+import { TopBar, type View } from "./TopBar";
+import { readSideWidth, SidePane, type Side } from "./SidePane";
+import { FolderHeader } from "./FolderHeader";
+import { RenameDialog } from "./RenameDialog";
+import { attachmentsHeader } from "./Attachments";
+import { moreMenuItems, paletteActions } from "./paletteActions";
+import { useProduce } from "./useProduce";
+import { useLecture } from "./useLecture";
+import { useFileActions } from "./useFileActions";
+import { useBrowserShortcuts, useNativeEvents } from "./useNativeEvents";
+import { useBoot } from "./useBoot";
+import { useDarkMode } from "./useDarkMode";
 
 // Écrans secondaires : chargés seulement quand on les ouvre.
 const QuizPlayer = lazy(() => import("./Quiz").then((m) => ({ default: m.QuizPlayer })));
@@ -72,134 +39,13 @@ const QuickSearch = lazy(() => import("./QuickSearch").then((m) => ({ default: m
 const Settings = lazy(() => import("./Settings").then((m) => ({ default: m.Settings })));
 const ExportDialog = lazy(() => import("./ExportDialog").then((m) => ({ default: m.ExportDialog })));
 const ImportDialog = lazy(() => import("./ImportDialog").then((m) => ({ default: m.ImportDialog })));
+const OneNoteImport = lazy(() => import("./OneNoteImport").then((m) => ({ default: m.OneNoteImport })));
 const PageHistory = lazy(() => import("./Safety").then((m) => ({ default: m.PageHistory })));
 const Trash = lazy(() => import("./Safety").then((m) => ({ default: m.Trash })));
 const Planning = lazy(() => import("./Planning").then((m) => ({ default: m.Planning })));
 const AgentsView = lazy(() => import("./AgentsView").then((m) => ({ default: m.AgentsView })));
 
-type UiState = { currentId: string | null; expanded: string[]; sidebar: boolean };
-type View = "page" | "tasks" | "review" | "file" | "home" | "trash" | "planning" | "agents";
-type Side = { kind: "file"; file: FileMeta } | { kind: "page"; page: Page };
 type Toast = { message: string; action?: { label: string; run(): void } };
-type Task = PageTask | "notes";
-
-function useDarkMode() {
-  const query = "(prefers-color-scheme: dark)";
-  const [dark, setDark] = useState(() => window.matchMedia(query).matches);
-  useEffect(() => {
-    const media = window.matchMedia(query);
-    const onChange = () => setDark(media.matches);
-    media.addEventListener("change", onChange);
-    return () => media.removeEventListener("change", onChange);
-  }, []);
-  return dark;
-}
-
-/** Position du curseur de texte, pour ouvrir le menu iPhone juste en dessous. */
-(window as any).amphiCaretRect = () => {
-  const selection = window.getSelection();
-  if (!selection?.rangeCount) return null;
-  const range = selection.getRangeAt(0);
-  let rect = range.getBoundingClientRect();
-  if (!rect.height) {
-    const node = range.startContainer;
-    const el = node instanceof Element ? node : node.parentElement;
-    if (el) rect = el.getBoundingClientRect();
-  }
-  return { x: rect.left, bottom: rect.bottom };
-};
-
-/** Éditeur invisible, seulement pour convertir du Markdown en blocs. */
-let parser: BlockNoteEditor | null = null;
-function markdownToBlocks(markdown: string) {
-  parser ??= BlockNoteEditor.create();
-  return parser.tryParseMarkdownToBlocks(markdown);
-}
-
-const NOTES_TASK = {
-  label: "Notes de cours",
-  instruction:
-    "Transforme ce support de cours en notes de cours claires et complètes, en Markdown : un titre ## par partie, des puces, " +
-    "les définitions avec le terme en gras, les exemples, des tableaux quand c'est utile. Garde toutes les informations importantes, " +
-    "chiffres et noms exacts ; n'invente rien et ne recopie pas les mentions inutiles (numéros de diapo, en-têtes répétés).",
-};
-
-function taskLabel(task: Task) {
-  return task === "notes" ? NOTES_TASK.label : PAGE_TASKS[task].label;
-}
-
-function Dropdown({ onClose, children }: { onClose(): void; children: React.ReactNode }) {
-  useEffect(() => {
-    const onDown = (e: MouseEvent) => !(e.target as Element).closest?.(".topbar-menu") && onClose();
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [onClose]);
-  return <div className="dropdown">{children}</div>;
-}
-
-function RenameDialog({ title, onDone }: { title: string; onDone(value: string | null): void }) {
-  return (
-    <div className="overlay" onMouseDown={() => onDone(null)}>
-      <form
-        className="rename-dialog"
-        onMouseDown={(e) => e.stopPropagation()}
-        onSubmit={(e) => {
-          e.preventDefault();
-          onDone(String(new FormData(e.currentTarget).get("name") ?? "").trim());
-        }}
-      >
-        <label>
-          Renommer
-          <input name="name" autoFocus defaultValue={title} onFocus={(e) => e.target.select()} onKeyDown={(e) => e.key === "Escape" && onDone(null)} />
-        </label>
-        <div className="rename-actions">
-          <button type="button" onClick={() => onDone(null)}>
-            Annuler
-          </button>
-          <button type="submit" className="primary">
-            Renommer
-          </button>
-        </div>
-      </form>
-    </div>
-  );
-}
-
-/** En-tête d'une page affichée en dossier : icône et titre modifiables. */
-function FolderHeader({ page, onChange }: { page: PageMeta; onChange(title: string, icon: string): void }) {
-  const [title, setTitle] = useState(page.title);
-  const [picking, setPicking] = useState(false);
-  useEffect(() => setTitle(page.title), [page.id, page.title]);
-  return (
-    <div className="folder-header">
-      <button className="folder-header-icon" onClick={() => setPicking(true)} title="Changer l'icône">
-        {page.icon || "📁"}
-      </button>
-      {picking && (
-        <EmojiPicker
-          onPick={(emoji) => {
-            onChange(title, emoji);
-            setPicking(false);
-          }}
-          onClose={() => setPicking(false)}
-        />
-      )}
-      <input
-        className="folder-title"
-        value={title}
-        placeholder="Sans titre"
-        onChange={(e) => setTitle(e.target.value)}
-        onBlur={() => title !== page.title && onChange(title, page.icon)}
-        onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-      />
-    </div>
-  );
-}
 
 export function App() {
   const dark = useDarkMode();
@@ -207,23 +53,17 @@ export function App() {
   const [current, setCurrent] = useState<Page | null>(null);
   const [files, setFiles] = useState<FileMeta[]>([]);
   const [openFile, setOpenFile] = useState<FileMeta | null>(null);
-  // Enregistrement du cours : enregistrements de la page ouverte et panneau de transcription.
+  // Enregistrement du cours : état du micro et panneau de transcription.
   const recorder = useRecorder();
-  const [recordings, setRecordings] = useState<RecordingMeta[]>([]);
   const [transcriptId, setTranscriptId] = useState<string | null>(null);
   const [side, setSide] = useState<Side | null>(null);
-  const [sideWidth, setSideWidth] = useState(() => {
-    try {
-      return Number(localStorage.getItem("amphi-side-width")) || 50;
-    } catch {
-      return 50;
-    }
-  });
+  const [sideWidth, setSideWidth] = useState(readSideWidth);
   const [paletteMode, setPaletteMode] = useState<"open" | "side">("open");
   const [quickSearch, setQuickSearch] = useState<{ initial?: string } | null>(null);
   const [settings, setSettings] = useState<UiSettings>(DEFAULT_SETTINGS);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [oneNote, setOneNote] = useState(false);
   const [exporting, setExporting] = useState<ExportFormat | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [moreMenu, setMoreMenu] = useState<{ x: number; y: number } | null>(null);
@@ -439,61 +279,16 @@ export function App() {
 
   const requestPhoto = useCallback(() => call("requestPhoto"), []);
 
-  // --- Fichiers ---------------------------------------------------------------
-
-  const importFiles = useCallback(async () => {
-    const page = currentRef.current;
-    if (!page) return;
-    const added = await call<FileMeta[]>("importFiles", { pageId: page.id });
-    if (added?.length) {
-      await refresh();
-      await refreshFiles();
-      flash(`${added.length} fichier${added.length > 1 ? "s" : ""} rangé${added.length > 1 ? "s" : ""}`);
-    }
-  }, [refresh, refreshFiles, flash]);
-
-  const dropFiles = useCallback(
-    async (list: File[]) => {
-      const page = currentRef.current;
-      if (!page) return;
-      for (const file of list) await call("importFileData", { pageId: page.id, name: file.name, data: await fileToBase64(file) });
-      await refresh();
-      await refreshFiles();
-      flash(`${list.length} fichier${list.length > 1 ? "s" : ""} rangé${list.length > 1 ? "s" : ""}`);
-    },
-    [refresh, refreshFiles, flash],
-  );
-
-  const deleteItems = useCallback(
-    async (items: Item[]) => {
-      const names = items.map((i) => (i.kind === "page" ? i.page.title || "Sans titre" : i.file.name));
-      const ok = await call<boolean>("confirm", {
-        title: items.length > 1 ? `Supprimer ${items.length} éléments ?` : `Supprimer « ${names[0]} » ?`,
-        message: items.some((i) => i.kind === "page") ? "Le contenu des dossiers sera supprimé aussi." : "",
-        action: "Supprimer",
-      });
-      if (!ok) return;
-      for (const item of items) {
-        if (item.kind === "page") await call("deletePage", { id: item.page.id });
-        else await call("deleteFile", { id: item.file.id });
-      }
-      await refresh();
-      await refreshFiles();
-    },
-    [refresh, refreshFiles],
-  );
-
-  const renameItem = useCallback(
-    async (item: Item, name: string) => {
-      if (item.kind === "page") {
-        if (name !== item.page.title) await renamePage(item.page.id, name);
-      } else if (name !== item.file.name) {
-        await call("renameFile", { id: item.file.id, name });
-        await refreshFiles();
-      }
-    },
-    [renamePage, refreshFiles],
-  );
+  const { importFiles, dropFiles, deleteItems, renameItem, importResults, convertFile } = useFileActions({
+    currentRef,
+    editorRef,
+    refresh,
+    refreshFiles,
+    open,
+    renamePage,
+    setExpanded,
+    flash,
+  });
 
   // --- Production avec l'IA ----------------------------------------------------
 
@@ -505,131 +300,23 @@ export function App() {
     if (current?.id) void loadQuizzes(current.id);
   }, [current?.id, loadQuizzes]);
 
-  /** Lance une production (fiche, quiz, flashcards, notes) sur un texte source et range le résultat. */
-  const produce = useCallback(
-    async (task: Task, source: { pageId: string; title: string; markdown: string; images: string[] }) => {
-      const prompt =
-        task === "notes"
-          ? {
-              system: pagePrompt("sheet", source.title, "").system,
-              prompt: `Consigne : ${NOTES_TASK.instruction}\n\nDocument : « ${source.title} »\n\nContenu :\n<<<\n${source.markdown.slice(0, 60000)}\n>>>`,
-            }
-          : pagePrompt(task, source.title, source.markdown);
-      const { id, done } = startJob({
-        pageId: source.pageId,
-        kind: "page",
-        blockIds: [],
-        mode: "insert",
-        action: { id: "custom", label: taskLabel(task), icon: "✦", instruction: "" },
-        custom: "",
-        label: taskLabel(task),
-        engine: currentEngine(),
-        request: { ...prompt, images: source.images, attachImages: false },
-      });
-      try {
-        const text = await done;
-        removeJob(id);
-        if (task === "sheet" || task === "notes") {
-          const blocks = markdownToBlocks(cleanMarkdown(text));
-          const page = await call<Page>("createPage", {
-            parentId: source.pageId,
-            title: `${task === "sheet" ? "Fiche" : "Notes"} — ${source.title || "Sans titre"}`,
-            icon: task === "sheet" ? "📝" : "🗒️",
-            content: JSON.stringify(blocks),
-          });
-          setExpanded((set) => new Set(set).add(source.pageId));
-          await refresh();
-          flash(`${taskLabel(task)} prête`, { label: "Ouvrir", run: () => void open(page.id) });
-        } else if (task === "quiz") {
-          const data = parseJsonReply<QuizData>(text);
-          if (!data.questions?.length) throw new Error("Le quiz est vide.");
-          const title = data.title || `Quiz — ${source.title}`;
-          const quizId = await call<string>("saveQuiz", { pageId: source.pageId, title, data: JSON.stringify(data) });
-          if (currentRef.current?.id === source.pageId) await loadQuizzes(source.pageId);
-          const stored: StoredQuiz = { id: quizId, pageId: source.pageId, title, data: JSON.stringify(data), best: null, createdAt: Date.now() / 1000 };
-          flash(`Quiz prêt : ${data.questions.length} questions`, { label: "Lancer", run: () => setPlaying(stored) });
-        } else {
-          const data = parseJsonReply<{ cards: { front: string; back: string }[] }>(text);
-          const count = await call<number>("addCards", { pageId: source.pageId, cards: data.cards ?? [] });
-          await refreshCounts();
-          flash(`${count} flashcards ajoutées`, { label: "Réviser", run: () => setView("review") });
-        }
-      } catch (error) {
-        removeJob(id);
-        const message = error instanceof Error ? error.message : String(error);
-        if (message !== "Annulé.") flash(`${taskLabel(task)} : ${message}`);
-      }
-    },
-    [flash, open, refresh, refreshCounts, loadQuizzes],
-  );
+  const showReview = useCallback(() => setView("review"), []);
+  const showHome = useCallback(() => setView("home"), []);
+  const { runPageTask, runFileTask, slidesToNotes } = useProduce({
+    currentRef,
+    pagesRef,
+    editorRef,
+    flash,
+    open,
+    refresh,
+    refreshCounts,
+    loadQuizzes,
+    setExpanded,
+    setPlaying,
+    onReview: showReview,
+  });
 
-  const runPageTask = useCallback(
-    async (task: PageTask) => {
-      const page = currentRef.current;
-      const editor = editorRef.current;
-      if (!page) return;
-      if (!editor) return flash("Ouvre la page en mode document pour produire à partir de ses notes.");
-      await editor.flush();
-      const markdown = editor.markdown();
-      const images = editor.imageUrls();
-      if (!markdown.replace(/!\[[^\]]*\]\([^)]*\)/g, "").trim() && !images.length) return flash("La page est vide.");
-      const title = pagesRef.current.find((p) => p.id === page.id)?.title || page.title;
-      await produce(task, { pageId: page.id, title, markdown, images });
-    },
-    [flash, produce],
-  );
-
-  const runFileTask = useCallback(
-    async (file: FileMeta, task: Task) => {
-      const text = await call<string>("fileText", { id: file.id });
-      if (!text.trim()) return flash("Ce document ne contient pas de texte lisible (scan ?).");
-      await produce(task, { pageId: file.pageId ?? currentRef.current?.id ?? "", title: file.name.replace(/\.[^.]+$/, ""), markdown: text, images: [] });
-    },
-    [flash, produce],
-  );
-
-  const slidesToNotes = useCallback(() => {
-    const count = editorRef.current?.slidesToNotes() ?? 0;
-    flash(count ? `${count} diapo${count > 1 ? "s" : ""} confiée${count > 1 ? "s" : ""} à ${ENGINE_LABEL[currentEngine()]}` : "Aucune photo dans cette page.");
-  }, [flash]);
-
-  // Premier chargement : état de l'interface, et pages d'exemple au tout premier lancement.
-  const booted = useRef(false);
-  useEffect(() => {
-    if (booted.current) return;
-    booted.current = true;
-    (async () => {
-      const loaded = await loadSettings();
-      setSettings(loaded);
-      applySettings(loaded);
-      const list = await refresh();
-      // Tout premier lancement : l'accueil crée les pages (cours du semestre et prise en main).
-      await loadOnboarding(list.length === 0);
-      let state: UiState | null = null;
-      try {
-        state = JSON.parse((await call<string | null>("getState")) ?? "null");
-      } catch {
-        state = null;
-      }
-      if (state) {
-        setExpanded(new Set(state.expanded));
-        setSidebar(state.sidebar);
-      }
-      const start = list.find((p) => p.id === state?.currentId) ?? list[0];
-      if (start) await open(start.id, true);
-      const status = await call<AgentStatus>("agentStatus");
-      if (status?.claude) setAgentStatus(status);
-      await refreshCounts();
-      if (loaded.openHome) setView("home");
-      setReady(true);
-    })();
-  }, [refresh, open, refreshCounts]);
-
-  useEffect(() => {
-    if (!ready) return;
-    const state: UiState = { currentId: current?.id ?? null, expanded: [...expanded], sidebar };
-    call("setState", { state: JSON.stringify(state) });
-  }, [ready, current?.id, expanded, sidebar]);
+  useBoot({ ready, currentId: current?.id ?? null, expanded, sidebar, refresh, open, refreshCounts, setSettings, setExpanded, setSidebar, onHome: showHome, setReady });
 
   useEffect(() => {
     if (view === "page" || view === "home") void refreshCounts();
@@ -663,42 +350,6 @@ export function App() {
     if (page) setSide({ kind: "page", page });
   }, [flash]);
 
-  /** Crée une page par document importé (sous la page ouverte) et ouvre la première. */
-  const importResults = useCallback(
-    async (results: ImportResult[], options: Pick<ImportOptions, "format">, parentId: string | null) => {
-      let first: string | null = null;
-      for (const result of results) {
-        const { resultToBlocks } = await import("./importer");
-        const blocks = resultToBlocks(result);
-        const page = await call<Page>("createPage", {
-          parentId,
-          title: result.name,
-          icon: result.kind === "pdf" ? "📑" : "📄",
-          content: JSON.stringify(blocks),
-        });
-        if (result.kind === "pdf" && result.fileId) await call("moveFile", { id: result.fileId, pageId: page.id });
-        first ??= page.id;
-      }
-      if (parentId) setExpanded((set) => new Set(set).add(parentId));
-      await refresh();
-      if (!first) return;
-      await open(first);
-      flash(`${results.length} document${results.length > 1 ? "s" : ""} importé${results.length > 1 ? "s" : ""}`);
-      if (options.format) window.setTimeout(() => editorRef.current?.rework("format"), 900);
-    },
-    [refresh, open, flash],
-  );
-
-  const convertFile = useCallback(
-    async (file: FileMeta) => {
-      flash(`Conversion de « ${file.name} »…`);
-      const result = await call<ImportResult>("convertFile", { id: file.id, images: "auto", ocr: true });
-      if (!result?.name) return flash("Ce fichier ne peut pas être converti.");
-      await importResults([result], { format: false }, file.pageId ?? currentRef.current?.id ?? null);
-    },
-    [flash, importResults],
-  );
-
   const doExport = useCallback(
     async (format: ExportFormat) => {
       if (!currentRef.current) return flash("Ouvre une page à exporter.");
@@ -725,50 +376,14 @@ export function App() {
     return page?.parentId ?? page?.id;
   }, [pages, current?.id]);
 
-  const currentId = current?.id;
-  useEffect(() => {
-    if (!currentId) return setRecordings([]);
-    let alive = true;
-    void call<RecordingMeta[]>("listRecordings", { pageId: currentId })
-      .then((list) => alive && setRecordings(list ?? []))
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, [currentId, recorder.state]);
-
-  const completeFromLecture = useCallback(
-    async (id: string) => {
-      const rec = await call<{ segments: string; title: string; pageId: string | null } | null>("getRecording", { id });
-      if (!rec) return;
-      if (rec.pageId && currentRef.current?.id !== rec.pageId) await open(rec.pageId);
-      const segments: { start: number; text: string }[] = JSON.parse(rec.segments || "[]");
-      if (!segments.length) return flash("La transcription est vide : rien à ajouter.");
-      window.setTimeout(() => {
-        const ok = editorRef.current?.completeFromLecture(segments.map((x) => `[${clock(x.start)}] ${x.text}`).join("\n"), rec.title);
-        flash(ok ? "L'IA compare le cours à tes notes : les compléments arrivent en bas de la page." : "Ouvre la page du cours pour la compléter.");
-      }, 200);
-    },
-    [flash],
-  );
-
-  const toggleRecording = useCallback(async () => {
-    if (recorder.state === "idle") {
-      const page = currentRef.current;
-      try {
-        await startRecording(page?.id ?? null, lectureTitle());
-        markStep("record");
-        flash("Enregistrement lancé : écris tes notes, elles seront reliées au cours.");
-      } catch (error) {
-        flash(error instanceof Error ? error.message : String(error));
-      }
-      return;
-    }
-    if (recorder.state === "preparing") return;
-    const info = await stopRecording();
-    if (!info) return;
-    flash(`Cours enregistré · ${clock(info.duration)} · ${info.segments} phrases`, { label: "Compléter mes notes", run: () => void completeFromLecture(info.id) });
-  }, [recorder.state, flash, completeFromLecture]);
+  const { recordings, setRecordings, completeFromLecture, toggleRecording } = useLecture({
+    currentId: current?.id,
+    recorderState: recorder.state,
+    currentRef,
+    editorRef,
+    open,
+    flash,
+  });
 
   const onboarding = useOnboarding();
   const completeWelcome = useCallback(
@@ -831,6 +446,7 @@ export function App() {
       openQuiz: openLatestQuiz,
       quickSearch: () => setQuickSearch({}),
       importAsPage: () => setImporting(true),
+      importOneNote: () => setOneNote(true),
       transcribeAllReplace: () => {
         const n = editorRef.current?.transcribeAll("replace") ?? 0;
         flash(n ? `${n} image${n > 1 ? "s" : ""} confiée${n > 1 ? "s" : ""} à ${ENGINE_LABEL[currentEngine()]}` : "Aucune image dans cette page.");
@@ -868,61 +484,8 @@ export function App() {
     [create, importFiles, remove, setPageView, goBack, goForward, runPageTask, slidesToNotes, openLatestQuiz, flash, rework, doExport],
   );
 
-  // Événements envoyés par l'app Mac (menus, photo reçue, état des agents).
-  useEffect(
-    () =>
-      onNative(async (event: any) => {
-        if (event.type === "command") commands[event.name]?.();
-        if (event.type === "agentStatus") setAgentStatus(event.status);
-        if (event.type === "openFile") void showFile(event.id);
-        if (event.type === "selfTestExport") {
-          const { selfTestExport } = await import("./exportSelfTest");
-          await selfTestExport(event.folder);
-        }
-        if (event.type === "openPage") {
-          await refresh();
-          await open(event.id);
-        }
-        if (event.type === "photoIncoming") {
-          markStep("photo");
-          flash("Photo reçue, préparation…");
-        }
-        if (event.type === "insertImage") {
-          if (!currentRef.current) await create(null);
-          if (view !== "page") setView("page");
-          if (currentRef.current?.view === "folder") await setPageView(currentRef.current.id, "doc");
-          window.setTimeout(() => editorRef.current?.insertImage(event.url), 50);
-          flash(event.straightened ? "Diapo insérée et redressée" : "Photo insérée");
-        }
-      }),
-    [commands, create, flash, view, showFile, setPageView],
-  );
-
-  // Dans un navigateur il n'y a pas de menus natifs : on reproduit les raccourcis.
-  useEffect(() => {
-    if (isNative) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (!e.metaKey) return;
-      const key = e.key.toLowerCase();
-      const map: Record<string, string> = e.shiftKey
-        ? { n: "newSubpage", f: "focusMode", j: "aiCustom", r: "review", t: "tasks", e: "transcribe", d: "toggleView", i: "importFiles", " ": "quickSearch", h: "home" }
-        : e.altKey
-          ? { n: "newFolder", e: "transcribeRaw", o: "openSide", w: "closeSide", t: "newTask", k: "fixPage", f: "formatPage" }
-          : { n: "newPage", k: "palette", p: "palette", "[": "back", "]": "forward", j: "aiBlock" };
-      if (e.shiftKey && key === "p") {
-        e.preventDefault();
-        void requestPhoto();
-      } else if (e.ctrlKey && key === "s") {
-        e.preventDefault();
-        commands.toggleSidebar();
-      } else if (map[key]) {
-        e.preventDefault();
-        commands[map[key]]();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [commands, requestPhoto]);
+  useNativeEvents({ commands, view, currentRef, editorRef, setView, create, open, refresh, showFile, setPageView, flash });
+  useBrowserShortcuts(commands, requestPhoto);
 
   const onMetaChange = useCallback((id: string, title: string, icon: string) => {
     setPages((list) => list.map((p) => (p.id === id ? { ...p, title, icon, updatedAt: Date.now() / 1000 } : p)));
@@ -955,99 +518,31 @@ export function App() {
 
   const currentMeta = pages.find((p) => p.id === current?.id) ?? current;
 
-  const actions: PaletteAction[] = [
-    { id: "quick", label: "Recherche rapide (web et notes)", hint: "⇧⌘Espace", run: commands.quickSearch },
-    { id: "importpage", label: "Importer comme page (PDF, Word, OneNote, Pages…)", hint: "⇧⌘O", run: commands.importAsPage },
-    { id: "allkeep", label: "Ajouter le texte sous chaque image de la page (IA)", run: commands.transcribeAllKeep },
-    { id: "allreplace", label: "Remplacer chaque image de la page par son texte (IA)", run: commands.transcribeAllReplace },
-    { id: "allraw", label: "Texte brut de toutes les images (instantané)", run: commands.transcribeAllRaw },
-    { id: "home", label: "Accueil", hint: "⇧⌘H", run: () => setView("home") },
-    { id: "newtask", label: "Nouvelle tâche", hint: "⌥⌘T", run: commands.newTask },
-    { id: "fix", label: "Corriger les fautes de la page (IA)", hint: "⌥⌘K", run: commands.fixPage },
-    { id: "format", label: "Mettre en forme la page (titres, tableaux, schémas…)", hint: "⌥⌘F", run: commands.formatPage },
-    { id: "side", label: "Ouvrir une page ou un PDF à côté (écran divisé)", hint: "⌥⌘O", run: commands.openSide },
-    ...(side ? [{ id: "closeside", label: "Fermer le volet de droite", hint: "⌥⌘W", run: commands.closeSide }] : []),
-    { id: "share", label: "Partager le cours (Google Docs, lien pour les amis)", run: commands.share },
-    { id: "history", label: "Historique de la page (revenir à une version)", hint: "⌥⌘Y", run: commands.history },
-    { id: "record", label: "Enregistrer le cours (transcription en direct)", hint: "⌥⌘R", run: () => void toggleRecording() },
-    { id: "welcome", label: "Revoir l'accueil d'Amphi", run: replayWelcome },
-    { id: "trash", label: "Corbeille (restaurer une page supprimée)", run: commands.trash },
-    {
-      id: "remote-backup",
-      label: "Copier mes notes sur le serveur de sauvegarde maintenant",
-      run: async () => {
-        flash("Copie distante…");
-        type Reply = { ok: boolean; status?: { error?: string } } | null;
-        const r = await call<Reply>("remoteBackupNow").catch((): Reply => null);
-        const error = r?.status?.error;
-        flash(r?.ok ? "Notes copiées sur le serveur." : `Copie distante impossible${error ? ` : ${error.slice(0, 120)}` : "."}`);
-      },
-    },
-    { id: "planning", label: "Planning (emploi du temps, examens, révisions)", hint: "⇧⌘L", run: commands.planning },
-    { id: "agents", label: "Agents (questions sur tes cours, synthèses de plusieurs fichiers)", hint: "⇧⌘A", run: commands.agents },
-    { id: "pdf", label: "Exporter en PDF", hint: "⌃⌘E", run: commands.exportPdf },
-    { id: "html", label: "Exporter en page web (HTML)", run: commands.exportHtml },
-    { id: "docx", label: "Exporter en Word (.docx)", run: commands.exportDocx },
-    { id: "onedrive", label: "Exporter en Word dans OneDrive", run: commands.exportOneDrive },
-    { id: "google", label: "Exporter vers Google Docs", run: commands.exportGoogle },
-    { id: "md", label: "Exporter en Markdown", run: commands.exportMd },
-    { id: "settings", label: "Réglages (couleur, police, prédiction…)", hint: "⌘,", run: commands.settings },
-    { id: "photo", label: "Photo de la diapo (iPhone)", hint: "⇧⌘P", run: () => void requestPhoto() },
-    { id: "transcribe", label: "Transcrire l'image", hint: "⇧⌘E", run: commands.transcribe },
-    { id: "auto", label: `${getAutoTranscribe() ? "Désactiver" : "Activer"} la transcription auto des images collées`, run: commands.toggleAutoTranscribe },
-    { id: "ai", label: "Demander à l'IA sur le bloc", hint: "⌘J", run: commands.aiBlock },
-    { id: "chart", label: "Transformer le bloc en graphique", run: commands.aiChart },
-    { id: "sheet", label: "Créer la fiche de révision de la page", run: commands.aiSheet },
-    { id: "quiz", label: "Créer un quiz sur la page", run: commands.aiQuiz },
-    { id: "cards", label: "Créer des flashcards de la page", run: commands.aiCards },
-    { id: "slides", label: "Transformer les diapos de la page en notes", run: commands.aiSlides },
-    { id: "play", label: "Lancer le quiz de la page", run: commands.openQuiz },
-    { id: "review", label: "Réviser les flashcards", hint: "⇧⌘R", run: () => setView("review") },
-    { id: "tasks", label: "Tâches", hint: "⇧⌘T", run: () => setView("tasks") },
-    { id: "view", label: isFolderView ? "Afficher en document" : "Afficher en dossier", hint: "⇧⌘D", run: commands.toggleView },
-    { id: "import", label: "Importer des fichiers dans cette page", hint: "⇧⌘I", run: commands.importFiles },
-    { id: "new", label: "Nouvelle page", hint: "⌘N", run: commands.newPage },
-    { id: "folder", label: "Nouveau dossier", hint: "⌥⌘N", run: commands.newFolder },
-    { id: "sub", label: "Nouvelle sous-page", hint: "⇧⌘N", run: commands.newSubpage },
-    { id: "engine", label: `Utiliser ${currentEngine() === "claude" ? "Codex" : "Claude"}`, run: () => setEngine(currentEngine() === "claude" ? "codex" : "claude") },
-    { id: "focus", label: focusMode ? "Quitter le mode amphi" : "Mode amphi", hint: "⇧⌘F", run: commands.focusMode },
-    { id: "sidebar", label: "Afficher/masquer la barre latérale", hint: "⌃⌘S", run: commands.toggleSidebar },
-    { id: "delete", label: "Supprimer cette page", run: commands.deletePage },
-    { id: "photoChoose", label: "Choisir l'appareil photo / scanner un document", hint: "⌥⌘P", run: () => call("requestPhoto") },
-    { id: "rawText", label: "Texte brut d'une image (instantané)", hint: "⌥⌘E", run: commands.transcribeRaw },
-    { id: "newpage2", label: "Nouvelle page à la racine", run: commands.newPage },
-    { id: "back", label: "Page précédente", hint: "⌘[", run: commands.back },
-    { id: "forward", label: "Page suivante", hint: "⌘]", run: commands.forward },
-  ];
+  const actions = paletteActions(commands, {
+    side: Boolean(side),
+    folder: isFolderView,
+    focusMode,
+    flash,
+    onHome: () => setView("home"),
+    onReview: () => setView("review"),
+    onTasks: () => setView("tasks"),
+    onRecord: () => void toggleRecording(),
+    onPhoto: () => void requestPhoto(),
+  });
 
   const showSidebar = sidebar && !focusMode;
   const currentPageJobs = pageJobs.filter((j) => j.pageId === current?.id);
   const covered =
-    palette || pageMenu || Boolean(playing) || Boolean(renaming) || Boolean(quickSearch) || settingsOpen || importing || Boolean(exporting) || historyOpen;
+    palette || pageMenu || Boolean(playing) || Boolean(renaming) || Boolean(quickSearch) || settingsOpen || importing || oneNote || Boolean(exporting) || historyOpen;
 
-  const recordingFiles = new Set(recordings.map((r) => r.fileId));
-  const otherFiles = files.filter((f) => !recordingFiles.has(f.id));
-  const attachments =
-    (otherFiles.length > 0 || recordings.length > 0) && !isFolderView ? (
-      <div className="attachments">
-        {recordings.map((r) => (
-          <button key={r.id} className="rec-chip" onClick={() => setTranscriptId(r.id)} title="Transcription et réécoute">
-            <Mic size={13} /> <span className="ellipsis">{r.title}</span> <small>{clock(r.duration)}</small>
-          </button>
-        ))}
-        {otherFiles.length > 0 && <Paperclip size={14} />}
-        {otherFiles.slice(0, 6).map((f) => (
-          <button key={f.id} className="attachment" onClick={() => void showFile(f)} title={f.name}>
-            <FileGlyph ext={f.ext} size={14} />
-            <span className="ellipsis">{f.name}</span>
-          </button>
-        ))}
-        {otherFiles.length > 6 && <span className="muted">+{otherFiles.length - 6}</span>}
-        <button className="attachment more" onClick={() => current && setPageView(current.id, "folder")}>
-          Tout voir
-        </button>
-      </div>
-    ) : null;
+  const attachments = attachmentsHeader({
+    recordings,
+    files,
+    folder: isFolderView,
+    onRecording: setTranscriptId,
+    onFile: (f) => void showFile(f),
+    onShowAll: () => current && setPageView(current.id, "folder"),
+  });
 
   const editor = current && (
     <Guard label="Cette page" key={`guard-${current.id}:${editorRev}`}>
@@ -1112,184 +607,37 @@ export function App() {
         />
       )}
       <main className="main">
-        <header className="topbar">
-          <div className="topbar-left">
-            {!showSidebar && (
-              <button className="icon-button" onClick={() => setSidebar(true)} title="Afficher la barre latérale (⌃⌘S)">
-                <PanelLeft size={16} />
-              </button>
-            )}
-            <button className="icon-button" onClick={goBack} disabled={!history.current.back.length} title="Page précédente (⌘[)">
-              <ChevronLeft size={17} />
-            </button>
-            <button className="icon-button" onClick={goForward} disabled={!history.current.forward.length} title="Page suivante (⌘])">
-              <ChevronRight size={17} />
-            </button>
-            <div className="breadcrumbs">
-              {view === "page" || view === "file" ? (
-                <>
-                  {breadcrumbs.map((page, i) => (
-                    <span key={page.id} className="crumb">
-                      {i > 0 && <span className="crumb-sep">/</span>}
-                      <button onClick={() => void open(page.id)}>
-                        {page.icon && <span className="crumb-icon">{page.icon}</span>}
-                        <span className="ellipsis">{page.title || "Sans titre"}</span>
-                      </button>
-                    </span>
-                  ))}
-                  {view === "file" && openFile && (
-                    <span className="crumb">
-                      <span className="crumb-sep">/</span>
-                      <span className="crumb-file">
-                        <FileGlyph ext={openFile.ext} size={14} /> <span className="ellipsis">{openFile.name}</span>
-                      </span>
-                    </span>
-                  )}
-                </>
-              ) : (
-                <span className="crumb">
-                  <button onClick={() => setView("page")}>
-                    {({ tasks: "Tâches", home: "Accueil", trash: "Corbeille", planning: "Planning", agents: "Agents", review: "Révision" } as Record<string, string>)[view] ?? ""}
-                  </button>
-                </span>
-              )}
-            </div>
-          </div>
-          <div className="topbar-right">
-            {currentPageJobs.map((job) => (
-              <span key={job.id} className={`job-chip engine-${job.engine}`}>
-                <span className="mini-ring" aria-hidden />
-                {ENGINE_LABEL[job.engine]} · {job.label} · {Math.round((now - job.startedAt) / 1000)} s
-                <button onClick={() => cancelJob(job.id)} aria-label="Annuler">
-                  <X size={11} />
-                </button>
-              </span>
-            ))}
-            {view === "page" && current && (
-              <>
-                {!isFolderView && <span
-                    className={`save-dot ${saving}`}
-                    title={saving === "saving" ? "Enregistrement…" : saving === "error" ? "Échec d'enregistrement, nouvelle tentative en cours" : "Enregistré"}
-                  />}
-                <div className="segmented icons" role="radiogroup" aria-label="Affichage">
-                  <button className={!isFolderView ? "on" : ""} onClick={() => setPageView(current.id, "doc")} title="Document (⇧⌘D)">
-                    <FileText size={15} />
-                  </button>
-                  <button className={isFolderView ? "on" : ""} onClick={() => setPageView(current.id, "folder")} title="Dossier (⇧⌘D)">
-                    <LayoutGrid size={15} />
-                  </button>
-                </div>
-                {quizzes.length > 0 && (
-                  <button className="topbar-button" onClick={openLatestQuiz} title="Lancer le dernier quiz de la page">
-                    <Target size={15} /> Quiz{quizzes[0].best != null ? ` · ${Math.round(quizzes[0].best * 100)} %` : ""}
-                  </button>
-                )}
-                {!isFolderView && (
-                  <div className="topbar-menu">
-                    <button className="topbar-button ai" onClick={() => setPageMenu((m) => !m)} aria-expanded={pageMenu}>
-                      <Sparkles size={15} /> Produire
-                    </button>
-                    {pageMenu && (
-                      <Dropdown onClose={() => setPageMenu(false)}>
-                        <div className="dropdown-title">Retravailler cette page</div>
-                        <button
-                          className="dropdown-item"
-                          onClick={() => {
-                            setPageMenu(false);
-                            rework("format");
-                          }}
-                        >
-                          <span className="dropdown-emoji">✨</span>
-                          <span>
-                            Mettre en forme joliment <kbd>⌥⌘F</kbd>
-                            <small>Titres, encadrés, tableaux, gras… sans rien perdre</small>
-                          </span>
-                        </button>
-                        <button
-                          className="dropdown-item"
-                          onClick={() => {
-                            setPageMenu(false);
-                            rework("fix");
-                          }}
-                        >
-                          <span className="dropdown-emoji">✍️</span>
-                          <span>
-                            Corriger les fautes <kbd>⌥⌘K</kbd>
-                            <small>Orthographe et grammaire, rien d'autre</small>
-                          </span>
-                        </button>
-                        <div className="dropdown-title">Produire à partir de cette page</div>
-                        {(
-                          [
-                            ["sheet", "📝", "Fiche de révision", "Nouvelle sous-page structurée"],
-                            ["quiz", "🎯", "Quiz", "QCM de 8 questions corrigées"],
-                            ["cards", "🃏", "Flashcards", "Ajoutées à ta révision espacée"],
-                          ] as const
-                        ).map(([task, emoji, label, sub]) => (
-                          <button
-                            key={task}
-                            className="dropdown-item"
-                            onClick={() => {
-                              setPageMenu(false);
-                              void runPageTask(task);
-                            }}
-                          >
-                            <span className="dropdown-emoji">{emoji}</span>
-                            <span>
-                              {label}
-                              <small>{sub}</small>
-                            </span>
-                          </button>
-                        ))}
-                        <button
-                          className="dropdown-item"
-                          onClick={() => {
-                            setPageMenu(false);
-                            slidesToNotes();
-                          }}
-                        >
-                          <span className="dropdown-emoji">🖼️</span>
-                          <span>
-                            Diapos → notes
-                            <small>Chaque photo de diapo devient du texte</small>
-                          </span>
-                        </button>
-                        <div className="dropdown-foot">
-                          <EngineSwitch compact />
-                        </div>
-                      </Dropdown>
-                    )}
-                  </div>
-                )}
-                <button className="topbar-button" onClick={() => void doExport("google")} title="Partager : Google Docs, Word, PDF…">
-                  <Share2 size={15} /> Partager
-                </button>
-                <button
-                  className="icon-button"
-                  title="Plus d'options"
-                  onClick={(e) => {
-                    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                    setMoreMenu({ x: r.right - 240, y: r.bottom + 6 });
-                  }}
-                >
-                  <MoreHorizontal size={17} />
-                </button>
-                <button
-                  className={`icon-button rec-toggle${recorder.state !== "idle" ? " on" : ""}`}
-                  onClick={() => void toggleRecording()}
-                  title={recorder.state === "idle" ? "Enregistrer le cours (⌥⌘R)" : "Terminer l'enregistrement"}
-                >
-                  <Mic size={16} />
-                </button>
-                {!isFolderView && (
-                  <button className="icon-button" onClick={() => void requestPhoto()} title="Photo de la diapo depuis l'iPhone (⇧⌘P)">
-                    <Camera size={16} />
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-        </header>
+        <TopBar
+          view={view}
+          current={current}
+          isFolderView={isFolderView}
+          breadcrumbs={breadcrumbs}
+          openFile={openFile}
+          showSidebar={showSidebar}
+          canBack={history.current.back.length > 0}
+          canForward={history.current.forward.length > 0}
+          jobs={currentPageJobs}
+          now={now}
+          saving={saving}
+          quizzes={quizzes}
+          pageMenu={pageMenu}
+          recording={recorder.state !== "idle"}
+          onShowSidebar={() => setSidebar(true)}
+          onBack={goBack}
+          onForward={goForward}
+          onOpenPage={(id) => void open(id)}
+          onLeaveScreen={() => setView("page")}
+          onSetPageView={setPageView}
+          onOpenQuiz={openLatestQuiz}
+          onPageMenu={setPageMenu}
+          onRework={rework}
+          onPageTask={(task) => void runPageTask(task)}
+          onSlides={slidesToNotes}
+          onShare={() => void doExport("google")}
+          onMore={(r) => setMoreMenu({ x: r.right - 240, y: r.bottom + 6 })}
+          onRecord={() => void toggleRecording()}
+          onPhoto={() => void requestPhoto()}
+        />
         <div className={`content${side ? " split" : ""}`} style={side ? ({ "--side": `${sideWidth}%` } as React.CSSProperties) : undefined}>
           {transcriptId && (
             <TranscriptPanel
@@ -1388,80 +736,23 @@ export function App() {
             </Safe>
           </div>
           {side && (
-            <>
-              <div
-                className="split-divider"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  const box = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
-                  const onMove = (ev: MouseEvent) => {
-                    const pct = Math.min(75, Math.max(25, ((box.right - ev.clientX) / box.width) * 100));
-                    setSideWidth(pct);
-                  };
-                  const onUp = () => {
-                    window.removeEventListener("mousemove", onMove);
-                    window.removeEventListener("mouseup", onUp);
-                    setSideWidth((w) => {
-                      try {
-                        localStorage.setItem("amphi-side-width", String(Math.round(w)));
-                      } catch {
-                        // largeur non mémorisée
-                      }
-                      return w;
-                    });
-                  };
-                  window.addEventListener("mousemove", onMove);
-                  window.addEventListener("mouseup", onUp);
-                }}
-                onDoubleClick={() => setSideWidth(50)}
-                title="Glisser pour redimensionner, double-clic pour centrer"
-              />
-              <div className="side-pane">
-                <Safe>
-                {side.kind === "file" ? (
-                  <FileView file={side.file} covered={covered} side onClose={() => setSide(null)} onTask={(task) => void runFileTask(side.file, task)} />
-                ) : (
-                  <>
-                    <div className="file-bar">
-                      <span className="file-bar-name">
-                        <span>{side.page.icon || "📄"}</span>
-                        <span className="ellipsis">{pages.find((p) => p.id === side.page.id)?.title || side.page.title || "Sans titre"}</span>
-                      </span>
-                      <div className="file-bar-actions">
-                        <button
-                          className="icon-text"
-                          onClick={() => {
-                            const id = side.page.id;
-                            setSide(null);
-                            void open(id);
-                          }}
-                          title="Ouvrir en grand"
-                        >
-                          Ouvrir en grand
-                        </button>
-                        <button className="icon-button" onClick={() => setSide(null)} title="Fermer (⌥⌘W)">
-                          <X size={16} />
-                        </button>
-                      </div>
-                    </div>
-                    <div className="side-scroll">
-                      <PageEditor
-                        key={`side-${side.page.id}`}
-                        ref={sideEditorRef}
-                        page={side.page}
-                        dark={dark}
-                        onMetaChange={onMetaChange}
-                        onSaving={() => undefined}
-                        onToast={flash}
-                        courseRootId={pages.find((p) => p.id === side.page.id)?.parentId ?? side.page.id}
-                        prediction={settings.prediction === "amphi"}
-                      />
-                    </div>
-                  </>
-                )}
-                </Safe>
-              </div>
-            </>
+            <SidePane
+              side={side}
+              pages={pages}
+              dark={dark}
+              covered={covered}
+              prediction={settings.prediction === "amphi"}
+              editorRef={sideEditorRef}
+              onResize={setSideWidth}
+              onClose={() => setSide(null)}
+              onOpenFull={(id) => {
+                setSide(null);
+                void open(id);
+              }}
+              onFileTask={(file, task) => void runFileTask(file, task)}
+              onMetaChange={onMetaChange}
+              onToast={flash}
+            />
           )}
         </div>
       </main>
@@ -1538,6 +829,16 @@ export function App() {
           }}
         />
       )}
+      {oneNote && (
+        <OneNoteImport
+          pages={pages}
+          onClose={() => setOneNote(false)}
+          onDone={(openId) => {
+            setOneNote(false);
+            void refresh().then(() => openId && void open(openId));
+          }}
+        />
+      )}
       {importing && (
         <ImportDialog
           onClose={() => setImporting(false)}
@@ -1578,24 +879,7 @@ export function App() {
       )}
       </Safe>
       {moreMenu && (
-        <ContextMenu
-          x={moreMenu.x}
-          y={moreMenu.y}
-          onClose={() => setMoreMenu(null)}
-          items={
-            [
-              { label: "Historique de la page", icon: <HistoryIcon size={15} />, hint: "⌥⌘Y", run: commands.history },
-              { label: "Partager ou exporter…", icon: <FileDown size={15} />, hint: "⌥⌘S", run: commands.share },
-              { label: "Importer comme page…", icon: <FileUp size={15} />, hint: "⇧⌘O", run: commands.importAsPage },
-              "separator",
-              { label: isFolderView ? "Afficher en document" : "Afficher en dossier", icon: isFolderView ? <FileText size={15} /> : <LayoutGrid size={15} />, hint: "⇧⌘D", run: commands.toggleView },
-              { label: "Ouvrir une page à côté…", icon: <Columns2 size={15} />, hint: "⌥⌘O", run: commands.openSide },
-              { label: focusMode ? "Quitter le mode amphi" : "Mode amphi (plein cadre)", icon: <Maximize2 size={15} />, hint: "⇧⌘F", run: commands.focusMode },
-              "separator",
-              { label: "Supprimer la page", icon: <Trash2 size={15} />, danger: true, run: commands.deletePage },
-            ] as MenuItem[]
-          }
-        />
+        <ContextMenu x={moreMenu.x} y={moreMenu.y} onClose={() => setMoreMenu(null)} items={moreMenuItems(commands, { folder: isFolderView, focusMode })} />
       )}
       {onboarding.loaded && !onboarding.welcomed && <Welcome onDone={(courses) => void completeWelcome(courses)} />}
       <RecorderBar onStop={() => void toggleRecording()} onOpen={(id) => setTranscriptId(id)} hidden={Boolean(transcriptId && transcriptId === recorder.id)} />
