@@ -1,5 +1,6 @@
 #!/bin/bash
-# Construit build/Amphi.app (interface web + app Swift), puis l'installe dans ~/Applications.
+# Construit Amphi.app (interface web + app Swift), puis la déplace dans ~/Applications.
+# Une seule copie reste sur le disque, pour que Spotlight et le Launchpad n'en montrent qu'une.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$ROOT/build/Amphi.app"
@@ -34,7 +35,7 @@ codesign --force --sign - "$APP"
 if [ "${1:-}" != "--no-install" ]; then
   mkdir -p "$HOME/Applications"
   if [ -d "$HOME/Applications/Amphi.app" ]; then rm -r "$HOME/Applications/Amphi.app"; fi
-  cp -R "$APP" "$HOME/Applications/Amphi.app"
+  mv "$APP" "$HOME/Applications/Amphi.app"
   echo "✓ Installée : ~/Applications/Amphi.app"
 else
   echo "✓ Construite : $APP"
