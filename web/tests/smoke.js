@@ -489,8 +489,6 @@ scenario("Édition", { url: "/?demo" }, () => {
     await sleep(80);
   }
   async function numberedList() {
-    await newBlock();
-    await typeText("1. un");
     key("Enter");
     await sleep(60);
     await typeText("deux");
@@ -503,6 +501,14 @@ scenario("Édition", { url: "/?demo" }, () => {
 
   test("liste numérotée : Entrée au milieu garde la numérotation", async () => {
     await booted();
+    // Page neuve : le scénario ne dépend pas de la page de démo ouverte.
+    document.activeElement?.blur?.();
+    await waitFor(() => $(".page-title"), { message: "une page ouverte" });
+    key("n", { metaKey: true }, document.body);
+    await waitFor(() => $(".page-title")?.value === "" && $$(".scroll .bn-editor .bn-block-content").length === 1, { message: "page neuve ouverte" });
+    editorDom().focus();
+    await caretIn($(".scroll .bn-editor .bn-inline-content"));
+    await typeText("1. un");
     await numberedList();
     await caretIn(inlineOf("numberedListItem", "deux"));
     key("Enter");
