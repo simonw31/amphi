@@ -175,6 +175,41 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
                 replyHandler(Self.json($0), nil)
             }
             return
+        case "rasterize":
+            app.rasterize(html: string("html") ?? "", width: params["width"] as? Double ?? 640) { replyHandler(Self.json($0 ?? NSNull()), nil) }
+            return
+        case "googleStatus":
+            result = app.google.status
+        case "googleConfigure":
+            app.google.configure(clientId: string("clientId") ?? "", clientSecret: string("clientSecret") ?? "")
+            result = app.google.status
+        case "googleConnect":
+            app.google.connect { outcome in
+                switch outcome {
+                case .success: replyHandler(Self.json(app.google.status), nil)
+                case .failure(let error): replyHandler(nil, error.localizedDescription)
+                }
+            }
+            return
+        case "googleDisconnect":
+            app.google.disconnect()
+            result = app.google.status
+        case "googleUpload":
+            guard let data = Data(base64Encoded: string("data") ?? "") else { return replyHandler(nil, "Document illisible") }
+            app.google.upload(docx: data, name: string("name") ?? "Amphi", existingId: string("fileId"), share: params["share"] as? Bool ?? false) { outcome in
+                switch outcome {
+                case .success(let upload):
+                    NSWorkspace.shared.open(URL(string: upload.url)!)
+                    replyHandler(Self.json(["id": upload.id, "url": upload.url, "shared": upload.shared]), nil)
+                case .failure(let error):
+                    replyHandler(nil, error.localizedDescription)
+                }
+            }
+            return
+        case "copyText":
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(string("text") ?? "", forType: .string)
+            result = true
         case "runCode":
             app.runCode(language: string("language") ?? "python", code: string("code") ?? "") { output in
                 replyHandler(Self.json(output), nil)

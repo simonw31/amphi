@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import { call } from "./bridge";
 import { EngineSwitch } from "./AIMenu";
 import { setAutoTranscribe, useAutoTranscribe } from "./ai";
+import { GoogleSettings } from "./ExportDialog";
 
 export type UiSettings = {
   accent: string;
@@ -167,6 +168,11 @@ export function Settings({ value, onChange, onClose }: { value: UiSettings; onCh
             </span>
             <input type="checkbox" checked={auto} onChange={(e) => setAutoTranscribe(e.target.checked)} />
           </label>
+        </section>
+
+        <section>
+          <h3>Google Docs</h3>
+          <GoogleSettings />
         </section>
 
         <section>

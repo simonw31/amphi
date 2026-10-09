@@ -24,6 +24,8 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
             "Content-Type": mime,
             "Content-Length": String(data.count),
             "Cache-Control": "no-cache",
+            // L'interface (amphi://app) lit les images (amphi://asset, amphi://file) pour les exporter.
+            "Access-Control-Allow-Origin": "*",
         ])!
         task.didReceive(response)
         task.didReceive(data)
@@ -62,6 +64,7 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
             "Content-Type": mime,
             "Content-Length": String(data.count),
             "Cache-Control": "no-cache",
+            "Access-Control-Allow-Origin": "*",
         ])!
         task.didReceive(response)
         task.didReceive(data)

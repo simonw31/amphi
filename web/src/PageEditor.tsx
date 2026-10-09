@@ -101,6 +101,8 @@ export type EditorHandle = {
   acceptAll(): number;
   /** HTML rendu de la page, pour l'export. */
   element(): HTMLElement | null;
+  /** Blocs actuels de la page (pour l'export). */
+  blocks(): any[];
   title(): string;
   /** Insère du Markdown enrichi sous le curseur (réponse de la recherche rapide…). */
   insertMarkdown(markdown: string): void;
@@ -726,6 +728,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     acceptAll,
     transcribeAll,
     element: () => container?.querySelector(".bn-editor") as HTMLElement | null,
+    blocks: () => editor.document as any[],
     title: () => latest.current.title,
     insertMarkdown: (markdown: string) => {
       const blocks = enrichBlocks(editor.tryParseMarkdownToBlocks(markdown) as any[]);

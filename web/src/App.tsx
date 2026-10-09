@@ -7,6 +7,7 @@ import {
   FileText,
   LayoutGrid,
   PanelLeft,
+  Share2,
   Paperclip,
   Sparkles,
   Target,
@@ -46,7 +47,7 @@ import { EmojiPicker } from "./EmojiPicker";
 import { Home } from "./Home";
 import { QuickSearch } from "./QuickSearch";
 import { applySettings, DEFAULT_SETTINGS, loadSettings, Settings, type UiSettings } from "./Settings";
-import { exportPage, type ExportFormat } from "./exporter";
+import { ExportDialog, type ExportFormat } from "./ExportDialog";
 import { ImportDialog, type ImportOptions } from "./ImportDialog";
 import { resultToBlocks, type ImportResult } from "./importer";
 
@@ -193,6 +194,7 @@ export function App() {
   const [settings, setSettings] = useState<UiSettings>(DEFAULT_SETTINGS);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [exporting, setExporting] = useState<ExportFormat | null>(null);
   const sideEditorRef = useRef<EditorHandle>(null);
   const [view, setView] = useState<View>("page");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -654,14 +656,11 @@ export function App() {
 
   const doExport = useCallback(
     async (format: ExportFormat) => {
-      const editor = editorRef.current;
-      if (!editor || view !== "page") return flash("Ouvre une page en mode document pour l'exporter.");
-      await editor.flush();
-      flash(format === "pdf" ? "Préparation du PDF…" : "Préparation de l'export…");
-      const message = await exportPage(format, editor.element(), editor.title(), editor.markdown());
-      if (message) flash(message);
+      if (!currentRef.current) return flash("Ouvre une page à exporter.");
+      await editorRef.current?.flush();
+      setExporting(format);
     },
-    [flash, view],
+    [flash],
   );
 
   const rework = useCallback(
@@ -744,6 +743,8 @@ export function App() {
       exportOneDrive: () => void doExport("onedrive"),
       exportGoogle: () => void doExport("google"),
       exportMd: () => void doExport("md"),
+      exportHtml: () => void doExport("html"),
+      share: () => void doExport("google"),
     }),
     [create, importFiles, remove, setPageView, goBack, goForward, runPageTask, slidesToNotes, openLatestQuiz, flash, rework, doExport],
   );
@@ -755,6 +756,10 @@ export function App() {
         if (event.type === "command") commands[event.name]?.();
         if (event.type === "agentStatus") setAgentStatus(event.status);
         if (event.type === "openFile") void showFile(event.id);
+        if (event.type === "selfTestExport") {
+          const { selfTestExport } = await import("./exportSelfTest");
+          await selfTestExport(event.folder);
+        }
         if (event.type === "openPage") {
           await refresh();
           await open(event.id);
@@ -840,7 +845,9 @@ export function App() {
     { id: "format", label: "Mettre en forme la page (titres, tableaux, schémas…)", hint: "⌥⌘F", run: commands.formatPage },
     { id: "side", label: "Ouvrir une page ou un PDF à côté (écran divisé)", hint: "⌥⌘O", run: commands.openSide },
     ...(side ? [{ id: "closeside", label: "Fermer le volet de droite", hint: "⌥⌘W", run: commands.closeSide }] : []),
+    { id: "share", label: "Partager le cours (Google Docs, lien pour les amis)", run: commands.share },
     { id: "pdf", label: "Exporter en PDF", hint: "⌃⌘E", run: commands.exportPdf },
+    { id: "html", label: "Exporter en page web (HTML)", run: commands.exportHtml },
     { id: "docx", label: "Exporter en Word (.docx)", run: commands.exportDocx },
     { id: "onedrive", label: "Exporter en Word dans OneDrive", run: commands.exportOneDrive },
     { id: "google", label: "Exporter vers Google Docs", run: commands.exportGoogle },
@@ -876,7 +883,7 @@ export function App() {
 
   const showSidebar = sidebar && !focusMode;
   const currentPageJobs = pageJobs.filter((j) => j.pageId === current?.id);
-  const covered = palette || pageMenu || Boolean(playing) || Boolean(renaming) || Boolean(quickSearch) || settingsOpen || importing;
+  const covered = palette || pageMenu || Boolean(playing) || Boolean(renaming) || Boolean(quickSearch) || settingsOpen || importing || Boolean(exporting);
 
   const attachments =
     files.length > 0 && !isFolderView ? (
@@ -1091,6 +1098,9 @@ export function App() {
                     )}
                   </div>
                 )}
+                <button className="topbar-button" onClick={() => void doExport("google")} title="Partager : Google Docs, Word, PDF…">
+                  <Share2 size={15} /> Partager
+                </button>
                 {!isFolderView && (
                   <button className="icon-button" onClick={() => void requestPhoto()} title="Photo de la diapo depuis l'iPhone (⇧⌘P)">
                     <Camera size={16} />
@@ -1274,6 +1284,24 @@ export function App() {
           onOpenPage={(id) => void open(id)}
           onOpenFile={(id) => void showFile(id)}
           onInsert={view === "page" && editorRef.current ? (md) => editorRef.current?.insertMarkdown(md) : undefined}
+        />
+      )}
+      {exporting && currentMeta && (
+        <ExportDialog
+          page={currentMeta as PageMeta}
+          pages={pages}
+          initial={exporting}
+          live={async () => {
+            if (view !== "page" || currentRef.current?.view === "folder") return null;
+            await editorRef.current?.flush();
+            return editorRef.current?.blocks() ?? null;
+          }}
+          onClose={() => setExporting(null)}
+          onToast={flash}
+          onOpenSettings={() => {
+            setExporting(null);
+            setSettingsOpen(true);
+          }}
         />
       )}
       {importing && (

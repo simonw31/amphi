@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     private var quickSearchHotKey: HotKey?
     private let exporter = Exporter()
+    let google = GoogleDrive()
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Correcteur de macOS (comme Pages) actif par défaut : orthographe, grammaire, correction automatique.
@@ -62,6 +63,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         if let folder = ProcessInfo.processInfo.environment["AMPHI_SELFTEST"] {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.selfTest(URL(fileURLWithPath: folder)) }
         }
+        if let folder = ProcessInfo.processInfo.environment["AMPHI_SELFTEST_EXPORT"] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                self?.emit(["type": "selfTestExport", "folder": folder])
+            }
+        }
         if ProcessInfo.processInfo.environment["AMPHI_SELFTEST_PASTE"] != nil {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.pasteSelfTest() }
         }
@@ -92,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         schemeHandler.fileURL = { [weak self] id in self?.store?.fileURL(id: id) }
         schemeHandler.thumbsRoot = store!.thumbsDirectory
         config.setURLSchemeHandler(schemeHandler, forURLScheme: SchemeHandler.scheme)
+        exporter.configure = { $0.setURLSchemeHandler(schemeHandler, forURLScheme: SchemeHandler.scheme) }
         bridge.app = self
         config.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "amphi")
         // Les erreurs JavaScript finissent dans ~/Library/Logs/Amphi.log.
@@ -202,11 +209,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         file.addItem(command("Supprimer la page", "deletePage", key: ""))
         file.addItem(.separator())
         let export = NSMenu(title: "Exporter")
+        export.addItem(command("Partager (Google Docs, lien pour les amis)…", "share", key: "s", modifiers: [.command, .option]))
+        export.addItem(.separator())
         export.addItem(command("PDF…", "exportPdf", key: "e", modifiers: [.command, .control]))
         export.addItem(command("Word (.docx)…", "exportDocx", key: ""))
         export.addItem(command("Word dans OneDrive", "exportOneDrive", key: ""))
         export.addItem(command("Google Docs (copier et ouvrir)", "exportGoogle", key: ""))
         export.addItem(command("Markdown…", "exportMd", key: ""))
+        export.addItem(command("Page web (HTML)…", "exportHtml", key: ""))
         add(export, title: "Exporter", to: file)
         file.addItem(.separator())
         file.addItem(withTitle: "Fermer la fenêtre", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
@@ -700,7 +710,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                         completion(ok ? url.path : nil)
                     }
                     return
-                case "docx": try Exporter.docx(html: html).write(to: url)
+                case "docx":
+                    if let data = Data(base64Encoded: html) { try data.write(to: url) } else { try Exporter.docx(html: html).write(to: url) }
                 case "html": try html.write(to: url, atomically: true, encoding: .utf8)
                 default: try markdown.write(to: url, atomically: true, encoding: .utf8)
                 }
@@ -710,6 +721,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 Log.info("Export impossible : \(error)")
                 completion(nil)
             }
+        }
+        // Autotest : chemin de dossier fourni directement.
+        if destination.hasPrefix("/") {
+            return write(URL(fileURLWithPath: destination).appendingPathComponent(name))
         }
         if destination == "onedrive", let drive = Exporter.oneDrive {
             let folder = drive.appendingPathComponent("Amphi", isDirectory: true)
@@ -784,6 +799,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             Log.info("Autotest Word : ok")
         } catch { Log.info("Autotest Word : \(error)") }
         exporter.pdf(html: html, to: folder.appendingPathComponent("test.pdf")) { Log.info("Autotest PDF : \($0)") }
+    }
+
+    func rasterize(html: String, width: Double, completion: @escaping ([String: Any]?) -> Void) {
+        exporter.rasterize(html: html, width: width, completion: completion)
     }
 
     /// Google Docs : on copie la page en texte riche puis on ouvre un nouveau document (⌘V pour coller).

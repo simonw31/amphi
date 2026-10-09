@@ -80,6 +80,20 @@ function loadMermaid(dark: boolean) {
 
 const isDark = () => window.matchMedia("(prefers-color-scheme: dark)").matches;
 
+let exportCounter = 0;
+/** SVG d'un schéma en thème clair, pour l'export (PDF, Word, Google Docs). */
+export async function renderMermaidSVG(code: string): Promise<string> {
+  const mermaid = await loadMermaid(false);
+  try {
+    // Libellés en texte SVG (et non en HTML) : l'image reste fidèle hors de l'app.
+    mermaid.initialize({ startOnLoad: false, theme: "base", flowchart: { htmlLabels: false }, securityLevel: "strict" } as any);
+    const { svg } = await mermaid.render(`amphi-export-${exportCounter++}`, code);
+    return svg;
+  } finally {
+    await loadMermaid(isDark());
+  }
+}
+
 /** Rend un schéma Mermaid ; renvoie le SVG ou une erreur lisible. */
 export function MermaidView({ code }: { code: string }) {
   const id = useId().replace(/[^a-zA-Z0-9]/g, "");
