@@ -1,6 +1,7 @@
+import "./screens-base.css";
 import "./planning.css";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { ChevronLeft, ChevronRight, GraduationCap, Plus, Repeat, Sparkles, Trash2, X } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, FileText, GraduationCap, Plus, Repeat, Sparkles, Trash2, X } from "lucide-react";
 import { call, type PageMeta } from "./bridge";
 import { cancelJob, currentEngine, ENGINE_LABEL, parseJsonReply, removeJob, startJob } from "./ai";
 import { dueDate } from "./Tasks";
@@ -240,6 +241,8 @@ export function Planning({ pages, onOpenPage }: { pages: PageMeta[]; onOpenPage(
   const [draft, setDraft] = useState<Draft | null>(null);
   const [aiOpen, setAiOpen] = useState(false);
   const [notice, setNotice] = useState("");
+  // Sens du dernier changement de période, pour faire glisser la grille du bon côté.
+  const [dir, setDir] = useState(0);
   const scrollRef = useRef<HTMLDivElement>(null);
   const colsRef = useRef<HTMLDivElement>(null);
 
@@ -323,11 +326,17 @@ export function Planning({ pages, onOpenPage }: { pages: PageMeta[]; onOpenPage(
   const pageById = useMemo(() => new Map(pages.map((p) => [p.id, p])), [pages]);
 
   const step = useCallback(
-    (dir: number) =>
-      setAnchor((a) => (view === "week" ? addDays(a, 7 * dir) : view === "month" ? new Date(a.getFullYear(), a.getMonth() + dir, 1) : addDays(a, 14 * dir))),
+    (dir: number) => {
+      setDir(dir);
+      setAnchor((a) => (view === "week" ? addDays(a, 7 * dir) : view === "month" ? new Date(a.getFullYear(), a.getMonth() + dir, 1) : addDays(a, 14 * dir)));
+    },
     [view],
   );
-  const goToday = useCallback(() => setAnchor(dayStart(Date.now())), []);
+  const goToday = useCallback(() => {
+    const today = dayStart(Date.now());
+    setDir(Math.sign(today.getTime() - anchor.getTime()));
+    setAnchor(today);
+  }, [anchor]);
 
   // Raccourcis : ← → T S M L, hors champs de saisie et fenêtres ouvertes.
   useEffect(() => {
@@ -634,7 +643,7 @@ export function Planning({ pages, onOpenPage }: { pages: PageMeta[]; onOpenPage(
     return (
       <div className="plan-week" ref={scrollRef}>
         <div className="plan-week-head">
-          <div className="plan-row">
+          <div className="plan-row plan-slide" key={`h${ymd(range.from)}`}>
             <div className="plan-gutter-cell" />
             {days.map((day) => (
               <div key={ymd(day)} className={`plan-dayhead${ymd(day) === todayKey ? " today" : ""}`}>
@@ -643,7 +652,7 @@ export function Planning({ pages, onOpenPage }: { pages: PageMeta[]; onOpenPage(
               </div>
             ))}
           </div>
-          <div className="plan-row plan-allday">
+          <div className="plan-row plan-allday plan-slide" key={`a${ymd(range.from)}`}>
             <div className="plan-gutter-cell plan-allday-label">Toute la journée</div>
             {days.map((day) => {
               const items = allDayItems(day);
@@ -676,7 +685,7 @@ export function Planning({ pages, onOpenPage }: { pages: PageMeta[]; onOpenPage(
               </span>
             )}
           </div>
-          <div className="plan-cols" ref={colsRef}>
+          <div className="plan-cols plan-slide" ref={colsRef} key={`c${ymd(range.from)}`}>
             {days.map((day, i) => {
               const segs = layoutDay(occs, day);
               const weekend = day.getDay() === 0 || day.getDay() === 6;
@@ -717,7 +726,7 @@ export function Planning({ pages, onOpenPage }: { pages: PageMeta[]; onOpenPage(
                         )}
                         {height >= 52 && page && (
                           <div className="plan-ev-page ellipsis">
-                            {page.icon || "📄"} {page.title || "Sans titre"}
+                            {page.icon || <FileText size={10} />} {page.title || "Sans titre"}
                           </div>
                         )}
                         <div className="plan-ev-resize" onPointerDown={(e) => onEventDown(e, occ, i, "resize")} />
@@ -762,7 +771,7 @@ export function Planning({ pages, onOpenPage }: { pages: PageMeta[]; onOpenPage(
             <span key={ymd(d)}>{F_WEEKDAY.format(d)}</span>
           ))}
         </div>
-        <div className="plan-month-grid">
+        <div className="plan-month-grid plan-slide" key={ymd(range.from)}>
           {days.map((day) => {
             const key = ymd(day);
             const items = allDayItems(day);
@@ -870,13 +879,13 @@ export function Planning({ pages, onOpenPage }: { pages: PageMeta[]; onOpenPage(
           <span className="plan-item-kind">{kindOf(o.ev.kind).label}</span>
           {page && (
             <button
-              className="plan-item-page ellipsis"
+              className="plan-item-page"
               onClick={(e) => {
                 e.stopPropagation();
                 onOpenPage(page.id);
               }}
             >
-              {page.icon || "📄"} {page.title || "Sans titre"}
+              {page.icon || <FileText size={12} />} <span className="ellipsis">{page.title || "Sans titre"}</span>
             </button>
           )}
         </div>
@@ -884,7 +893,16 @@ export function Planning({ pages, onOpenPage }: { pages: PageMeta[]; onOpenPage(
     };
     return (
       <div className="plan-list">
-        {groups.length === 0 && <div className="view-empty">Rien de prévu sur ces 14 jours.</div>}
+        <div className="plan-list-inner plan-slide" key={ymd(range.from)}>
+        {groups.length === 0 && (
+          <div className="sx-empty">
+            <span className="sx-empty-icon">
+              <CalendarDays size={20} strokeWidth={1.6} />
+            </span>
+            <p className="sx-empty-title">Rien de prévu sur ces 14 jours.</p>
+            <p>Clique sur « Nouveau », ou laisse l'IA proposer des séances de révision.</p>
+          </div>
+        )}
         {groups.map((g) => (
           <section key={ymd(g.day)} className={ymd(g.day) === todayKey ? "today" : ""}>
             <h2>{label(g.day)}</h2>
@@ -903,13 +921,14 @@ export function Planning({ pages, onOpenPage }: { pages: PageMeta[]; onOpenPage(
                 <span className="plan-item-time">Tâche</span>
                 <button className="plan-check" aria-label={`Cocher « ${task.text} »`} onClick={() => toggleTask(task)} />
                 <span className="plan-item-title ellipsis">{task.text}</span>
-                <button className="plan-item-page ellipsis" onClick={() => onOpenPage(task.pageId)}>
-                  {task.pageIcon || "📄"} {task.pageTitle || "Sans titre"}
+                <button className="plan-item-page" onClick={() => onOpenPage(task.pageId)}>
+                  {task.pageIcon || <FileText size={12} />} <span className="ellipsis">{task.pageTitle || "Sans titre"}</span>
                 </button>
               </div>
             ))}
           </section>
         ))}
+        </div>
       </div>
     );
   };
@@ -921,61 +940,69 @@ export function Planning({ pages, onOpenPage }: { pages: PageMeta[]; onOpenPage(
       ? cap(F_MONTH.format(anchor))
       : F_RANGE.formatRange(range.from, addDays(range.to, -1));
 
+  const views = [
+    ["week", "Semaine", "S"],
+    ["month", "Mois", "M"],
+    ["list", "Liste", "L"],
+  ] as const;
+
   return (
-    <div className="planning">
+    <div className="planning sx">
+      <div className="plan-frame" style={{ "--dir": dir } as CSSProperties}>
       <header className="plan-head">
         <div className="plan-heading">
-          <h1>Planning</h1>
-          <span className="plan-period">{period}</span>
-          {view === "week" && <span className="plan-weekno">Semaine {isoWeek(range.from)}</span>}
+          <h1 className="sx-title">Planning</h1>
+          <span className="plan-period" key={period}>
+            {period}
+          </span>
+          {view === "week" && <span className="plan-weekno">S{isoWeek(range.from)}</span>}
         </div>
         <div className="plan-tools">
-          <button className="plan-ai-button" onClick={() => setAiOpen(true)} title="Planifier mes révisions avec l'IA">
-            <Sparkles size={14} /> Planifier mes révisions
-          </button>
-          <div className="segmented" role="tablist" aria-label="Affichage">
-            {(
-              [
-                ["week", "Semaine", "S"],
-                ["month", "Mois", "M"],
-                ["list", "Liste", "L"],
-              ] as const
-            ).map(([id, label, key]) => (
+          <div className="plan-nav">
+            <button className="sx-icon" onClick={() => step(-1)} title="Précédent (←)" aria-label="Précédent">
+              <ChevronLeft size={16} />
+            </button>
+            <button className="sx-btn quiet plan-today" onClick={goToday} title="Aujourd'hui (T)">
+              Aujourd'hui
+            </button>
+            <button className="sx-icon" onClick={() => step(1)} title="Suivant (→)" aria-label="Suivant">
+              <ChevronRight size={16} />
+            </button>
+          </div>
+          <div className="sx-seg" role="tablist" aria-label="Affichage" style={{ "--i": views.findIndex(([id]) => id === view), "--n": views.length } as CSSProperties}>
+            {views.map(([id, label, key]) => (
               <button key={id} className={view === id ? "on" : ""} onClick={() => setView(id)} title={`${label} (${key})`} role="tab" aria-selected={view === id}>
                 {label}
               </button>
             ))}
           </div>
-          <div className="plan-nav">
-            <button className="icon-button" onClick={() => step(-1)} title="Précédent (←)" aria-label="Précédent">
-              <ChevronLeft size={16} />
-            </button>
-            <button className="plan-today" onClick={goToday} title="Aujourd'hui (T)">
-              Aujourd'hui
-            </button>
-            <button className="icon-button" onClick={() => step(1)} title="Suivant (→)" aria-label="Suivant">
-              <ChevronRight size={16} />
-            </button>
-          </div>
+          <span className="plan-tools-gap" />
+          <button className="sx-btn plan-ai" onClick={() => setAiOpen(true)} title="Planifier mes révisions avec l'IA" aria-label="Planifier mes révisions">
+            <Sparkles size={14} />
+            <span className="plan-label">Planifier mes révisions</span>
+          </button>
           <button
-            className="primary"
+            className="sx-btn primary plan-new"
             onClick={() => {
               const base = view === "week" && !days.some((d) => ymd(d) === todayKey) ? range.from : new Date(now);
               const s = clamp((new Date(now).getHours() + 1) * 60, 8 * 60, 20 * 60);
               openNew(dayStart(base), s, s + 60);
             }}
             title="Nouvel événement"
+            aria-label="Nouvel événement"
           >
-            <Plus size={15} /> Nouveau
+            <Plus size={15} />
+            <span className="plan-label">Nouveau</span>
           </button>
         </div>
       </header>
-      <div className="plan-body">
+      <div className="plan-body" key={view}>
         {view === "week" && renderWeek()}
         {view === "month" && renderMonth()}
         {view === "list" && renderList()}
       </div>
-      {notice && <div className="toast">{notice}</div>}
+      </div>
+      {notice && <div className="toast plan-toast">{notice}</div>}
       {draft && (
         <EventEditor
           draft={draft}
@@ -1091,9 +1118,9 @@ function EventEditor({
 
   const kind = kindOf(draft.kind);
   return (
-    <div className="overlay" onMouseDown={onClose}>
+    <div className="overlay sx-overlay sx" onMouseDown={onClose}>
       <div
-        className="settings plan-dialog plan-editor"
+        className="sx-dialog plan-dialog plan-editor"
         role="dialog"
         aria-label={draft.id ? "Modifier l'événement" : "Nouvel événement"}
         onMouseDown={(e) => e.stopPropagation()}
@@ -1101,6 +1128,7 @@ function EventEditor({
         style={{ "--ev": draft.color || kind.color } as CSSProperties}
       >
         <div className="plan-editor-head">
+          <span className="plan-editor-dot" aria-hidden />
           <input
             className="plan-editor-title"
             autoFocus
@@ -1108,96 +1136,102 @@ function EventEditor({
             placeholder={draft.id ? "Sans titre" : `${kind.label} (titre)`}
             onChange={(e) => set({ title: e.target.value })}
           />
-          <button className="icon-button" onClick={onClose} aria-label="Fermer" title="Fermer (Échap)">
+          <button className="sx-icon" onClick={onClose} aria-label="Fermer" title="Fermer (Échap)">
             <X size={16} />
           </button>
         </div>
-        <div className="plan-kinds" role="radiogroup" aria-label="Type">
-          {KINDS.map((k) => (
-            <button
-              key={k.id}
-              role="radio"
-              aria-checked={draft.kind === k.id}
-              className={draft.kind === k.id ? "on" : ""}
-              style={{ "--ev": k.color } as CSSProperties}
-              onClick={() => set({ kind: k.id, color: "" })}
-            >
-              <i /> {k.label}
-            </button>
-          ))}
-        </div>
-        <div className="setting-row">
-          <span>Quand</span>
-          <span className="plan-fields">
-            <input type="date" value={draft.date} onChange={(e) => set({ date: e.target.value })} aria-label="Date" />
-            {!draft.allDay && (
-              <>
-                <input type="time" step={300} value={draft.start} onChange={(e) => setStart(e.target.value)} aria-label="Début" />
-                <span className="plan-dash">–</span>
-                <input type="time" step={300} value={draft.end} onChange={(e) => set({ end: e.target.value })} aria-label="Fin" />
-              </>
-            )}
-          </span>
-        </div>
-        <label className="setting-row">
-          <span>Toute la journée</span>
-          <input type="checkbox" checked={draft.allDay} onChange={(e) => set({ allDay: e.target.checked })} />
-        </label>
-        <label className="setting-row">
-          <span>
-            Répéter chaque semaine
-            <small>Pour ton emploi du temps. Déplacer une séance déplace toute la série.</small>
-          </span>
-          <input type="checkbox" checked={draft.weekly} onChange={(e) => set({ weekly: e.target.checked })} />
-        </label>
-        {draft.weekly && (
-          <div className="setting-row">
-            <span>
-              Jusqu'au
-              <small>Laisse vide pour répéter sans fin.</small>
-            </span>
-            <span className="plan-fields">
-              <input type="date" value={draft.until} min={draft.date} onChange={(e) => set({ until: e.target.value })} aria-label="Jusqu'au" />
-            </span>
-          </div>
-        )}
-        <div className="setting-row">
-          <span>Cours lié</span>
-          <span className="plan-fields">
-            {draft.pageId && (
-              <button className="plan-link" onClick={() => onOpenPage(draft.pageId)}>
-                Ouvrir la page
+        <div className="sx-dialog-body plan-editor-body">
+          <div className="plan-kinds" role="radiogroup" aria-label="Type">
+            {KINDS.map((k) => (
+              <button
+                key={k.id}
+                role="radio"
+                aria-checked={draft.kind === k.id}
+                className={draft.kind === k.id ? "on" : ""}
+                style={{ "--ev": k.color } as CSSProperties}
+                onClick={() => set({ kind: k.id, color: "" })}
+              >
+                <i /> {k.label}
               </button>
+            ))}
+          </div>
+          <div className="sx-group">
+            <div className="sx-row">
+              <span className="sx-row-text">Quand</span>
+              <span className="sx-row-ctl plan-fields">
+                <input className="sx-field" type="date" value={draft.date} onChange={(e) => set({ date: e.target.value })} aria-label="Date" />
+                {!draft.allDay && (
+                  <span className="plan-times">
+                    <input className="sx-field" type="time" step={300} value={draft.start} onChange={(e) => setStart(e.target.value)} aria-label="Début" />
+                    <span className="plan-dash">–</span>
+                    <input className="sx-field" type="time" step={300} value={draft.end} onChange={(e) => set({ end: e.target.value })} aria-label="Fin" />
+                  </span>
+                )}
+              </span>
+            </div>
+            <label className="sx-row">
+              <span className="sx-row-text">Toute la journée</span>
+              <input className="sx-switch" type="checkbox" checked={draft.allDay} onChange={(e) => set({ allDay: e.target.checked })} />
+            </label>
+            <label className="sx-row">
+              <span className="sx-row-text">
+                Répéter chaque semaine
+                <small>Pour ton emploi du temps. Déplacer une séance déplace toute la série.</small>
+              </span>
+              <input className="sx-switch" type="checkbox" checked={draft.weekly} onChange={(e) => set({ weekly: e.target.checked })} />
+            </label>
+            {draft.weekly && (
+              <div className="sx-row plan-reveal">
+                <span className="sx-row-text">
+                  Jusqu'au
+                  <small>Laisse vide pour répéter sans fin.</small>
+                </span>
+                <span className="sx-row-ctl plan-fields">
+                  <input className={`sx-field${draft.until ? "" : " empty"}`} type="date" value={draft.until} min={draft.date} onChange={(e) => set({ until: e.target.value })} aria-label="Jusqu'au" />
+                </span>
+              </div>
             )}
-            <select value={draft.pageId} onChange={(e) => set({ pageId: e.target.value })} aria-label="Cours lié">
-              <option value="">Aucun</option>
-              {options.map(({ page, depth }) => (
-                <option key={page.id} value={page.id}>
-                  {"   ".repeat(depth)}
-                  {page.icon ? `${page.icon} ` : ""}
-                  {page.title || "Sans titre"}
-                </option>
-              ))}
-            </select>
-          </span>
+            <div className="sx-row">
+              <span className="sx-row-text">Cours lié</span>
+              <span className="sx-row-ctl plan-fields">
+                {draft.pageId && (
+                  <button className="sx-link plan-link" onClick={() => onOpenPage(draft.pageId)}>
+                    Ouvrir la page
+                  </button>
+                )}
+                <select className="sx-field" value={draft.pageId} onChange={(e) => set({ pageId: e.target.value })} aria-label="Cours lié">
+                  <option value="">Aucun</option>
+                  {options.map(({ page, depth }) => (
+                    <option key={page.id} value={page.id}>
+                      {"   ".repeat(depth)}
+                      {page.icon ? `${page.icon} ` : ""}
+                      {page.title || "Sans titre"}
+                    </option>
+                  ))}
+                </select>
+              </span>
+            </div>
+            {(draft.kind === "rendu" || draft.kind === "revision") && (
+              <label className="sx-row plan-reveal">
+                <span className="sx-row-text">{draft.kind === "rendu" ? "Rendu" : "Révision faite"}</span>
+                <input className="sx-switch" type="checkbox" checked={draft.done} onChange={(e) => set({ done: e.target.checked })} />
+              </label>
+            )}
+          </div>
+          <textarea className="sx-field plan-notes" value={draft.notes} placeholder="Notes (salle, consignes…)" rows={3} onChange={(e) => set({ notes: e.target.value })} />
+          {error && <p className="sx-note error plan-error">{error}</p>}
         </div>
-        {(draft.kind === "rendu" || draft.kind === "revision") && (
-          <label className="setting-row">
-            <span>{draft.kind === "rendu" ? "Rendu" : "Révision faite"}</span>
-            <input type="checkbox" checked={draft.done} onChange={(e) => set({ done: e.target.checked })} />
-          </label>
-        )}
-        <textarea className="plan-notes" value={draft.notes} placeholder="Notes (salle, consignes…)" rows={3} onChange={(e) => set({ notes: e.target.value })} />
-        {error && <p className="plan-error">{error}</p>}
-        <div className="rename-actions">
+        <div className="sx-dialog-foot">
           {draft.id && (
-            <button className="plan-delete" onClick={onDelete}>
+            <button className="sx-btn danger plan-delete" onClick={onDelete}>
               <Trash2 size={14} /> {draft.base?.recurrence === "weekly" ? "Supprimer la série" : "Supprimer"}
             </button>
           )}
-          <span className="plan-spacer" />
-          <button onClick={onClose}>Annuler</button>
-          <button className="primary" onClick={() => void save()}>
+          <span className="sx-gap" />
+          <button className="sx-btn" onClick={onClose}>
+            Annuler
+          </button>
+          <button className="sx-btn primary" onClick={() => void save()}>
             Enregistrer <kbd>↵</kbd>
           </button>
         </div>
@@ -1372,7 +1406,7 @@ function RevisionPlanner({
             start: minToHhmm(toMin(s.start)),
             end: minToHhmm(toMin(s.end)),
             pageId: page?.id ?? null,
-            pageLabel: page ? `${page.icon || "📄"} ${page.title}` : "",
+            pageLabel: page ? `${page.icon ? `${page.icon} ` : ""}${page.title}` : "",
             on: true,
             clash: busyOccs.some((o) => o.start < b && o.end > a),
           };
@@ -1434,88 +1468,94 @@ function RevisionPlanner({
   const seconds = Math.max(0, Math.round((tick - started) / 1000));
 
   return (
-    <div className="overlay" onMouseDown={close}>
-      <div
-        className="settings plan-dialog plan-planner"
-        role="dialog"
-        aria-label="Planifier mes révisions"
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <div className="settings-head">
-          <h2>
-            <Sparkles size={16} className="plan-ai-icon" /> Planifier mes révisions
+    <div className="overlay sx-overlay sx" onMouseDown={close}>
+      <div className="sx-dialog plan-dialog plan-planner" role="dialog" aria-label="Planifier mes révisions" onMouseDown={(e) => e.stopPropagation()}>
+        <div className="sx-dialog-head">
+          <h2 className="sx-dialog-title plan-planner-title">
+            <Sparkles size={15} /> Planifier mes révisions
           </h2>
-          <button className="icon-button" onClick={close} aria-label="Fermer" autoFocus={phase === "form"}>
+          <button className="sx-icon" onClick={close} aria-label="Fermer" autoFocus={phase === "form"}>
             <X size={16} />
           </button>
         </div>
 
         {(phase === "form" || phase === "error") && (
           <>
-            <p className="plan-help">
-              L'IA lit tes examens, tes tâches datées, tes cours et ton agenda, puis propose des séances sur tes créneaux libres. Tu choisis ce que tu
-              gardes.
-            </p>
-            <div className="setting-row">
-              <span>Période</span>
-              <div className="segmented">
-                {([7, 14] as const).map((n) => (
-                  <button key={n} className={settings.days === n ? "on" : ""} onClick={() => setSettings({ ...settings, days: n })}>
-                    {n} jours
-                  </button>
-                ))}
+            <div className="sx-dialog-body plan-phase">
+              <p className="plan-help">
+                L'IA lit tes examens, tes tâches datées, tes cours et ton agenda, puis propose des séances sur tes créneaux libres. Tu choisis ce que tu
+                gardes.
+              </p>
+              <div className="sx-group">
+                <div className="sx-row">
+                  <span className="sx-row-text">Période</span>
+                  <div className="sx-row-ctl">
+                    <div className="sx-seg" style={{ "--i": settings.days === 14 ? 1 : 0, "--n": 2 } as CSSProperties}>
+                      {([7, 14] as const).map((n) => (
+                        <button key={n} className={settings.days === n ? "on" : ""} onClick={() => setSettings({ ...settings, days: n })}>
+                          {n} jours
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                <div className="sx-row">
+                  <span className="sx-row-text">
+                    Heures de révision max par jour
+                    <small>Sans compter tes cours.</small>
+                  </span>
+                  <span className="sx-row-ctl plan-fields">
+                    <input
+                      className="sx-field plan-num"
+                      type="number"
+                      min={1}
+                      max={10}
+                      value={settings.maxHours}
+                      onChange={(e) => setSettings({ ...settings, maxHours: clamp(Number(e.target.value) || 1, 1, 10) })}
+                      aria-label="Heures max par jour"
+                    />
+                    <span className="plan-unit">h</span>
+                  </span>
+                </div>
+                <div className="sx-row">
+                  <span className="sx-row-text">
+                    Plage de travail
+                    <small>Tes événements existants sont évités.</small>
+                  </span>
+                  <span className="sx-row-ctl plan-fields">
+                    <input
+                      className="sx-field plan-num"
+                      type="number"
+                      min={6}
+                      max={22}
+                      value={settings.from}
+                      onChange={(e) => setSettings({ ...settings, from: clamp(Number(e.target.value) || 6, 6, 22) })}
+                      aria-label="De"
+                    />
+                    <span className="plan-unit">h à</span>
+                    <input
+                      className="sx-field plan-num"
+                      type="number"
+                      min={7}
+                      max={23}
+                      value={settings.to}
+                      onChange={(e) => setSettings({ ...settings, to: clamp(Number(e.target.value) || 23, 7, 23) })}
+                      aria-label="À"
+                    />
+                    <span className="plan-unit">h</span>
+                  </span>
+                </div>
               </div>
+              {exams.filter((e) => e.date >= ymd(Date.now())).length === 0 && (
+                <p className="sx-note plan-hint">Aucun examen à venir : ajoute tes partiels dans le widget Examens de l'accueil pour un meilleur planning.</p>
+              )}
+              {phase === "error" && <p className="sx-note error plan-error">{error}</p>}
             </div>
-            <div className="setting-row">
-              <span>
-                Heures de révision max par jour
-                <small>Sans compter tes cours.</small>
-              </span>
-              <span className="plan-fields">
-                <input
-                  type="number"
-                  min={1}
-                  max={10}
-                  value={settings.maxHours}
-                  onChange={(e) => setSettings({ ...settings, maxHours: clamp(Number(e.target.value) || 1, 1, 10) })}
-                  aria-label="Heures max par jour"
-                />
-                <span className="plan-unit">h</span>
-              </span>
-            </div>
-            <div className="setting-row">
-              <span>
-                Plage de travail
-                <small>Tes événements existants sont évités.</small>
-              </span>
-              <span className="plan-fields">
-                <input
-                  type="number"
-                  min={6}
-                  max={22}
-                  value={settings.from}
-                  onChange={(e) => setSettings({ ...settings, from: clamp(Number(e.target.value) || 6, 6, 22) })}
-                  aria-label="De"
-                />
-                <span className="plan-unit">h à</span>
-                <input
-                  type="number"
-                  min={7}
-                  max={23}
-                  value={settings.to}
-                  onChange={(e) => setSettings({ ...settings, to: clamp(Number(e.target.value) || 23, 7, 23) })}
-                  aria-label="À"
-                />
-                <span className="plan-unit">h</span>
-              </span>
-            </div>
-            {exams.filter((e) => e.date >= ymd(Date.now())).length === 0 && (
-              <p className="plan-hint">Aucun examen à venir : ajoute tes partiels dans le widget Examens de l'accueil pour un meilleur planning.</p>
-            )}
-            {phase === "error" && <p className="plan-error">{error}</p>}
-            <div className="rename-actions">
-              <button onClick={close}>Annuler</button>
-              <button className="primary" onClick={() => void run()} disabled={settings.to <= settings.from}>
+            <div className="sx-dialog-foot">
+              <button className="sx-btn" onClick={close}>
+                Annuler
+              </button>
+              <button className="sx-btn primary" onClick={() => void run()} disabled={settings.to <= settings.from}>
                 <Sparkles size={14} /> {phase === "error" ? "Réessayer" : "Proposer un planning"}
               </button>
             </div>
@@ -1524,44 +1564,55 @@ function RevisionPlanner({
 
         {phase === "running" && (
           <div className="plan-running">
-            <span className="mini-ring" />
-            <span>
-              {ENGINE_LABEL[currentEngine()]} prépare ton planning… {seconds} s
+            <span className="sx-spin" />
+            <span className="plan-running-text">
+              {ENGINE_LABEL[currentEngine()]} prépare ton planning… <span className="plan-secs">{seconds} s</span>
             </span>
-            <button onClick={cancel}>Annuler</button>
+            <button className="sx-btn" onClick={cancel}>
+              Annuler
+            </button>
           </div>
         )}
 
         {phase === "results" && (
           <>
-            <p className="plan-help">
-              {proposals.length} séance{proposals.length > 1 ? "s" : ""} proposée{proposals.length > 1 ? "s" : ""}. Décoche celles que tu ne veux pas.
-            </p>
-            <div className="plan-proposals">
-              {proposals.map((p) => (
-                <label key={p.key} className={`plan-proposal${p.on ? "" : " off"}`}>
-                  <input type="checkbox" checked={p.on} onChange={(e) => setProposals((list) => list.map((x) => (x.key === p.key ? { ...x, on: e.target.checked } : x)))} />
-                  <span className="plan-proposal-when">
-                    {F_DAY_SHORT.format(parseYmd(p.date))}
-                    <small>
-                      {p.start} – {p.end}
-                    </small>
-                  </span>
-                  <span className="plan-proposal-what">
-                    <span className="ellipsis">{p.title}</span>
-                    <small className="ellipsis">
-                      {p.pageLabel || "Sans cours lié"}
-                      {p.clash && <em> · chevauche un événement</em>}
-                    </small>
-                  </span>
-                </label>
-              ))}
+            <div className="sx-dialog-body plan-phase">
+              <p className="plan-help">
+                {proposals.length} séance{proposals.length > 1 ? "s" : ""} proposée{proposals.length > 1 ? "s" : ""}. Décoche celles que tu ne veux pas.
+              </p>
+              <div className="plan-proposals">
+                {proposals.map((p, i) => (
+                  <label key={p.key} className={`plan-proposal${p.on ? "" : " off"}`} style={{ animationDelay: `${Math.min(i, 14) * 30}ms` }}>
+                    <input
+                      className="plan-box"
+                      type="checkbox"
+                      checked={p.on}
+                      onChange={(e) => setProposals((list) => list.map((x) => (x.key === p.key ? { ...x, on: e.target.checked } : x)))}
+                    />
+                    <span className="plan-proposal-when">
+                      {F_DAY_SHORT.format(parseYmd(p.date))}
+                      <small>
+                        {p.start} – {p.end}
+                      </small>
+                    </span>
+                    <span className="plan-proposal-what">
+                      <span className="ellipsis">{p.title}</span>
+                      <small className="ellipsis">
+                        {p.pageLabel || "Sans cours lié"}
+                        {p.clash && <em> · chevauche un événement</em>}
+                      </small>
+                    </span>
+                  </label>
+                ))}
+              </div>
             </div>
-            <div className="rename-actions">
-              <button onClick={() => setPhase("form")}>Modifier les réglages</button>
-              <span className="plan-spacer" />
-              <button className="primary" onClick={() => void add()} disabled={!chosen || saving}>
-                Ajouter au planning ({chosen})
+            <div className="sx-dialog-foot">
+              <button className="sx-btn quiet" onClick={() => setPhase("form")}>
+                Modifier les réglages
+              </button>
+              <span className="sx-gap" />
+              <button className="sx-btn primary" onClick={() => void add()} disabled={!chosen || saving}>
+                {saving && <span className="sx-spin" />} Ajouter au planning ({chosen})
               </button>
             </div>
           </>

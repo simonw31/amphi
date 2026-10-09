@@ -1,0 +1,628 @@
+/* ==========================================================================
+   Écrans secondaires (planning, révision, quiz, tâches, corbeille, réglages,
+   export, historique) : briques communes, dans l'esprit de l'écran Agents.
+   Tout est préfixé « sx- » pour ne pas se battre avec les anciennes règles.
+   ========================================================================== */
+
+/* --- Racine d'écran ------------------------------------------------------- */
+
+.sx-screen {
+  container: sx / inline-size;
+  min-height: 100%;
+  background: var(--bg);
+}
+
+.sx-page {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: clamp(28px, 7cqi, 64px) clamp(18px, 5cqi, 48px) 30vh;
+  animation: sx-in 0.32s var(--ease) both;
+}
+
+.sx-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+  margin-bottom: 6px;
+}
+
+.sx-title {
+  margin: 0;
+  font-size: clamp(22px, 3.2cqi, 26px);
+  font-weight: 600;
+  letter-spacing: -0.022em;
+  color: var(--text);
+}
+
+.sx-count {
+  font-size: 13px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.sx-sub {
+  margin: 0 0 22px;
+  max-width: 600px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text-soft);
+  text-wrap: pretty;
+}
+
+.sx-gap {
+  flex: 1;
+}
+
+.sx-label {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-faint);
+  letter-spacing: 0.01em;
+}
+
+.sx-faint {
+  color: var(--text-faint);
+}
+
+/* --- Boutons ---------------------------------------------------------------- */
+
+.sx-btn,
+.sx-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: none;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--text-soft);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  transition:
+    background-color 0.15s var(--ease),
+    color 0.15s var(--ease),
+    box-shadow 0.15s var(--ease),
+    opacity 0.15s var(--ease),
+    transform 0.18s var(--ease);
+}
+
+.sx-btn:hover:not(:disabled),
+.sx-icon:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.sx-btn:active:not(:disabled),
+.sx-icon:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.sx-btn.quiet,
+.sx-icon {
+  box-shadow: none;
+}
+
+.sx-icon {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 7px;
+}
+
+.sx-btn.primary {
+  color: var(--accent-text);
+  background: var(--accent);
+  box-shadow: none;
+}
+
+.sx-btn.primary:hover:not(:disabled) {
+  color: var(--accent-text);
+  background: color-mix(in srgb, var(--accent) 88%, var(--bg));
+}
+
+.sx-btn.danger {
+  color: var(--danger);
+  box-shadow: none;
+}
+
+.sx-btn.danger:hover:not(:disabled) {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+
+.sx-btn.small {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 12.5px;
+  border-radius: 7px;
+}
+
+.sx-btn kbd,
+.sx-kbd {
+  font: 500 11px/1 var(--font);
+  color: inherit;
+  opacity: 0.55;
+  letter-spacing: 0.02em;
+}
+
+.sx-btn:disabled,
+.sx-icon:disabled {
+  opacity: 0.35;
+}
+
+.sx-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 500;
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 3px;
+  transition: text-decoration-color 0.15s var(--ease);
+}
+
+.sx-link:hover {
+  text-decoration-color: currentColor;
+}
+
+/* --- Sélecteur segmenté avec pastille qui glisse ------------------------------ */
+
+.sx-seg {
+  position: relative;
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  flex: none;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--hover);
+  isolation: isolate;
+}
+
+.sx-seg::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: calc((100% - 4px) / var(--n, 2));
+  border-radius: 6px;
+  background: var(--bg-elev-2);
+  box-shadow:
+    inset 0 0 0 1px var(--border-strong),
+    0 1px 2px rgba(0, 0, 0, 0.12);
+  transform: translateX(calc(var(--i, 0) * 100%));
+  transition: transform 0.32s var(--ease);
+}
+
+.sx-seg.none::before {
+  opacity: 0;
+}
+
+.sx-seg button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 11px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--text-faint);
+  transition:
+    color 0.2s var(--ease),
+    transform 0.18s var(--ease);
+}
+
+.sx-seg button:hover {
+  color: var(--text-soft);
+}
+
+.sx-seg button.on {
+  color: var(--text);
+}
+
+.sx-seg button:active {
+  transform: scale(0.96);
+}
+
+/* --- Interrupteur (case à cocher) -------------------------------------------- */
+
+.sx input.sx-switch,
+input.sx-switch {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 30px;
+  height: 18px;
+  margin: 0;
+  border-radius: 9px;
+  background: var(--active);
+  box-shadow: inset 0 0 0 1px var(--border);
+  transition:
+    background-color 0.22s var(--ease),
+    box-shadow 0.22s var(--ease);
+  animation: none;
+}
+
+input.sx-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--text-soft);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition:
+    transform 0.28s var(--spring),
+    background-color 0.22s var(--ease);
+}
+
+.sx input.sx-switch:checked,
+input.sx-switch:checked {
+  background: var(--accent);
+  box-shadow: none;
+  animation: none;
+}
+
+input.sx-switch:checked::after {
+  transform: translateX(12px);
+  background: var(--accent-text);
+}
+
+.sx input.sx-switch:active,
+input.sx-switch:active {
+  transform: none;
+}
+
+input.sx-switch:active::after {
+  width: 17px;
+}
+
+input.sx-switch:checked:active::after {
+  transform: translateX(9px);
+}
+
+input.sx-switch:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--text) 38%, transparent);
+  outline-offset: 2px;
+}
+
+/* --- Champs ------------------------------------------------------------------ */
+
+.sx-field {
+  height: 30px;
+  min-width: 0;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  outline: 0;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--border);
+  transition:
+    box-shadow 0.15s var(--ease),
+    background-color 0.15s var(--ease);
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.sx-field::placeholder {
+  color: var(--text-faint);
+}
+
+.sx-field:hover {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.sx-field:focus {
+  background: transparent;
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--text) 40%, transparent),
+    0 0 0 3px var(--accent-soft);
+}
+
+select.sx-field {
+  padding-right: 6px;
+}
+
+input[type="date"].sx-field,
+input[type="time"].sx-field {
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- Lignes de réglage --------------------------------------------------------- */
+
+.sx-group {
+  border-radius: 12px;
+  background: var(--bg-elev-2);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.sx-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 18px;
+  flex-wrap: wrap;
+  min-height: 48px;
+  padding: 10px 14px;
+  font-size: 13.5px;
+  color: var(--text);
+}
+
+.sx-group > .sx-row + .sx-row,
+.sx-group > * + .sx-row {
+  border-top: 1px solid var(--border);
+}
+
+.sx-row-text {
+  flex: 1 1 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.sx-row-text small {
+  max-width: 380px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-faint);
+  text-wrap: pretty;
+}
+
+.sx-row-ctl {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+label.sx-row {
+  cursor: default;
+}
+
+.sx-section + .sx-section {
+  margin-top: 22px;
+}
+
+.sx-section > .sx-label {
+  margin: 0 2px 8px;
+}
+
+/* --- Dialogues ------------------------------------------------------------------ */
+
+.overlay.sx-overlay {
+  container: sxo / inline-size;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.42);
+  animation: sx-fade 0.2s var(--ease) both;
+}
+
+@media (prefers-color-scheme: light) {
+  .overlay.sx-overlay {
+    background: rgba(15, 15, 10, 0.22);
+  }
+}
+
+.sx-dialog {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--bg-elev);
+  box-shadow: var(--shadow);
+  animation: sx-rise 0.26s var(--ease) both;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.sx-dialog-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 10px 12px 6px 20px;
+}
+
+.sx-dialog-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.sx-dialog-title small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12.5px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--text-faint);
+}
+
+.sx-dialog-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 20px 20px;
+}
+
+.sx-dialog-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+}
+
+.sx-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-soft);
+  background: var(--hover);
+  animation: sx-in 0.28s var(--ease) both;
+}
+
+.sx-note > svg {
+  margin-top: 2px;
+  color: var(--text-faint);
+}
+
+.sx-note.ok > svg {
+  color: var(--success);
+}
+
+.sx-note.error {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 9%, transparent);
+}
+
+.sx-note.error > svg {
+  color: var(--danger);
+}
+
+/* --- États vides ----------------------------------------------------------------- */
+
+.sx-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 64px 20px;
+  text-align: center;
+  animation: sx-in 0.35s var(--ease) both;
+}
+
+.sx-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 8px;
+  border-radius: 12px;
+  color: var(--text-soft);
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+
+
+.sx-empty p {
+  max-width: 360px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-faint);
+  text-wrap: pretty;
+}
+
+.sx-empty .sx-empty-title {
+  max-width: 420px;
+  font-size: 15px;
+  font-weight: 560;
+  color: var(--text);
+}
+
+.sx-empty .sx-btn {
+  margin-top: 14px;
+}
+
+.sx-spin {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-top-color: currentColor;
+  animation: spin 0.8s linear infinite;
+}
+
+/* --- Mouvement --------------------------------------------------------------------- */
+
+@keyframes sx-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@keyframes sx-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes sx-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+}
+
+@keyframes sx-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+
+@keyframes sx-out {
+  to {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sx-screen *,
+  .sx-screen *::before,
+  .sx-screen *::after,
+  .sx-overlay,
+  .sx-overlay *,
+  .sx-overlay *::before,
+  .sx-overlay *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .sx-spin,
+  .sx-overlay .mini-ring,
+  .sx-screen .mini-ring {
+    animation: spin 1.6s linear infinite !important;
+  }
+}

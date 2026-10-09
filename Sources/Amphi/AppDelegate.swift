@@ -624,11 +624,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let zoom = webView.pageZoom
         let flippedY = webView.bounds.height - (y + height) * zoom
         let key = id ?? "\(path ?? "")@\((try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate?.timeIntervalSince1970) ?? 0)"
+        if preview.onAnnotationsChanged == nil {
+            preview.onAnnotationsChanged = { [weak self] count in
+                self?.emit(["type": "pdfMarks", "id": self?.preview.key ?? NSNull(), "count": count])
+            }
+        }
         preview.show(url: url, key: key, frame: NSRect(x: x * zoom, y: flippedY, width: width * zoom, height: height * zoom),
                      in: container, above: webView)
     }
 
     func hidePDF() { preview.hide() }
+
+    // MARK: - Annotations PDF
+
+    private static let markColors: [String: NSColor] = [
+        "yellow": NSColor(srgbRed: 1, green: 0.84, blue: 0.2, alpha: 0.45),
+        "green": NSColor(srgbRed: 0.35, green: 0.85, blue: 0.45, alpha: 0.4),
+        "blue": NSColor(srgbRed: 0.35, green: 0.65, blue: 1, alpha: 0.4),
+        "pink": NSColor(srgbRed: 1, green: 0.45, blue: 0.7, alpha: 0.4),
+    ]
+
+    func pdfTool(_ tool: String, color: String) {
+        preview.pdfView.tool = AnnotatingPDFView.Tool(rawValue: tool) ?? .none
+        if let c = Self.markColors[color] { preview.pdfView.color = c }
+        preview.onAnnotationsChanged = { [weak self] count in
+            self?.emit(["type": "pdfMarks", "id": self?.preview.key ?? NSNull(), "count": count])
+        }
+    }
+
+    func pdfAddNote(_ text: String) { preview.pdfView.addNote(text) }
+
+    /// Surlignages et notes d'un PDF rangé (celui qui est ouvert, ou relu depuis le disque).
+    func pdfMarks(id: String) -> [String: Any] {
+        if preview.key == id, let document = preview.pdfView.document {
+            return ["marks": PDFMarks.extract(from: document), "count": preview.annotationCount]
+        }
+        guard let url = store?.fileURL(id: id), let document = PDFDocument(url: url) else { return ["marks": [], "count": 0] }
+        return ["marks": PDFMarks.extract(from: document)]
+    }
 
     /// Un lien amphi://file/… (bloc fichier dans une note) s'ouvre dans le lecteur de l'app.
     private func openAmphiFile(_ url: URL) -> Bool {

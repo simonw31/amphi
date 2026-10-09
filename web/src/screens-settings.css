@@ -1,0 +1,428 @@
+/* ==========================================================================
+   Réglages et export
+   ========================================================================== */
+
+/* --- Réglages --------------------------------------------------------------- */
+
+.sx-dialog.st {
+  width: min(640px, 100%);
+}
+
+.st-body {
+  padding-bottom: 24px;
+}
+
+.st-body .sx-section {
+  animation: sx-in 0.34s var(--ease) both;
+}
+
+.st-body .sx-section:nth-child(2) {
+  animation-delay: 40ms;
+}
+
+.st-body .sx-section:nth-child(3) {
+  animation-delay: 80ms;
+}
+
+.st-body .sx-section:nth-child(4) {
+  animation-delay: 120ms;
+}
+
+.st-swatches {
+  gap: 8px;
+}
+
+.st-swatch {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  transition: transform 0.25s var(--spring);
+}
+
+.st-swatch::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px var(--text-soft);
+  opacity: 0;
+  transform: scale(0.8);
+  transition:
+    opacity 0.2s var(--ease),
+    transform 0.3s var(--spring);
+}
+
+.st-swatch:hover {
+  transform: scale(1.1);
+}
+
+.st-swatch:active {
+  transform: scale(0.92);
+}
+
+.st-swatch.on::after {
+  opacity: 1;
+  transform: none;
+}
+
+.st-range {
+  gap: 12px;
+}
+
+.st-range input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 150px;
+  height: 18px;
+  margin: 0;
+  background: none;
+}
+
+.st-range input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--text-soft) var(--fill, 50%), var(--active) var(--fill, 50%));
+}
+
+.st-range input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  transition: transform 0.2s var(--spring);
+}
+
+.st-range input[type="range"]:active::-webkit-slider-thumb {
+  transform: scale(1.15);
+}
+
+.st-range-value {
+  min-width: 38px;
+  text-align: right;
+  font-size: 12.5px;
+  color: var(--text-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.st-swap {
+  animation: sx-fade 0.25s var(--ease) both;
+}
+
+.st-kbd {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font: 500 11.5px/1 var(--font);
+  letter-spacing: 0.02em;
+  color: var(--text-soft);
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.st small .st-kbd {
+  height: 17px;
+  padding: 0 4px;
+  font-size: 11px;
+}
+
+/* L'interrupteur d'agent garde son composant, avec l'allure des autres contrôles. */
+.st .engine-switch {
+  padding: 2px;
+  border-radius: 8px;
+}
+
+.st .engine-switch button {
+  height: 24px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  font-weight: 500;
+  transition:
+    background-color 0.2s var(--ease),
+    color 0.2s var(--ease),
+    transform 0.18s var(--ease);
+}
+
+.st .engine-switch button.on {
+  background: var(--bg-elev-2);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.st .engine-switch button:active {
+  transform: scale(0.96);
+}
+
+/* Google */
+.gs-guide {
+  margin: 0;
+  padding: 2px 16px 12px 34px;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--text-soft);
+  animation: sx-in 0.28s var(--ease) both;
+}
+
+.gs-guide li + li {
+  margin-top: 4px;
+}
+
+.gs-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.gs-fields .sx-field {
+  flex: 1 1 180px;
+}
+
+.gs-wait {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.gs-error {
+  flex-basis: 100%;
+  margin-top: 0;
+}
+
+/* --- Export --------------------------------------------------------------------- */
+
+.sx-dialog.ex {
+  width: min(600px, 100%);
+}
+
+.ex-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+}
+
+.ex-body {
+  padding-top: 6px;
+}
+
+.ex-scope {
+  display: grid;
+  width: 100%;
+  margin-bottom: 14px;
+}
+
+.ex-formats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.ex-format {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  min-width: 0;
+  padding: 11px 12px;
+  border-radius: 11px;
+  text-align: left;
+  color: var(--text);
+  background: var(--bg-elev-2);
+  box-shadow: inset 0 0 0 1px var(--border);
+  animation: sx-in 0.3s var(--ease) both;
+  transition:
+    background-color 0.15s var(--ease),
+    box-shadow 0.2s var(--ease),
+    transform 0.18s var(--ease);
+}
+
+.ex-format:hover {
+  background: var(--hover);
+}
+
+.ex-format:active {
+  transform: scale(0.985);
+}
+
+.ex-format.on {
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 45%, transparent);
+}
+
+.ex-format-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  color: var(--text-soft);
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--border);
+  transition: color 0.2s var(--ease);
+}
+
+.ex-format-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.ex-format.on .ex-format-icon {
+  color: var(--text);
+}
+
+.ex-format-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.ex-format-text small {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  color: var(--text-faint);
+}
+
+.ex-radio {
+  position: relative;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--border-strong);
+  transition: box-shadow 0.2s var(--ease);
+}
+
+.ex-radio::after {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: var(--accent-text);
+  transform: scale(0);
+  transition: transform 0.3s var(--spring);
+}
+
+.ex-format.on .ex-radio {
+  background: var(--accent);
+  box-shadow: none;
+}
+
+.ex-format.on .ex-radio::after {
+  transform: scale(1);
+}
+
+.ex-google {
+  margin-top: 12px;
+  animation: sx-in 0.28s var(--ease) both;
+}
+
+.ex-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.ex-inline svg {
+  color: var(--text-soft);
+}
+
+.ex-link-row b {
+  font-weight: 600;
+  color: var(--text-soft);
+}
+
+.ex-result-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-left: 10px;
+}
+
+.ex-result {
+  color: var(--text);
+}
+
+.ex-preview-btn {
+  margin-left: -6px;
+}
+
+/* Aperçu : le dialogue s'élargit, l'aperçu à droite. */
+.sx-dialog.ex.with-preview {
+  display: grid;
+  grid-template-columns: 400px minmax(0, 1fr);
+  width: min(1180px, 100%);
+  height: min(820px, calc(100vh - 48px));
+}
+
+.ex-preview {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 10px 14px 14px;
+  border-left: 1px solid var(--border);
+  background: var(--bg);
+  animation: sx-fade 0.3s var(--ease) both;
+}
+
+.ex-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 32px;
+  margin-bottom: 8px;
+  padding-left: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-faint);
+}
+
+.ex-preview .pdf-surface {
+  margin: 0;
+  border-radius: 10px;
+  background: var(--hover);
+}
+
+.sx-dialog.ex.with-preview .ex-formats {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@container sxo (max-width: 520px) {
+  .ex-formats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container sxo (max-width: 900px) {
+  .sx-dialog.ex.with-preview {
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .sx-dialog.ex.with-preview .ex-main {
+    flex: none;
+  }
+
+  .ex-preview {
+    flex: none;
+    height: 70vh;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+}

@@ -1,6 +1,8 @@
-import { useEffect, useRef } from "react";
-import { Columns2, Eye, ExternalLink, Search, Sparkles, X } from "lucide-react";
-import { call, fileUrl, isNative, thumbUrl, type FileMeta } from "./bridge";
+import { useEffect, useRef, useState } from "react";
+import { Columns2, Eye, ExternalLink, Highlighter, ListPlus, MessageSquarePlus, Search, Sparkles, Underline, X } from "lucide-react";
+import { call, fileUrl, isNative, onNative, thumbUrl, type FileMeta } from "./bridge";
+import { resultToBlocks } from "./importer";
+import { openPage } from "./pageLinks";
 import { FileGlyph, fileKind, formatSize, hasText } from "./icons";
 import type { PageTask } from "./ai";
 
@@ -81,6 +83,104 @@ function FileBody({ file, covered }: { file: FileMeta; covered: boolean }) {
   );
 }
 
+// ---------------------------------------------------------------------------
+// Annoter un PDF : surligner ou souligner en sélectionnant, notes, extraction vers une page.
+
+const COLORS = [
+  { id: "yellow", css: "#ffd633", label: "Jaune" },
+  { id: "green", css: "#59d973", label: "Vert" },
+  { id: "blue", css: "#59a5ff", label: "Bleu" },
+  { id: "pink", css: "#ff73b3", label: "Rose" },
+];
+
+type Mark = { page: number; kind: "highlight" | "underline" | "note"; text: string; color: string };
+
+function marksToMarkdown(name: string, marks: Mark[]) {
+  const lines = [`# Surlignages — ${name.replace(/\.pdf$/i, "")}`, ""];
+  let page = 0;
+  for (const m of marks) {
+    if (m.page !== page) {
+      page = m.page;
+      lines.push("", `## Page ${page}`, "");
+    }
+    if (m.kind === "note") lines.push(`> [!idee] ${m.text}`, "");
+    else lines.push(m.kind === "underline" ? `- *${m.text}*` : `- ${m.text}`);
+  }
+  return lines.join("\n");
+}
+
+function PdfTools({ file }: { file: FileMeta }) {
+  const [tool, setTool] = useState<"none" | "highlight" | "underline">("none");
+  const [color, setColor] = useState("yellow");
+  const [count, setCount] = useState(0);
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    void call("pdfTool", { tool, color });
+  }, [tool, color]);
+  useEffect(() => () => void call("pdfTool", { tool: "none", color: "yellow" }), []);
+  useEffect(() => {
+    void call<{ count?: number }>("pdfMarks", { id: file.id }).then((r) => setCount(r?.count ?? 0)).catch(() => undefined);
+    return onNative((event: any) => {
+      if (event.type === "pdfMarks" && event.id === file.id) setCount(event.count ?? 0);
+    });
+  }, [file.id]);
+
+  const extract = async () => {
+    setBusy(true);
+    try {
+      const r = await call<{ marks: Mark[] }>("pdfMarks", { id: file.id });
+      if (!r?.marks?.length) return;
+      const md = marksToMarkdown(file.name, r.marks);
+      const { title, body } = { title: md.split("\n")[0].replace(/^#\s+/, ""), body: md.split("\n").slice(1).join("\n") };
+      const blocks = resultToBlocks({ name: title, kind: "markdown", text: body });
+      const page = await call<{ id: string }>("createPage", { parentId: file.pageId, title, icon: "🖍️", content: JSON.stringify(blocks) });
+      window.dispatchEvent(new CustomEvent("amphi-pages-changed"));
+      window.setTimeout(() => openPage(page.id), 150);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (note !== null)
+    return (
+      <form
+        className="pdf-note"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (note.trim()) void call("pdfAddNote", { text: note.trim() });
+          setNote(null);
+        }}
+      >
+        <MessageSquarePlus size={14} />
+        <input autoFocus value={note} placeholder="Ta note (sur la sélection ou en haut de la page)…" onChange={(e) => setNote(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setNote(null)} />
+      </form>
+    );
+
+  return (
+    <div className="pdf-tools" role="toolbar" aria-label="Annoter le PDF">
+      <button className={`pdf-tool${tool === "highlight" ? " on" : ""}`} onClick={() => setTool(tool === "highlight" ? "none" : "highlight")} title="Surligner : sélectionne du texte dans le PDF">
+        <Highlighter size={15} />
+      </button>
+      <button className={`pdf-tool${tool === "underline" ? " on" : ""}`} onClick={() => setTool(tool === "underline" ? "none" : "underline")} title="Souligner">
+        <Underline size={15} />
+      </button>
+      <span className={`pdf-colors${tool !== "none" ? " open" : ""}`}>
+        {COLORS.map((c) => (
+          <button key={c.id} className={`pdf-color${color === c.id ? " on" : ""}`} style={{ "--c": c.css } as React.CSSProperties} onClick={() => setColor(c.id)} title={c.label} aria-label={c.label} />
+        ))}
+      </span>
+      <button className="pdf-tool" onClick={() => setNote("")} title="Ajouter une note">
+        <MessageSquarePlus size={15} />
+      </button>
+      <button className="pdf-tool text" disabled={!count || busy} onClick={() => void extract()} title="Ranger les surlignages et notes dans une nouvelle page">
+        <ListPlus size={15} /> {count ? `Extraire (${count})` : "Extraire"}
+      </button>
+    </div>
+  );
+}
+
 export function FileView({
   file,
   covered,
@@ -116,6 +216,7 @@ export function FileView({
           <span className="ellipsis">{file.name}</span>
         </span>
         <div className="file-bar-actions">
+          {isNative && file.ext.toLowerCase() === "pdf" && <PdfTools file={file} />}
           {hasText(file.ext) && (
             <button className="icon-text ai" onClick={() => onTask("notes")} title="Créer une page de notes structurées depuis ce document">
               <Sparkles size={15} /> Notes

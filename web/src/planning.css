@@ -1,57 +1,73 @@
 /* ==========================================================================
    Planning (semaine, mois, liste)
+   Sobre : grille fine, couleurs réservées aux types d'événements.
    ========================================================================== */
 
 .planning {
+  --ev: var(--accent);
   height: 100%;
-  min-height: 520px;
+  min-height: 480px;
   display: flex;
   flex-direction: column;
-  padding: 22px 24px 0;
-  --ev: var(--accent);
+  background: var(--bg);
 }
+
+.plan-frame {
+  container: plan / inline-size;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 18px clamp(12px, 2.4cqi, 28px) 0;
+}
+
+/* --- En-tête --------------------------------------------------------------- */
 
 .plan-head {
   flex: none;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 10px 16px;
+  gap: 10px 18px;
   padding: 0 4px 14px;
 }
 
 .plan-heading {
+  flex: none;
   display: flex;
   align-items: baseline;
   gap: 12px;
+  max-width: 100%;
   min-width: 0;
 }
 
-.plan-heading h1 {
-  margin: 0;
-  font-size: 26px;
-  font-weight: 700;
-  letter-spacing: -0.015em;
-}
-
 .plan-period {
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 500;
   color: var(--text-soft);
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  animation: sx-fade 0.3s var(--ease) both;
 }
 
 .plan-weekno {
   font-size: 12px;
   color: var(--text-faint);
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .plan-tools {
+  flex: 1;
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.plan-tools-gap {
+  width: 4px;
 }
 
 .plan-nav {
@@ -60,40 +76,24 @@
   gap: 2px;
 }
 
-.plan-today,
-.plan-ai-button {
-  height: 28px;
-  padding: 0 10px;
-  border-radius: 7px;
-  font-size: 13px;
-  white-space: nowrap;
-}
-
 .plan-today {
-  border: 1px solid var(--border-strong);
-}
-
-.plan-today:hover {
-  background: var(--hover);
-}
-
-.plan-ai-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--ai);
-  background: var(--ai-soft);
-  font-weight: 500;
-}
-
-.plan-ai-button:hover {
-  background: color-mix(in srgb, var(--ai) 18%, transparent);
-}
-
-.plan-tools .primary {
   height: 28px;
-  padding: 0 10px 0 8px;
-  font-size: 13px;
+  padding: 0 9px;
+}
+
+.plan-ai,
+.plan-new {
+  height: 28px;
+  padding: 0 11px 0 9px;
+}
+
+.plan-ai svg {
+  color: var(--text-faint);
+  transition: color 0.2s var(--ease);
+}
+
+.plan-ai:hover svg {
+  color: var(--text);
 }
 
 .plan-body {
@@ -101,6 +101,7 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+  animation: sx-fade 0.25s var(--ease) both;
 }
 
 .plan-body > * {
@@ -108,9 +109,54 @@
   min-height: 0;
 }
 
-/* --- Semaine -------------------------------------------------------------- */
+/* Changer de période : la grille glisse un peu dans le sens du déplacement. */
+.plan-slide {
+  animation: plan-slide 0.34s var(--ease) both;
+}
+
+@keyframes plan-slide {
+  from {
+    opacity: 0;
+    transform: translateX(calc(var(--dir, 0) * 16px));
+  }
+}
+
+/* Étroit : en-tête sur deux lignes, boutons réduits à leur icône. */
+@container plan (max-width: 1120px) {
+  .plan-head {
+    gap: 10px;
+  }
+
+  .plan-tools {
+    flex-basis: 100%;
+    justify-content: flex-start;
+  }
+
+  .plan-tools-gap {
+    flex: 1;
+  }
+}
+
+@container plan (max-width: 620px) {
+  .plan-label {
+    display: none;
+  }
+
+  .plan-ai,
+  .plan-new {
+    width: 28px;
+    padding: 0;
+  }
+
+  .plan-weekno {
+    display: none;
+  }
+}
+
+/* --- Semaine ----------------------------------------------------------------- */
 
 .plan-week {
+  --gutter: 52px;
   overflow-y: auto;
   border-top: 1px solid var(--border);
   overscroll-behavior: contain;
@@ -121,17 +167,17 @@
   top: 0;
   z-index: 6;
   background: var(--bg);
-  border-bottom: 1px solid var(--border-strong);
+  border-bottom: 1px solid var(--border);
 }
 
 .plan-row,
 .plan-grid {
   display: grid;
-  grid-template-columns: 52px repeat(7, minmax(0, 1fr));
+  grid-template-columns: var(--gutter) repeat(7, minmax(0, 1fr));
 }
 
 .plan-grid {
-  grid-template-columns: 52px minmax(0, 1fr);
+  grid-template-columns: var(--gutter) minmax(0, 1fr);
   position: relative;
   box-sizing: content-box;
   padding-bottom: 12px;
@@ -139,12 +185,13 @@
 
 .plan-dayhead {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: center;
-  gap: 5px;
-  padding: 8px 0 6px;
+  gap: 6px;
+  min-width: 0;
+  padding: 9px 0 7px;
   font-size: 12px;
-  color: var(--text-soft);
+  color: var(--text-faint);
   text-transform: capitalize;
 }
 
@@ -153,21 +200,22 @@
   place-items: center;
   min-width: 24px;
   height: 24px;
-  padding: 0 4px;
+  padding: 0 5px;
   border-radius: 12px;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--text);
+  font-size: 14px;
+  font-weight: 560;
+  color: var(--text-soft);
   font-variant-numeric: tabular-nums;
 }
 
 .plan-dayhead.today {
-  color: var(--danger);
+  color: var(--text);
 }
 
 .plan-dayhead.today b {
-  background: var(--danger);
-  color: #fff;
+  color: var(--accent-text);
+  background: var(--accent);
+  animation: sx-pop 0.4s var(--spring) both;
 }
 
 .plan-allday {
@@ -175,14 +223,16 @@
 }
 
 .plan-allday-label {
+  align-self: center;
+  padding: 0 8px 0 0;
   font-size: 10.5px;
   line-height: 1.2;
-  color: var(--text-faint);
   text-align: right;
-  padding: 5px 8px 0 0;
+  color: var(--text-faint);
 }
 
 .plan-allday-cell {
+  min-width: 0;
   min-height: 30px;
   max-height: 92px;
   overflow-y: auto;
@@ -191,11 +241,17 @@
   flex-direction: column;
   gap: 2px;
   border-left: 1px solid var(--border);
+  transition: background-color 0.15s var(--ease);
+}
+
+.plan-allday-cell:hover {
+  background: color-mix(in srgb, var(--hover) 60%, transparent);
 }
 
 .plan-allday-cell.drop,
 .plan-cell.drop {
-  background: var(--accent-soft);
+  background: var(--active);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
 }
 
 .plan-gutter {
@@ -214,10 +270,11 @@
 
 .plan-gutter .plan-now-label {
   z-index: 1;
-  color: var(--danger);
+  padding: 1px 4px;
+  border-radius: 4px;
   font-weight: 600;
-  background: var(--bg);
-  padding: 0 2px;
+  color: #fff;
+  background: var(--danger);
 }
 
 .plan-cols {
@@ -226,12 +283,14 @@
   position: relative;
 }
 
+/* Lignes des heures (pleines) et des demi-heures (à peine visibles). */
 .plan-col {
   position: relative;
+  min-width: 0;
   border-left: 1px solid var(--border);
   background-image:
     linear-gradient(to bottom, var(--border) 1px, transparent 1px),
-    linear-gradient(to bottom, color-mix(in srgb, var(--border) 45%, transparent) 1px, transparent 1px);
+    linear-gradient(to bottom, color-mix(in srgb, var(--border) 40%, transparent) 1px, transparent 1px);
   background-size:
     100% var(--hour),
     100% calc(var(--hour) / 2);
@@ -239,27 +298,52 @@
 }
 
 .plan-col.weekend {
-  background-color: color-mix(in srgb, var(--hover) 55%, transparent);
+  background-color: color-mix(in srgb, var(--hover) 50%, transparent);
 }
 
-/* Événements : fond léger de la couleur, barre gauche pleine. */
+/* Événements : fond à peine teinté, fin liseré de couleur à gauche. */
 .plan-ev {
   position: absolute;
   z-index: 1;
   overflow: hidden;
-  padding: 2px 5px 2px 6px;
-  border-radius: 5px;
-  border-left: 3px solid var(--ev);
-  background: color-mix(in srgb, var(--ev) 18%, var(--bg));
-  color: color-mix(in srgb, var(--ev) 45%, var(--text));
-  box-shadow: 0 0 0 1px var(--bg);
+  padding: 3px 6px 3px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ev) 14%, var(--bg));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--ev) 20%, transparent),
+    0 0 0 1px var(--bg);
+  color: var(--text);
   font-size: 11.5px;
-  line-height: 1.25;
+  line-height: 1.3;
   touch-action: none;
+  animation: plan-ev-in 0.3s var(--ease) both;
+  transition:
+    background-color 0.15s var(--ease),
+    box-shadow 0.2s var(--ease),
+    transform 0.2s var(--ease),
+    opacity 0.2s var(--ease);
+}
+
+.plan-ev::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--ev);
+}
+
+@keyframes plan-ev-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
 }
 
 .plan-ev:hover {
-  background: color-mix(in srgb, var(--ev) 26%, var(--bg));
+  background: color-mix(in srgb, var(--ev) 20%, var(--bg));
 }
 
 .plan-ev:focus-visible {
@@ -267,13 +351,18 @@
 }
 
 .plan-ev-title {
-  font-weight: 600;
+  font-weight: 560;
   overflow: hidden;
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow-wrap: break-word;
   hyphens: auto;
+}
+
+.plan-ev.short {
+  padding-top: 1px;
+  padding-bottom: 1px;
 }
 
 .plan-ev.short .plan-ev-title {
@@ -288,7 +377,7 @@
   align-items: center;
   gap: 4px;
   font-weight: 400;
-  opacity: 0.85;
+  color: var(--text-soft);
   font-variant-numeric: tabular-nums;
 }
 
@@ -297,8 +386,11 @@
 }
 
 .plan-ev-page {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   margin-top: 2px;
-  opacity: 0.8;
+  color: var(--text-faint);
 }
 
 .plan-ev-resize {
@@ -310,26 +402,53 @@
   cursor: ns-resize;
 }
 
+.plan-ev-resize::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  width: 16px;
+  height: 2px;
+  margin-left: -8px;
+  border-radius: 1px;
+  background: var(--text-faint);
+  opacity: 0;
+  transition: opacity 0.15s var(--ease);
+}
+
+.plan-ev:hover .plan-ev-resize::after {
+  opacity: 0.6;
+}
+
 .plan-ev.dragging {
   z-index: 4;
-  box-shadow: var(--shadow);
-  background: color-mix(in srgb, var(--ev) 28%, var(--bg));
+  background: color-mix(in srgb, var(--ev) 22%, var(--bg-elev));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--ev) 40%, transparent),
+    0 12px 28px -8px rgba(0, 0, 0, 0.55);
+  transform: scale(1.02);
+  transition: none;
 }
 
 .plan-ev.ghost {
-  left: 1px;
+  left: 2px;
   right: 3px;
   z-index: 3;
   pointer-events: none;
-  background: color-mix(in srgb, var(--ev) 22%, var(--bg));
-  box-shadow: var(--shadow-sm);
+  background: var(--active);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  animation: none;
+}
+
+.plan-ev.ghost::before {
+  background: var(--text-soft);
 }
 
 .plan-ev.done,
 .plan-chip.done,
 .plan-pill.done,
 .plan-item.done {
-  opacity: 0.55;
+  opacity: 0.5;
 }
 
 .plan-ev.done .plan-ev-title,
@@ -337,6 +456,7 @@
 .plan-pill.done span:last-child,
 .plan-item.done .plan-item-title {
   text-decoration: line-through;
+  text-decoration-color: var(--text-faint);
 }
 
 .plan-now {
@@ -345,7 +465,7 @@
   right: 0;
   z-index: 3;
   height: 0;
-  border-top: 2px solid var(--danger);
+  border-top: 1.5px solid var(--danger);
   pointer-events: none;
 }
 
@@ -353,9 +473,9 @@
   content: "";
   position: absolute;
   left: -4px;
-  top: -5px;
-  width: 8px;
-  height: 8px;
+  top: -4.5px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: var(--danger);
 }
@@ -372,27 +492,45 @@
   border-radius: 5px;
   font-size: 11.5px;
   font-weight: 500;
+  animation: sx-fade 0.25s var(--ease) both;
+}
+
+.plan-chip svg {
+  flex: none;
 }
 
 .plan-chip.filled {
-  background: color-mix(in srgb, var(--ev) 18%, var(--bg));
-  color: color-mix(in srgb, var(--ev) 45%, var(--text));
-  border-left: 3px solid var(--ev);
-  padding-left: 5px;
+  position: relative;
+  padding-left: 9px;
+  color: var(--text);
+  background: color-mix(in srgb, var(--ev) 14%, var(--bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ev) 20%, transparent);
   touch-action: none;
+  transition: background-color 0.15s var(--ease);
+}
+
+.plan-chip.filled::before {
+  content: "";
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 3px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--ev);
 }
 
 .plan-chip.filled[role="button"]:hover {
-  background: color-mix(in srgb, var(--ev) 26%, var(--bg));
+  background: color-mix(in srgb, var(--ev) 20%, var(--bg));
 }
 
 .plan-chip.dragging,
 .plan-pill.dragging {
-  opacity: 0.4;
+  opacity: 0.35;
 }
 
 .plan-chip.task {
-  padding-left: 4px;
+  padding-left: 5px;
   color: var(--text-soft);
   box-shadow: inset 0 0 0 1px var(--border);
   font-weight: 400;
@@ -411,16 +549,67 @@
   flex: none;
   width: 12px;
   height: 12px;
-  border-radius: 3px;
-  box-shadow: inset 0 0 0 1.5px var(--text-faint);
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.3px var(--text-faint);
+  transition:
+    box-shadow 0.15s var(--ease),
+    background-color 0.15s var(--ease),
+    transform 0.25s var(--spring);
 }
 
 .plan-check:hover {
-  box-shadow: inset 0 0 0 1.5px var(--accent);
-  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1.3px var(--text);
+  background: var(--hover);
 }
 
-/* --- Mois ----------------------------------------------------------------- */
+.plan-check:active {
+  transform: scale(0.8);
+  background: var(--accent);
+}
+
+@container plan (max-width: 760px) {
+  .plan-week {
+    --gutter: 40px;
+  }
+
+  .plan-dayhead {
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px 0 5px;
+    font-size: 10.5px;
+  }
+
+  .plan-dayhead b {
+    font-size: 13px;
+    min-width: 22px;
+    height: 22px;
+  }
+
+  .plan-allday-label {
+    font-size: 0;
+  }
+
+  .plan-ev {
+    padding: 2px 4px 2px 7px;
+    font-size: 10.5px;
+  }
+
+  .plan-ev-page {
+    display: none;
+  }
+
+  .plan-chip {
+    font-size: 10.5px;
+    padding-right: 4px;
+  }
+
+  .plan-gutter span {
+    right: 5px;
+    font-size: 10px;
+  }
+}
+
+/* --- Mois ------------------------------------------------------------------------ */
 
 .plan-month {
   display: flex;
@@ -436,11 +625,10 @@
 }
 
 .plan-month-head span {
-  padding: 7px 8px 5px;
-  font-size: 12px;
-  color: var(--text-soft);
+  padding: 8px 8px 6px;
+  font-size: 11.5px;
+  color: var(--text-faint);
   text-transform: capitalize;
-  text-align: right;
 }
 
 .plan-month-grid {
@@ -459,13 +647,18 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  padding: 3px 4px 4px;
+  padding: 4px 4px 4px;
   border-right: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
+  transition: background-color 0.15s var(--ease);
+}
+
+.plan-cell:hover {
+  background: color-mix(in srgb, var(--hover) 50%, transparent);
 }
 
 .plan-cell.out {
-  background: color-mix(in srgb, var(--hover) 60%, transparent);
+  background: color-mix(in srgb, var(--hover) 40%, transparent);
 }
 
 .plan-cell.out .plan-cell-day {
@@ -473,24 +666,30 @@
 }
 
 .plan-cell-day {
-  align-self: flex-end;
-  min-width: 24px;
+  align-self: flex-start;
+  min-width: 22px;
   height: 22px;
-  padding: 0 5px;
+  margin-bottom: 1px;
+  padding: 0 6px;
   border-radius: 11px;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
+  color: var(--text-soft);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  transition:
+    background-color 0.15s var(--ease),
+    color 0.15s var(--ease);
 }
 
 .plan-cell-day:hover {
   background: var(--hover);
+  color: var(--text);
 }
 
 .plan-cell.today .plan-cell-day {
-  background: var(--danger);
-  color: #fff;
+  color: var(--accent-text);
+  background: var(--accent);
   font-weight: 600;
 }
 
@@ -505,6 +704,7 @@
   border-radius: 5px;
   font-size: 11.5px;
   touch-action: none;
+  transition: background-color 0.15s var(--ease);
 }
 
 .plan-pill:hover {
@@ -512,18 +712,17 @@
 }
 
 .plan-pill i,
-.plan-item i,
 .plan-kinds i {
   flex: none;
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--ev);
 }
 
 .plan-pill-time {
   flex: none;
-  color: var(--text-soft);
+  color: var(--text-faint);
   font-variant-numeric: tabular-nums;
 }
 
@@ -532,9 +731,12 @@
   height: 18px;
   padding: 0 6px;
   border-radius: 5px;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 500;
-  color: var(--text-soft);
+  color: var(--text-faint);
+  transition:
+    background-color 0.15s var(--ease),
+    color 0.15s var(--ease);
 }
 
 .plan-more:hover {
@@ -542,40 +744,77 @@
   color: var(--text);
 }
 
-/* --- Liste ---------------------------------------------------------------- */
+@container plan (max-width: 760px) {
+  .plan-month-grid {
+    grid-template-rows: repeat(6, minmax(80px, 1fr));
+  }
+
+  .plan-month-head span {
+    padding: 6px 5px 4px;
+    font-size: 10.5px;
+  }
+
+  .plan-pill-time {
+    display: none;
+  }
+
+  .plan-pill,
+  .plan-chip {
+    font-size: 10.5px;
+    gap: 4px;
+  }
+
+  .plan-cell {
+    padding: 3px 2px;
+  }
+}
+
+/* --- Liste ------------------------------------------------------------------------ */
 
 .plan-list {
   overflow-y: auto;
   border-top: 1px solid var(--border);
-  padding: 8px 4px 30vh;
+  padding: 4px 0 30vh;
 }
 
 .plan-list section {
-  max-width: 820px;
-  margin: 14px 0 0;
+  max-width: 860px;
+  margin: 22px 0 0;
 }
 
 .plan-list h2 {
   margin: 0 0 4px;
-  padding-bottom: 5px;
-  font-size: 13px;
-  font-weight: 600;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 560;
   color: var(--text-soft);
-  border-bottom: 1px solid var(--border);
 }
 
 .plan-list section.today h2 {
-  color: var(--danger);
+  color: var(--text);
+}
+
+.plan-list section.today h2::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 8px 1px 0;
+  border-radius: 50%;
+  background: var(--danger);
+  vertical-align: middle;
 }
 
 .plan-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 34px;
-  padding: 4px 8px;
-  border-radius: 7px;
+  gap: 12px;
+  min-height: 38px;
+  padding: 4px 10px;
+  border-radius: 8px;
   font-size: 13.5px;
+  animation: sx-in 0.3s var(--ease) both;
+  transition: background-color 0.14s var(--ease);
 }
 
 .plan-item[role="button"]:hover {
@@ -584,26 +823,37 @@
 
 .plan-item-time {
   flex: none;
-  width: 92px;
-  color: var(--text-soft);
+  width: 96px;
+  white-space: nowrap;
+  color: var(--text-faint);
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
 }
 
 .plan-item i {
-  width: 4px;
+  flex: none;
+  width: 3px;
   height: 18px;
   border-radius: 2px;
+  background: var(--ev);
 }
 
 .plan-item .plan-check {
-  margin: 0 -4px 0 -4px;
+  width: 14px;
+  height: 14px;
+  margin: 0 -5px 0 -5px;
 }
 
 .plan-item-title {
   flex: 1;
   min-width: 0;
   font-weight: 500;
+  color: var(--text);
+}
+
+.plan-item.task .plan-item-title {
+  font-weight: 400;
+  color: var(--text-soft);
 }
 
 .plan-item-icon {
@@ -618,87 +868,102 @@
 }
 
 .plan-item-page {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   flex: none;
   max-width: 220px;
   height: 24px;
   padding: 0 8px;
   border-radius: 6px;
-  font-size: 12.5px;
-  color: var(--text-soft);
-  background: var(--hover);
+  font-size: 12px;
+  color: var(--text-faint);
+  box-shadow: inset 0 0 0 1px var(--border);
+  transition:
+    background-color 0.15s var(--ease),
+    color 0.15s var(--ease);
+}
+
+.plan-item-page svg {
+  flex: none;
 }
 
 .plan-item-page:hover {
-  background: var(--active);
+  background: var(--hover);
   color: var(--text);
 }
 
-/* --- Fenêtres ------------------------------------------------------------- */
+@container plan (max-width: 640px) {
+  .plan-item-kind {
+    display: none;
+  }
 
-.plan-dialog {
-  width: min(500px, 100%);
+  .plan-item-time {
+    width: 80px;
+    font-size: 11px;
+  }
+
+  .plan-item {
+    gap: 10px;
+  }
+
+  .plan-item-page {
+    max-width: 120px;
+  }
 }
 
-.plan-dialog input[type="date"],
-.plan-dialog input[type="time"],
-.plan-dialog input[type="number"],
-.plan-dialog select,
-.plan-notes {
-  height: 28px;
-  padding: 0 8px;
-  border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  background: var(--bg);
-  outline: none;
-  font-size: 13px;
-}
+/* --- Fenêtres ----------------------------------------------------------------------- */
 
-.plan-dialog input[type="number"] {
-  width: 56px;
-  text-align: right;
-}
-
-.plan-dialog select {
-  max-width: 220px;
-}
-
-.plan-dialog input:focus,
-.plan-dialog select:focus,
-.plan-notes:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
-
-.plan-editor {
-  padding-top: 12px;
-  border-top: 4px solid var(--ev);
+.sx-dialog.plan-dialog {
+  width: min(520px, 100%);
 }
 
 .plan-editor-head {
+  flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  padding: 14px 12px 4px 20px;
+}
+
+.plan-editor-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--ev);
+  transition: background-color 0.25s var(--ease);
 }
 
 .plan-editor-title {
   flex: 1;
   min-width: 0;
   height: 36px;
-  padding: 0 2px;
+  padding: 0;
   border: 0;
   outline: none;
   background: none;
-  font-size: 19px;
+  font-size: 18px;
   font-weight: 600;
-}
-
-.plan-dialog .plan-editor-title:focus,
-.plan-dialog .plan-editor-title:focus-visible {
-  outline: none;
-  box-shadow: none;
+  letter-spacing: -0.015em;
+  color: var(--text);
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .plan-editor-title::placeholder {
+  color: var(--text-faint);
+}
+
+.plan-editor-body {
+  padding-top: 4px;
+}
+
+.plan-editor .sx-row-text {
+  flex-basis: 90px;
+}
+
+.plan-dialog .sx-field.empty::-webkit-datetime-edit {
   color: var(--text-faint);
 }
 
@@ -706,185 +971,223 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin: 8px 0 4px;
+  margin: 2px 0 14px;
 }
 
 .plan-kinds button {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   height: 26px;
   padding: 0 10px;
   border-radius: 13px;
   font-size: 12.5px;
   color: var(--text-soft);
-  box-shadow: inset 0 0 0 1px var(--border-strong);
+  box-shadow: inset 0 0 0 1px var(--border);
+  transition:
+    background-color 0.15s var(--ease),
+    color 0.15s var(--ease),
+    box-shadow 0.2s var(--ease),
+    transform 0.18s var(--ease);
 }
 
 .plan-kinds button:hover {
+  color: var(--text);
   background: var(--hover);
 }
 
+.plan-kinds button:active {
+  transform: scale(0.95);
+}
+
 .plan-kinds button.on {
-  color: color-mix(in srgb, var(--ev) 45%, var(--text));
-  background: color-mix(in srgb, var(--ev) 16%, var(--bg-elev));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ev) 55%, transparent);
+  color: var(--text);
+  background: color-mix(in srgb, var(--ev) 14%, var(--bg-elev));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ev) 45%, transparent);
   font-weight: 500;
 }
 
+.plan-kinds button.on i {
+  animation: sx-pop 0.35s var(--spring) both;
+}
+
 .plan-fields {
-  display: flex;
+  gap: 6px;
+}
+
+.plan-times {
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
-  justify-content: flex-end;
+}
+
+.plan-fields .sx-field {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12.5px;
+}
+
+.plan-fields select.sx-field {
+  max-width: 220px;
+}
+
+.plan-num {
+  width: 52px;
+  text-align: right;
 }
 
 .plan-dash,
 .plan-unit {
-  color: var(--text-soft);
-  font-size: 13px;
+  font-size: 12.5px;
+  color: var(--text-faint);
 }
 
 .plan-link {
   font-size: 12.5px;
-  color: var(--accent);
 }
 
-.plan-link:hover {
-  text-decoration: underline;
+.plan-reveal {
+  animation: sx-in 0.26s var(--ease) both;
 }
 
-.plan-notes {
+.sx-field.plan-notes {
   display: block;
   width: 100%;
   height: auto;
   min-height: 64px;
   margin-top: 12px;
-  padding: 7px 9px;
+  padding: 9px 12px;
   resize: vertical;
-  line-height: 1.45;
-  -webkit-user-select: text;
-  user-select: text;
+  line-height: 1.5;
+  font-size: 13px;
 }
 
 .plan-error {
-  margin: 10px 0 0;
-  font-size: 13px;
-  color: var(--danger);
-}
-
-.plan-spacer {
-  flex: 1;
-}
-
-.plan-dialog .rename-actions button.plan-delete {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--danger);
-  background: none;
-}
-
-.plan-dialog .rename-actions button.plan-delete:hover {
-  background: color-mix(in srgb, var(--danger) 10%, transparent);
-}
-
-.plan-dialog .rename-actions .primary {
-  justify-content: center;
+  margin: 12px 0 0;
 }
 
 /* Planifier mes révisions */
-.plan-planner {
-  width: min(560px, 100%);
+.sx-dialog.plan-planner {
+  width: min(580px, 100%);
 }
 
-.plan-planner h2 {
+.plan-planner-title {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 
-.plan-ai-icon {
-  color: var(--ai);
+.plan-planner-title svg {
+  color: var(--text-soft);
+}
+
+.plan-phase {
+  animation: sx-fade 0.25s var(--ease) both;
 }
 
 .plan-help {
-  margin: 4px 0 6px;
+  margin: 0 0 14px;
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.55;
   color: var(--text-soft);
+  text-wrap: pretty;
 }
 
 .plan-hint {
-  margin: 12px 0 0;
-  padding: 8px 10px;
-  border-radius: 8px;
-  font-size: 12.5px;
-  line-height: 1.45;
-  color: var(--text-soft);
-  background: var(--hover);
+  margin-bottom: 0;
 }
 
 .plan-running {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 26px 2px 8px;
+  gap: 12px;
+  padding: 18px 20px 22px;
   font-size: 13.5px;
   color: var(--text-soft);
-  font-variant-numeric: tabular-nums;
+  animation: sx-fade 0.25s var(--ease) both;
 }
 
-.plan-running .mini-ring {
-  width: 16px;
-  height: 16px;
-}
-
-.plan-running span:nth-child(2) {
+.plan-running-text {
   flex: 1;
 }
 
-.plan-running button {
-  height: 28px;
-  padding: 0 12px;
-  border-radius: 7px;
-  background: var(--hover);
+.plan-secs {
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
 }
 
 .plan-proposals {
   max-height: min(52vh, 440px);
   overflow-y: auto;
-  margin: 6px -8px 0;
+  margin: 0 -8px;
 }
 
 .plan-proposal {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 7px 8px;
-  border-radius: 8px;
+  padding: 8px;
+  border-radius: 9px;
+  animation: sx-in 0.3s var(--ease) both;
+  transition:
+    background-color 0.14s var(--ease),
+    opacity 0.2s var(--ease);
 }
 
 .plan-proposal:hover {
   background: var(--hover);
 }
 
-.plan-proposal input {
+.sx input.plan-box {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
   flex: none;
-  width: 15px;
-  height: 15px;
-  accent-color: var(--success);
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1.5px var(--border-strong);
+  transition:
+    background-color 0.15s var(--ease),
+    box-shadow 0.15s var(--ease);
+}
+
+.sx input.plan-box::after {
+  content: "";
+  position: absolute;
+  left: 5.5px;
+  top: 2.5px;
+  width: 3.5px;
+  height: 7.5px;
+  border: solid var(--accent-text);
+  border-width: 0 1.6px 1.6px 0;
+  transform: rotate(45deg) scale(0.2);
+  opacity: 0;
+  transition:
+    transform 0.3s var(--spring),
+    opacity 0.12s var(--ease);
+}
+
+.sx input.plan-box:checked {
+  background: var(--accent);
+  box-shadow: none;
+}
+
+.sx input.plan-box:checked::after {
+  opacity: 1;
+  transform: rotate(45deg) scale(1);
 }
 
 .plan-proposal.off {
-  opacity: 0.5;
+  opacity: 0.45;
 }
 
 .plan-proposal-when,
 .plan-proposal-what {
   display: flex;
   flex-direction: column;
+  gap: 1px;
   min-width: 0;
   font-size: 13px;
 }
@@ -893,17 +1196,19 @@
   flex: none;
   width: 104px;
   font-weight: 500;
+  color: var(--text);
   font-variant-numeric: tabular-nums;
 }
 
 .plan-proposal-what {
   flex: 1;
+  color: var(--text);
 }
 
 .plan-proposal small {
   font-size: 12px;
-  color: var(--text-faint);
   font-weight: 400;
+  color: var(--text-faint);
 }
 
 .plan-proposal em {
@@ -911,13 +1216,35 @@
   color: var(--warning);
 }
 
-@media (max-width: 760px) {
-  .planning {
-    padding: 16px 12px 0;
+@media (prefers-color-scheme: light) {
+  .plan-ev,
+  .plan-chip.filled {
+    background: color-mix(in srgb, var(--ev) 9%, var(--bg));
   }
 
-  .plan-ai-button {
-    font-size: 0;
-    gap: 0;
+  .plan-ev:hover,
+  .plan-chip.filled[role="button"]:hover {
+    background: color-mix(in srgb, var(--ev) 14%, var(--bg));
+  }
+}
+
+/* Notification du planning, aux couleurs de l'app. */
+.toast.plan-toast {
+  color: var(--text);
+  background: var(--bg-elev-2);
+  box-shadow: var(--shadow);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .planning *,
+  .planning *::before,
+  .planning *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .planning .sx-spin {
+    animation: spin 1.6s linear infinite !important;
   }
 }

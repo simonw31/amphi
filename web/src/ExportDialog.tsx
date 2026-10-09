@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { Check, Copy, Eye, ExternalLink, FileDown, FileText, FileType2, Globe, Hash, Share2, X } from "lucide-react";
+import "./screens-base.css";
+import "./screens-settings.css";
+import { Check, Copy, Eye, ExternalLink, FileDown, FileText, FileType2, Globe, Hash, Info, Share2, X } from "lucide-react";
 import { PreviewSurface } from "./FileView";
 import { call, type PageMeta } from "./bridge";
 import { buildDocx, buildMarkdown, buildPrintHTML, collectPages } from "./exportDoc";
@@ -167,125 +169,150 @@ export function ExportDialog({
     { id: "html", label: "Page web", sub: "Un fichier .html autonome", icon: <FileDown size={18} /> },
   ];
 
-  return (
-    <div className="overlay" onMouseDown={() => !busy && onClose()}>
-      <div className={`settings export-dialog${preview ? " with-preview" : ""}`} onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label="Exporter">
-        <div className="export-main">
-        <div className="settings-head">
-          <h2>Exporter « {page.title || "Sans titre"} »</h2>
-          <button className="icon-button" onClick={onClose} disabled={Boolean(busy)} aria-label="Fermer">
-            <X size={16} />
-          </button>
-        </div>
+  const visible = formats.filter((f) => !f.hidden);
+  const childCount = pages.filter((p) => p.parentId === page.id).length;
 
-        {hasChildren && (
-          <div className="segmented export-scope">
-            <button className={!withChildren ? "on" : ""} onClick={() => setWithChildren(false)}>
-              Cette page
-            </button>
-            <button className={withChildren ? "on" : ""} onClick={() => setWithChildren(true)}>
-              Tout le cours ({pages.filter((p) => p.parentId === page.id).length} sous-pages)
+  return (
+    <div className="overlay sx-overlay sx" onMouseDown={() => !busy && onClose()}>
+      <div className={`sx-dialog ex${preview ? " with-preview" : ""}`} onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label="Exporter">
+        <div className="ex-main">
+          <div className="sx-dialog-head">
+            <h2 className="sx-dialog-title">
+              Exporter
+              <small className="ellipsis">{page.title || "Sans titre"}</small>
+            </h2>
+            <button className="sx-icon" onClick={onClose} disabled={Boolean(busy)} aria-label="Fermer">
+              <X size={16} />
             </button>
           </div>
-        )}
 
-        <div className="export-formats">
-          {formats
-            .filter((f) => !f.hidden)
-            .map((f) => (
-              <button key={f.id} className={`export-format${format === f.id ? " on" : ""}`} onClick={() => setFormat(f.id)}>
-                <span className="export-format-icon">{f.icon}</span>
-                <span>
-                  {f.label}
-                  <small>{f.sub}</small>
-                </span>
-                {format === f.id && <Check size={16} className="export-check" />}
-              </button>
-            ))}
-        </div>
-
-        {format === "google" && google?.connected && (
-          <div className="export-google">
-            <label className="setting-row">
-              <span>
-                <span className="inline-label">
-                  <Share2 size={14} /> Lien de partage pour tes amis
-                </span>
-                <small>Toute personne qui a le lien peut lire et commenter. Le lien est copié automatiquement.</small>
-              </span>
-              <input
-                type="checkbox"
-                checked={share}
-                onChange={(e) => {
-                  setShare(e.target.checked);
-                  call("setPref", { key: "export.share", value: e.target.checked ? "1" : "0" });
-                }}
-              />
-            </label>
-            {link && (
-              <div className="export-link">
-                Déjà envoyé le {new Date(link.at).toLocaleDateString("fr-FR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })} : ce
-                document sera <b>mis à jour</b>, le lien reste le même.
-                <button className="link-button" onClick={() => call("openURL", { url: link.url })}>
-                  Ouvrir <ExternalLink size={12} />
+          <div className="sx-dialog-body ex-body">
+            {hasChildren && (
+              <div className="sx-seg ex-scope" style={{ "--i": withChildren ? 1 : 0, "--n": 2 } as React.CSSProperties}>
+                <button className={!withChildren ? "on" : ""} onClick={() => setWithChildren(false)}>
+                  Cette page
+                </button>
+                <button className={withChildren ? "on" : ""} onClick={() => setWithChildren(true)}>
+                  Tout le cours ({childCount} sous-page{childCount > 1 ? "s" : ""})
                 </button>
               </div>
             )}
-          </div>
-        )}
-        {format === "google" && google && !google.connected && (
-          <div className="export-link">
-            Pour créer le Google Doc directement (et un lien à partager), connecte ton compte une fois dans{" "}
-            <button className="link-button" onClick={onOpenSettings}>
-              Réglages › Google Docs
-            </button>
-            . En attendant, la page est copiée avec sa mise en forme et tu la colles dans un document vide.
-          </div>
-        )}
 
-        {result && (
-          <div className="export-result">
-            {result.message}
-            {result.url && (
-              <span className="export-result-actions">
-                <button className="link-button" onClick={() => call("copyText", { text: result.url })}>
-                  <Copy size={12} /> Copier le lien
+            <div className="ex-formats" role="radiogroup" aria-label="Format">
+              {visible.map((f, i) => (
+                <button
+                  key={f.id}
+                  role="radio"
+                  aria-checked={format === f.id}
+                  className={`ex-format${format === f.id ? " on" : ""}`}
+                  style={{ animationDelay: `${40 + i * 25}ms` }}
+                  onClick={() => setFormat(f.id)}
+                >
+                  <span className="ex-format-icon">{f.icon}</span>
+                  <span className="ex-format-text">
+                    {f.label}
+                    <small>{f.sub}</small>
+                  </span>
+                  <span className="ex-radio" aria-hidden />
                 </button>
-                <button className="link-button" onClick={() => call("openURL", { url: result.url })}>
-                  <ExternalLink size={12} /> Ouvrir
-                </button>
-              </span>
+              ))}
+            </div>
+
+            {format === "google" && google?.connected && (
+              <div className="sx-group ex-google">
+                <label className="sx-row">
+                  <span className="sx-row-text">
+                    <span className="ex-inline">
+                      <Share2 size={14} /> Lien de partage pour tes amis
+                    </span>
+                    <small>Toute personne qui a le lien peut lire et commenter. Le lien est copié automatiquement.</small>
+                  </span>
+                  <input
+                    className="sx-switch"
+                    type="checkbox"
+                    checked={share}
+                    onChange={(e) => {
+                      setShare(e.target.checked);
+                      call("setPref", { key: "export.share", value: e.target.checked ? "1" : "0" });
+                    }}
+                  />
+                </label>
+                {link && (
+                  <div className="sx-row ex-link-row">
+                    <span className="sx-row-text">
+                      <small>
+                        Déjà envoyé le {new Date(link.at).toLocaleDateString("fr-FR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })} : ce
+                        document sera <b>mis à jour</b>, le lien reste le même.
+                      </small>
+                    </span>
+                    <button className="sx-btn small" onClick={() => call("openURL", { url: link.url })}>
+                      Ouvrir <ExternalLink size={12} />
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+            {format === "google" && google && !google.connected && (
+              <div className="sx-note">
+                <Info size={14} />
+                <span>
+                  Pour créer le Google Doc directement (et un lien à partager), connecte ton compte une fois dans{" "}
+                  <button className="sx-link" onClick={onOpenSettings}>
+                    Réglages › Google Docs
+                  </button>
+                  . En attendant, la page est copiée avec sa mise en forme et tu la colles dans un document vide.
+                </span>
+              </div>
+            )}
+
+            {result && (
+              <div className="sx-note ok ex-result" key={result.message}>
+                <Check size={14} />
+                <span>
+                  {result.message}
+                  {result.url && (
+                    <span className="ex-result-actions">
+                      <button className="sx-link" onClick={() => call("copyText", { text: result.url })}>
+                        <Copy size={12} /> Copier le lien
+                      </button>
+                      <button className="sx-link" onClick={() => call("openURL", { url: result.url })}>
+                        <ExternalLink size={12} /> Ouvrir
+                      </button>
+                    </span>
+                  )}
+                </span>
+              </div>
             )}
           </div>
-        )}
 
-        <div className="rename-actions">
-          <button onClick={onClose} disabled={Boolean(busy)}>
-            Fermer
-          </button>
-          {canPreview && (
-            <button onClick={() => void makePreview()} disabled={Boolean(busy)}>
-              <Eye size={15} /> {preview ? "Actualiser l'aperçu" : "Aperçu"}
+          <div className="sx-dialog-foot">
+            {canPreview && (
+              <button className="sx-btn quiet ex-preview-btn" onClick={() => void makePreview()} disabled={Boolean(busy)}>
+                <Eye size={15} /> {preview ? "Actualiser l'aperçu" : "Aperçu"}
+              </button>
+            )}
+            <span className="sx-gap" />
+            <button className="sx-btn" onClick={onClose} disabled={Boolean(busy)}>
+              Fermer
             </button>
-          )}
-          <button
-            className="primary"
-            disabled={Boolean(busy)}
-            onClick={() => {
-              void run();
-              if (format !== "google" || !google?.connected) onToast("Export en cours…");
-            }}
-          >
-            {busy ? <span className="mini-ring" /> : <FileDown size={15} />}{" "}
-            {busy ?? (format === "google" && link && google?.connected ? "Mettre à jour" : preview && (format === "pdf" || format === "docx") ? "Enregistrer…" : "Exporter")}
-          </button>
-        </div>
+            <button
+              className="sx-btn primary"
+              disabled={Boolean(busy)}
+              onClick={() => {
+                void run();
+                if (format !== "google" || !google?.connected) onToast("Export en cours…");
+              }}
+            >
+              {busy ? <span className="sx-spin" /> : <FileDown size={15} />}{" "}
+              {busy ?? (format === "google" && link && google?.connected ? "Mettre à jour" : preview && (format === "pdf" || format === "docx") ? "Enregistrer…" : "Exporter")}
+            </button>
+          </div>
         </div>
         {preview && (
-          <div className="export-preview-pane">
-            <div className="export-preview-head">
-              Aperçu fidèle — {preview.format === "pdf" ? "PDF" : "document Word"}
-              <button className="icon-button" onClick={() => setPreview(null)} aria-label="Fermer l'aperçu">
+          <div className="export-preview-pane ex-preview">
+            <div className="ex-preview-head">
+              <span>Aperçu fidèle · {preview.format === "pdf" ? "PDF" : "document Word"}</span>
+              <button className="sx-icon" onClick={() => setPreview(null)} aria-label="Fermer l'aperçu">
                 <X size={14} />
               </button>
             </div>
@@ -327,70 +354,73 @@ export function GoogleSettings() {
   };
 
   if (!status) return null;
-  return (
-    <div className="google-settings">
-      {status.connected ? (
-        <div className="setting-row">
-          <span>
-            Connecté{status.email ? ` : ${status.email}` : ""}
-            <small>Amphi ne voit que les documents qu'il crée (dossier « Amphi » de ton Drive).</small>
-          </span>
-          <button className="small-button" onClick={async () => setStatus(await call<GoogleStatus>("googleDisconnect"))}>
-            Se déconnecter
-          </button>
-        </div>
-      ) : (
-        <>
-          <div className="setting-row">
-            <span>
-              Envoi direct vers Google Docs
-              <small>Une seule fois : crée un identifiant client Google (gratuit, 5 minutes), colle-le ici, puis connecte-toi.</small>
-            </span>
-            <button className="link-button" onClick={() => setGuide((g) => !g)}>
-              {guide ? "Masquer le guide" : "Voir le guide"}
-            </button>
-          </div>
-          {guide && (
-            <ol className="google-guide">
-              <li>
-                Ouvre{" "}
-                <button className="link-button" onClick={() => call("openURL", { url: "https://console.cloud.google.com/projectcreate" })}>
-                  console.cloud.google.com
-                </button>{" "}
-                et crée un projet « Amphi ».
-              </li>
-              <li>
-                Active l'API{" "}
-                <button className="link-button" onClick={() => call("openURL", { url: "https://console.cloud.google.com/apis/library/drive.googleapis.com" })}>
-                  Google Drive
-                </button>
-                .
-              </li>
-              <li>
-                <button className="link-button" onClick={() => call("openURL", { url: "https://console.cloud.google.com/auth/overview" })}>
-                  Écran de consentement
-                </button>{" "}
-                : type « Externe ». Dans « Audience », laisse le mode test et ajoute ton adresse Gmail dans « Utilisateurs test ». Google redemande la connexion tous les 7 jours : Amphi rouvre alors la page Google tout seul.
-              </li>
-              <li>
-                <button className="link-button" onClick={() => call("openURL", { url: "https://console.cloud.google.com/auth/clients/create" })}>
-                  Identifiants › Créer un ID client OAuth
-                </button>{" "}
-                : type « Application de bureau ». Copie l'ID et le code secret ci-dessous.
-              </li>
-            </ol>
-          )}
-          <div className="google-fields">
-            <input placeholder={status.configured ? "ID client (déjà enregistré)" : "ID client (…apps.googleusercontent.com)"} value={clientId} onChange={(e) => setClientId(e.target.value)} />
-            <input placeholder="Code secret du client" value={secret} onChange={(e) => setSecret(e.target.value)} type="password" />
-            <button className="primary" onClick={() => void connect()} disabled={busy || (!status.configured && !clientId.trim())}>
-              {busy ? <span className="mini-ring" /> : null} Se connecter à Google
-            </button>
-          </div>
-          {busy && <small className="muted">Termine la connexion dans ton navigateur, puis reviens ici.</small>}
-          {error && <div className="block-error">{error}</div>}
-        </>
-      )}
+  return status.connected ? (
+    <div className="sx-row">
+      <span className="sx-row-text">
+        Connecté{status.email ? ` : ${status.email}` : ""}
+        <small>Amphi ne voit que les documents qu'il crée (dossier « Amphi » de ton Drive).</small>
+      </span>
+      <button className="sx-btn small" onClick={async () => setStatus(await call<GoogleStatus>("googleDisconnect"))}>
+        Se déconnecter
+      </button>
     </div>
+  ) : (
+    <>
+      <div className="sx-row">
+        <span className="sx-row-text">
+          Envoi direct vers Google Docs
+          <small>Une seule fois : crée un identifiant client Google (gratuit, 5 minutes), colle-le ici, puis connecte-toi.</small>
+        </span>
+        <button className="sx-btn small quiet" onClick={() => setGuide((g) => !g)} aria-expanded={guide}>
+          {guide ? "Masquer le guide" : "Voir le guide"}
+        </button>
+      </div>
+      {guide && (
+        <ol className="gs-guide">
+          <li>
+            Ouvre{" "}
+            <button className="sx-link" onClick={() => call("openURL", { url: "https://console.cloud.google.com/projectcreate" })}>
+              console.cloud.google.com
+            </button>{" "}
+            et crée un projet « Amphi ».
+          </li>
+          <li>
+            Active l'API{" "}
+            <button className="sx-link" onClick={() => call("openURL", { url: "https://console.cloud.google.com/apis/library/drive.googleapis.com" })}>
+              Google Drive
+            </button>
+            .
+          </li>
+          <li>
+            <button className="sx-link" onClick={() => call("openURL", { url: "https://console.cloud.google.com/auth/overview" })}>
+              Écran de consentement
+            </button>{" "}
+            : type « Externe ». Dans « Audience », laisse le mode test et ajoute ton adresse Gmail dans « Utilisateurs test ». Google redemande la connexion tous les
+            7 jours : Amphi rouvre alors la page Google tout seul.
+          </li>
+          <li>
+            <button className="sx-link" onClick={() => call("openURL", { url: "https://console.cloud.google.com/auth/clients/create" })}>
+              Identifiants › Créer un ID client OAuth
+            </button>{" "}
+            : type « Application de bureau ». Copie l'ID et le code secret ci-dessous.
+          </li>
+        </ol>
+      )}
+      <div className="gs-fields">
+        <input
+          className="sx-field"
+          placeholder={status.configured ? "ID client (déjà enregistré)" : "ID client (…apps.googleusercontent.com)"}
+          value={clientId}
+          onChange={(e) => setClientId(e.target.value)}
+          aria-label="ID client"
+        />
+        <input className="sx-field" placeholder="Code secret du client" value={secret} onChange={(e) => setSecret(e.target.value)} type="password" aria-label="Code secret du client" />
+        <button className="sx-btn primary" onClick={() => void connect()} disabled={busy || (!status.configured && !clientId.trim())}>
+          {busy ? <span className="sx-spin" /> : null} Se connecter à Google
+        </button>
+        {busy && <small className="gs-wait">Termine la connexion dans ton navigateur, puis reviens ici.</small>}
+        {error && <div className="sx-note error gs-error">{error}</div>}
+      </div>
+    </>
   );
 }

@@ -1,4 +1,7 @@
+import "./screens-base.css";
+import "./screens-study.css";
 import { useCallback, useEffect, useState } from "react";
+import { Check, FileText, Layers, Trash2 } from "lucide-react";
 import { call } from "./bridge";
 import { MiniMarkdown } from "./AIJobs";
 
@@ -102,65 +105,96 @@ export function Review({ onDone, onOpenPage }: { onDone(): void; onOpenPage(id: 
     return () => window.removeEventListener("keydown", onKey);
   }, [card, revealed, grade]);
 
-  if (!queue) return <div className="view-empty">Chargement…</div>;
-
-  if (!card)
+  if (!queue)
     return (
-      <div className="view">
-        <h1 className="view-title">Révision</h1>
-        <div className="view-empty">
-          <div className="big-emoji">{done ? "🎉" : "🌿"}</div>
-          {done ? `${done} carte${done > 1 ? "s" : ""} revue${done > 1 ? "s" : ""}. C'est tout pour aujourd'hui.` : "Rien à réviser pour l'instant."}
-          <p className="view-sub">Crée des flashcards depuis une page : menu IA › Flashcards de la page.</p>
-          <button className="primary" onClick={onDone}>
-            Retour aux notes
-          </button>
+      <div className="sx-screen sx rv">
+        <div className="rv-page">
+          <p className="rv-loading">Chargement…</p>
         </div>
       </div>
     );
 
-  return (
-    <div className="view review">
-      <div className="review-top">
-        <h1 className="view-title">Révision</h1>
-        <span className="review-count">
-          {queue.length} restante{queue.length > 1 ? "s" : ""} · {done} faite{done > 1 ? "s" : ""}
-        </span>
-      </div>
-      <div className="flashcard">
-        {card.pageTitle && (
-          <button className="flashcard-source" onClick={() => card.pageId && onOpenPage(card.pageId)}>
-            {card.pageIcon || "📄"} {card.pageTitle}
-          </button>
-        )}
-        <div className="flashcard-front">
-          <MiniMarkdown text={card.front} />
+  if (!card)
+    return (
+      <div className="sx-screen sx rv">
+        <div className="rv-page">
+          <header className="rv-top">
+            <h1 className="sx-title">Révision</h1>
+          </header>
+          <div className="sx-empty rv-empty">
+            <span className={`sx-empty-icon${done ? " rv-done-icon" : ""}`}>{done ? <Check size={20} strokeWidth={2} /> : <Layers size={20} strokeWidth={1.6} />}</span>
+            <p className="sx-empty-title">
+              {done ? `${done} carte${done > 1 ? "s" : ""} revue${done > 1 ? "s" : ""}. C'est tout pour aujourd'hui.` : "Rien à réviser pour l'instant."}
+            </p>
+            <p>Crée des flashcards depuis une page : menu IA › Flashcards de la page.</p>
+            <button className="sx-btn primary" onClick={onDone}>
+              Retour aux notes
+            </button>
+          </div>
         </div>
+      </div>
+    );
+
+  const total = done + queue.length;
+
+  return (
+    <div className="sx-screen sx rv">
+      <div className="rv-page">
+        <header className="rv-top">
+          <h1 className="sx-title">Révision</h1>
+          <span className="sx-gap" />
+          <span className="rv-count" aria-label={`${queue.length} restante${queue.length > 1 ? "s" : ""}, ${done} faite${done > 1 ? "s" : ""}`}>
+            <b>{done}</b> / {total}
+          </span>
+        </header>
+        <div className="rv-progress" aria-hidden>
+          <div style={{ transform: `scaleX(${total ? done / total : 0})` }} />
+        </div>
+
+        <div className={`rv-stage${queue.length > 1 ? " stacked" : ""}`}>
+          <article key={`${card.id}:${done}`} className={`rv-card${revealed ? " revealed" : ""}`}>
+            {card.pageTitle && (
+              <button className="rv-source" onClick={() => card.pageId && onOpenPage(card.pageId)}>
+                {card.pageIcon ? <span>{card.pageIcon}</span> : <FileText size={12} />}
+                <span className="ellipsis">{card.pageTitle}</span>
+              </button>
+            )}
+            <div className="rv-front">
+              <MiniMarkdown text={card.front} />
+            </div>
+            {revealed ? (
+              <div className="rv-back">
+                <MiniMarkdown text={card.back} />
+              </div>
+            ) : (
+              <button className="rv-reveal" onClick={() => setRevealed(true)}>
+                Voir la réponse <kbd>espace</kbd>
+              </button>
+            )}
+          </article>
+        </div>
+
         {revealed ? (
-          <div className="flashcard-back">
-            <MiniMarkdown text={card.back} />
+          <div className="rv-grades" role="group" aria-label="Comment ça s'est passé ?">
+            {GRADES.map((g, i) => (
+              <button key={g.grade} className={`rv-grade rv-${g.grade}`} style={{ animationDelay: `${i * 35}ms` }} onClick={() => grade(g.grade)}>
+                <span className="rv-grade-label">
+                  <i />
+                  {g.label}
+                </span>
+                <small>
+                  {formatDelay(schedule(card, g.grade).delay)} <kbd>{g.key}</kbd>
+                </small>
+              </button>
+            ))}
           </div>
         ) : (
-          <button className="flashcard-reveal" onClick={() => setRevealed(true)}>
-            Voir la réponse <kbd>espace</kbd>
-          </button>
+          <p className="rv-hint">Essaie de répondre de tête, puis retourne la carte.</p>
         )}
+        <button className="rv-delete" onClick={remove}>
+          <Trash2 size={12} /> Supprimer cette carte
+        </button>
       </div>
-      {revealed && (
-        <div className="grades">
-          {GRADES.map((g) => (
-            <button key={g.grade} className={`grade grade-${g.grade}`} onClick={() => grade(g.grade)}>
-              <span>{g.label}</span>
-              <small>
-                {formatDelay(schedule(card, g.grade).delay)} · <kbd>{g.key}</kbd>
-              </small>
-            </button>
-          ))}
-        </div>
-      )}
-      <button className="review-delete" onClick={remove}>
-        Supprimer cette carte
-      </button>
     </div>
   );
 }

@@ -88,6 +88,14 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
         case "showPDF", "showPreview":
             app.showPreview(id: string("id"), path: string("path"), rect: params["rect"] as? [String: Double] ?? [:])
             result = true
+        case "pdfTool":
+            app.pdfTool(string("tool") ?? "none", color: string("color") ?? "yellow")
+            result = true
+        case "pdfAddNote":
+            app.pdfAddNote(string("text") ?? "")
+            result = true
+        case "pdfMarks":
+            result = app.pdfMarks(id: string("id") ?? "")
         case "hidePDF":
             app.hidePDF()
             result = true

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { BlockNoteEditor } from "@blocknote/core";
-import { ArchiveRestore, FolderOpen, History, RotateCcw, Save, Trash2, X } from "lucide-react";
+import "./screens-base.css";
+import "./screens-safety.css";
+import { ArchiveRestore, Check, FileText, FolderOpen, History, RotateCcw, Save, Trash2, X } from "lucide-react";
 import { call, type PageMeta } from "./bridge";
 import { MiniMarkdown } from "./AIJobs";
 import { schema } from "./schema";
@@ -71,36 +73,58 @@ export function PageHistory({ page, onRestored, onClose }: { page: PageMeta; onR
     onRestored();
   };
 
+  const current = versions?.find((v) => v.id === selected);
+
   return (
-    <div className="overlay" onMouseDown={onClose}>
-      <div className="history" onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label="Historique de la page">
-        <div className="history-list">
-          <div className="history-head">
-            <History size={15} /> Historique
+    <div className="overlay sx-overlay sx" onMouseDown={onClose}>
+      <div className="sx-dialog hs" onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label="Historique de la page">
+        <div className="hs-list">
+          <div className="hs-list-head">
+            <History size={14} /> Historique
+            {versions && versions.length > 0 && <span className="hs-list-count">{versions.length}</span>}
           </div>
-          {versions === null && <div className="muted history-empty">Chargement…</div>}
-          {versions?.length === 0 && (
-            <div className="muted history-empty">Pas encore de version enregistrée : une copie est prise toutes les 10 minutes d'écriture et avant chaque modification par l'IA.</div>
-          )}
-          {versions?.map((v) => (
-            <button key={v.id} className={`history-item${v.id === selected ? " on" : ""}`} onClick={() => setSelected(v.id)}>
-              <span>{when(v.createdAt)}</span>
-              <small>{Math.max(1, Math.round(v.size / 1000))} Ko</small>
-            </button>
-          ))}
+          <div className="hs-list-scroll">
+            {versions === null && <div className="hs-empty">Chargement…</div>}
+            {versions?.length === 0 && (
+              <div className="hs-empty">Pas encore de version enregistrée : une copie est prise toutes les 10 minutes d'écriture et avant chaque modification par l'IA.</div>
+            )}
+            {versions?.map((v, i) => (
+              <button
+                key={v.id}
+                className={`hs-item${v.id === selected ? " on" : ""}`}
+                style={{ animationDelay: `${Math.min(i, 12) * 18}ms` }}
+                onClick={() => setSelected(v.id)}
+              >
+                <span className="ellipsis">{when(v.createdAt)}</span>
+                <small>{Math.max(1, Math.round(v.size / 1000))} Ko</small>
+              </button>
+            ))}
+          </div>
         </div>
-        <div className="history-preview">
-          <div className="history-preview-head">
-            <span className="ellipsis">{content?.title || page.title || "Sans titre"}</span>
-            <button className="icon-button" onClick={onClose} aria-label="Fermer">
+        <div className="hs-preview">
+          <div className="sx-dialog-head hs-preview-head">
+            <h2 className="sx-dialog-title">
+              <span className="ellipsis">{content?.title || page.title || "Sans titre"}</span>
+              {current && <small>Version du {when(current.createdAt)}</small>}
+            </h2>
+            <button className="sx-icon" onClick={onClose} aria-label="Fermer">
               <X size={16} />
             </button>
           </div>
-          <div className="history-body">{markdown ? <MiniMarkdown text={markdown} /> : <div className="muted">Choisis une version à gauche.</div>}</div>
-          <div className="rename-actions">
-            <button onClick={onClose}>Fermer</button>
-            <button className="primary" disabled={!content || busy} onClick={() => void restore()}>
-              <RotateCcw size={15} /> Restaurer cette version
+          <div className="hs-body" key={selected ?? "none"}>
+            {markdown ? <MiniMarkdown text={markdown} /> : <div className="hs-placeholder">{versions?.length === 0 ? "Rien à afficher pour l'instant." : "Choisis une version à gauche."}</div>}
+          </div>
+          <div className="sx-dialog-foot">
+            <span className="hs-tip">
+              <kbd>↑</kbd>
+              <kbd>↓</kbd> pour parcourir
+            </span>
+            <span className="sx-gap" />
+            <button className="sx-btn" onClick={onClose}>
+              Fermer
+            </button>
+            <button className="sx-btn primary" disabled={!content || busy} onClick={() => void restore()}>
+              {busy ? <span className="sx-spin" /> : <RotateCcw size={14} />} Restaurer cette version
             </button>
           </div>
         </div>
@@ -118,55 +142,73 @@ export function Trash({ onRestored, onOpenPage }: { onRestored(): void; onOpenPa
     void load();
   }, []);
 
+  const [restoring, setRestoring] = useState<string | null>(null);
+
   return (
-    <div className="view">
-      <div className="view-head">
-        <h1 className="view-title">Corbeille</h1>
-      </div>
-      <p className="view-sub">
-        Rien n'est jamais effacé du disque : une page supprimée reste ici, avec ses sous-pages et ses fichiers, jusqu'à ce que tu la restaures. Une
-        copie complète de tes notes est aussi faite chaque jour (les 21 derniers jours sont gardés).
-      </p>
-      <div className="trash-actions">
-        <button
-          className="small-button"
-          onClick={async () => {
-            const path = await call<string | null>("backupNow");
-            setMessage(path ? "Sauvegarde faite." : "Sauvegarde impossible.");
-          }}
-        >
-          <Save size={14} /> Sauvegarder maintenant
-        </button>
-        <button className="small-button" onClick={() => call("revealBackups")}>
-          <FolderOpen size={14} /> Voir les sauvegardes
-        </button>
-        {message && <span className="muted">{message}</span>}
-      </div>
-      {pages?.length === 0 && (
-        <div className="view-empty">
-          <Trash2 size={30} strokeWidth={1.4} />
-          <p>La corbeille est vide.</p>
+    <div className="sx-screen sx bin">
+      <div className="sx-page">
+        <header className="sx-head">
+          <h1 className="sx-title">Corbeille</h1>
+          {pages && pages.length > 0 && <span className="sx-count">{pages.length} page{pages.length > 1 ? "s" : ""}</span>}
+        </header>
+        <p className="sx-sub">
+          Rien n'est jamais effacé du disque : une page supprimée reste ici, avec ses sous-pages et ses fichiers, jusqu'à ce que tu la restaures. Une
+          copie complète de tes notes est aussi faite chaque jour (les 21 derniers jours sont gardés).
+        </p>
+        <div className="bin-actions">
+          <button
+            className="sx-btn"
+            onClick={async () => {
+              const path = await call<string | null>("backupNow");
+              setMessage(path ? "Sauvegarde faite." : "Sauvegarde impossible.");
+            }}
+          >
+            <Save size={14} /> Sauvegarder maintenant
+          </button>
+          <button className="sx-btn" onClick={() => call("revealBackups")}>
+            <FolderOpen size={14} /> Voir les sauvegardes
+          </button>
+          {message && (
+            <span className="bin-message" key={message}>
+              {message === "Sauvegarde faite." && <Check size={13} />}
+              {message}
+            </span>
+          )}
         </div>
-      )}
-      <div className="trash-list">
-        {pages?.map((page) => (
-          <div key={page.id} className="trash-row">
-            <span className="trash-icon">{page.icon || "📄"}</span>
-            <span className="trash-title ellipsis">{page.title || "Sans titre"}</span>
-            <span className="muted trash-date">supprimée {when(page.deletedAt)}</span>
-            <button
-              className="small-button"
-              onClick={async () => {
-                await call("restorePage", { id: page.id });
-                await load();
-                onRestored();
-                onOpenPage(page.id);
-              }}
-            >
-              <ArchiveRestore size={14} /> Restaurer
-            </button>
+        {pages?.length === 0 && (
+          <div className="sx-empty">
+            <span className="sx-empty-icon">
+              <Trash2 size={20} strokeWidth={1.6} />
+            </span>
+            <p className="sx-empty-title">La corbeille est vide.</p>
+            <p>Les pages que tu supprimes atterrissent ici, prêtes à être restaurées.</p>
           </div>
-        ))}
+        )}
+        {pages && pages.length > 0 && (
+          <div className="bin-list">
+            {pages.map((page, i) => (
+              <div key={page.id} className={`bin-row${restoring === page.id ? " leaving" : ""}`} style={{ animationDelay: `${Math.min(i, 12) * 22}ms` }}>
+                <span className="bin-icon">{page.icon || <FileText size={15} />}</span>
+                <span className="bin-title ellipsis">{page.title || "Sans titre"}</span>
+                <span className="bin-date">supprimée {when(page.deletedAt)}</span>
+                <button
+                  className="sx-btn small bin-restore"
+                  disabled={restoring !== null}
+                  onClick={async () => {
+                    setRestoring(page.id);
+                    await call("restorePage", { id: page.id });
+                    await load();
+                    setRestoring(null);
+                    onRestored();
+                    onOpenPage(page.id);
+                  }}
+                >
+                  <ArchiveRestore size={13} /> Restaurer
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
