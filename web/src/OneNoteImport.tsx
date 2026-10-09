@@ -207,13 +207,13 @@ export function OneNoteImport({ pages, onClose, onDone }: { pages: PageMeta[]; o
                 <button className="on-link" onClick={() => call("openURL", { url: GRAPH_EXPLORER })}>
                   Graph Explorer <ExternalLink size={12} />
                 </button>{" "}
-                et connecte-toi avec le compte Microsoft de ton OneNote.
+                (l'outil officiel de Microsoft), clique sur <b>Sign in</b> en haut à droite et connecte-toi avec le compte de ton OneNote.
               </li>
               <li>
-                Ouvre l'onglet <b>Modifier les autorisations</b> (ou <i>Consent to permissions</i> dans le menu de ton profil), cherche <code>Notes.Read</code> et clique sur <b>Consentir</b>.
+                Sous la barre de requête, onglet <b>Modify permissions</b> : trouve <code>Notes.Read</code>, clique sur <b>Consent</b> et accepte.
               </li>
               <li>
-                Onglet <b>Jeton d'accès</b> (Access token) : copie-le et colle-le ici. Il reste en mémoire le temps de l'import, jamais enregistré.
+                Onglet <b>Access token</b> : copie le jeton et colle-le ici. Il ne sert que pendant l'import et n'est jamais enregistré.
               </li>
             </ol>
             <label className="on-token">
