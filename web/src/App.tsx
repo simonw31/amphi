@@ -43,9 +43,14 @@ import { Explorer, type Item } from "./Explorer";
 import { FileView } from "./FileView";
 import { FileGlyph } from "./icons";
 import { EmojiPicker } from "./EmojiPicker";
+import { Home } from "./Home";
+import { QuickSearch } from "./QuickSearch";
+import { applySettings, DEFAULT_SETTINGS, loadSettings, Settings, type UiSettings } from "./Settings";
+import { exportPage, type ExportFormat } from "./exporter";
 
 type UiState = { currentId: string | null; expanded: string[]; sidebar: boolean };
-type View = "page" | "tasks" | "review" | "file";
+type View = "page" | "tasks" | "review" | "file" | "home";
+type Side = { kind: "file"; file: FileMeta } | { kind: "page"; page: Page };
 type Toast = { message: string; action?: { label: string; run(): void } };
 type Task = PageTask | "notes";
 
@@ -173,7 +178,19 @@ export function App() {
   const [current, setCurrent] = useState<Page | null>(null);
   const [files, setFiles] = useState<FileMeta[]>([]);
   const [openFile, setOpenFile] = useState<FileMeta | null>(null);
-  const [side, setSide] = useState<FileMeta | null>(null);
+  const [side, setSide] = useState<Side | null>(null);
+  const [sideWidth, setSideWidth] = useState(() => {
+    try {
+      return Number(localStorage.getItem("amphi-side-width")) || 50;
+    } catch {
+      return 50;
+    }
+  });
+  const [paletteMode, setPaletteMode] = useState<"open" | "side">("open");
+  const [quickSearch, setQuickSearch] = useState<{ initial?: string } | null>(null);
+  const [settings, setSettings] = useState<UiSettings>(DEFAULT_SETTINGS);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const sideEditorRef = useRef<EditorHandle>(null);
   const [view, setView] = useState<View>("page");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [sidebar, setSidebar] = useState(true);
@@ -529,6 +546,9 @@ export function App() {
     if (booted.current) return;
     booted.current = true;
     (async () => {
+      const loaded = await loadSettings();
+      setSettings(loaded);
+      applySettings(loaded);
       let list = await refresh();
       if (list.length === 0) {
         await call("createPage", { title: "Bienvenue dans Amphi", icon: "👋", content: JSON.stringify(welcomeBlocks) });
@@ -551,6 +571,7 @@ export function App() {
       const status = await call<AgentStatus>("agentStatus");
       if (status?.claude) setAgentStatus(status);
       await refreshCounts();
+      if (loaded.openHome) setView("home");
       setReady(true);
     })();
   }, [refresh, open, refreshCounts]);
@@ -562,7 +583,7 @@ export function App() {
   }, [ready, current?.id, expanded, sidebar]);
 
   useEffect(() => {
-    if (view === "page") void refreshCounts();
+    if (view === "page" || view === "home") void refreshCounts();
   }, [view, refreshCounts]);
 
   const pageJobs = jobs.filter((j) => j.kind === "page");
@@ -579,6 +600,47 @@ export function App() {
   }, [quizzes, flash]);
 
   const isFolderView = current?.view === "folder";
+
+  const openSide = useCallback(async (target: { pageId?: string; fileId?: string }) => {
+    if (target.fileId) {
+      const file = await call<FileMeta | null>("getFile", { id: target.fileId });
+      if (file) setSide({ kind: "file", file });
+      return;
+    }
+    if (!target.pageId) return;
+    if (target.pageId === currentRef.current?.id) return flash("Cette page est déjà ouverte à gauche.");
+    await sideEditorRef.current?.flush();
+    const page = await call<Page | null>("getPage", { id: target.pageId });
+    if (page) setSide({ kind: "page", page });
+  }, [flash]);
+
+  const doExport = useCallback(
+    async (format: ExportFormat) => {
+      const editor = editorRef.current;
+      if (!editor || view !== "page") return flash("Ouvre une page en mode document pour l'exporter.");
+      await editor.flush();
+      flash(format === "pdf" ? "Préparation du PDF…" : "Préparation de l'export…");
+      const message = await exportPage(format, editor.element(), editor.title(), editor.markdown());
+      if (message) flash(message);
+    },
+    [flash, view],
+  );
+
+  const rework = useCallback(
+    (kind: "fix" | "format") => {
+      const editor = editorRef.current;
+      if (!editor) return flash("Ouvre une page en mode document.");
+      const count = editor.rework(kind);
+      flash(count ? `${kind === "fix" ? "Correction" : "Mise en forme"} confiée à ${ENGINE_LABEL[currentEngine()]} (${count} morceau${count > 1 ? "x" : ""}) — ⇧⌘↵ pour tout accepter` : "Rien à traiter sur cette page.");
+    },
+    [flash],
+  );
+
+  /** Page racine du cours : la page parente (ses sous-pages partagent le vocabulaire), sinon la page elle-même. */
+  const courseRootId = useMemo(() => {
+    const page = pages.find((p) => p.id === current?.id);
+    return page?.parentId ?? page?.id;
+  }, [pages, current?.id]);
 
   const commands = useMemo<Record<string, () => void>>(
     () => ({
@@ -615,8 +677,24 @@ export function App() {
       review: () => setView((v) => (v === "review" ? "page" : "review")),
       tasks: () => setView((v) => (v === "tasks" ? "page" : "tasks")),
       openQuiz: openLatestQuiz,
+      quickSearch: () => setQuickSearch({}),
+      newTask: () => setView("tasks"),
+      openSide: () => {
+        setPaletteMode("side");
+        setPalette(true);
+      },
+      closeSide: () => setSide(null),
+      home: () => setView((v) => (v === "home" ? "page" : "home")),
+      settings: () => setSettingsOpen(true),
+      fixPage: () => rework("fix"),
+      formatPage: () => rework("format"),
+      exportPdf: () => void doExport("pdf"),
+      exportDocx: () => void doExport("docx"),
+      exportOneDrive: () => void doExport("onedrive"),
+      exportGoogle: () => void doExport("google"),
+      exportMd: () => void doExport("md"),
     }),
-    [create, importFiles, remove, setPageView, goBack, goForward, runPageTask, slidesToNotes, openLatestQuiz, flash],
+    [create, importFiles, remove, setPageView, goBack, goForward, runPageTask, slidesToNotes, openLatestQuiz, flash, rework, doExport],
   );
 
   // Événements envoyés par l'app Mac (menus, photo reçue, état des agents).
@@ -645,9 +723,9 @@ export function App() {
       if (!e.metaKey) return;
       const key = e.key.toLowerCase();
       const map: Record<string, string> = e.shiftKey
-        ? { n: "newSubpage", f: "focusMode", j: "aiCustom", r: "review", t: "tasks", e: "transcribe", d: "toggleView", i: "importFiles" }
+        ? { n: "newSubpage", f: "focusMode", j: "aiCustom", r: "review", t: "tasks", e: "transcribe", d: "toggleView", i: "importFiles", " ": "quickSearch", h: "home" }
         : e.altKey
-          ? { n: "newFolder", e: "transcribeRaw" }
+          ? { n: "newFolder", e: "transcribeRaw", o: "openSide", w: "closeSide", t: "newTask", k: "fixPage", f: "formatPage" }
           : { n: "newPage", k: "palette", p: "palette", "[": "back", "]": "forward", j: "aiBlock" };
       if (e.shiftKey && key === "p") {
         e.preventDefault();
@@ -696,6 +774,19 @@ export function App() {
   const currentMeta = pages.find((p) => p.id === current?.id) ?? current;
 
   const actions: PaletteAction[] = [
+    { id: "quick", label: "Recherche rapide (web et notes)", hint: "⇧⌘Espace", run: commands.quickSearch },
+    { id: "home", label: "Accueil", hint: "⇧⌘H", run: () => setView("home") },
+    { id: "newtask", label: "Nouvelle tâche", hint: "⌥⌘T", run: commands.newTask },
+    { id: "fix", label: "Corriger les fautes de la page (IA)", hint: "⌥⌘K", run: commands.fixPage },
+    { id: "format", label: "Mettre en forme la page (titres, tableaux, schémas…)", hint: "⌥⌘F", run: commands.formatPage },
+    { id: "side", label: "Ouvrir une page ou un PDF à côté (écran divisé)", hint: "⌥⌘O", run: commands.openSide },
+    ...(side ? [{ id: "closeside", label: "Fermer le volet de droite", hint: "⌥⌘W", run: commands.closeSide }] : []),
+    { id: "pdf", label: "Exporter en PDF", hint: "⌃⌘E", run: commands.exportPdf },
+    { id: "docx", label: "Exporter en Word (.docx)", run: commands.exportDocx },
+    { id: "onedrive", label: "Exporter en Word dans OneDrive", run: commands.exportOneDrive },
+    { id: "google", label: "Exporter vers Google Docs", run: commands.exportGoogle },
+    { id: "md", label: "Exporter en Markdown", run: commands.exportMd },
+    { id: "settings", label: "Réglages (couleur, police, prédiction…)", hint: "⌘,", run: commands.settings },
     { id: "photo", label: "Photo de la diapo (iPhone)", hint: "⇧⌘P", run: () => void requestPhoto() },
     { id: "transcribe", label: "Transcrire l'image", hint: "⇧⌘E", run: commands.transcribe },
     { id: "auto", label: `${getAutoTranscribe() ? "Désactiver" : "Activer"} la transcription auto des images collées`, run: commands.toggleAutoTranscribe },
@@ -717,11 +808,16 @@ export function App() {
     { id: "focus", label: focusMode ? "Quitter le mode amphi" : "Mode amphi", hint: "⇧⌘F", run: commands.focusMode },
     { id: "sidebar", label: "Afficher/masquer la barre latérale", hint: "⌃⌘S", run: commands.toggleSidebar },
     { id: "delete", label: "Supprimer cette page", run: commands.deletePage },
+    { id: "photoChoose", label: "Choisir l'appareil photo / scanner un document", hint: "⌥⌘P", run: () => call("requestPhoto") },
+    { id: "rawText", label: "Texte brut d'une image (instantané)", hint: "⌥⌘E", run: commands.transcribeRaw },
+    { id: "newpage2", label: "Nouvelle page à la racine", run: commands.newPage },
+    { id: "back", label: "Page précédente", hint: "⌘[", run: commands.back },
+    { id: "forward", label: "Page suivante", hint: "⌘]", run: commands.forward },
   ];
 
   const showSidebar = sidebar && !focusMode;
   const currentPageJobs = pageJobs.filter((j) => j.pageId === current?.id);
-  const covered = palette || pageMenu || Boolean(playing) || Boolean(renaming);
+  const covered = palette || pageMenu || Boolean(playing) || Boolean(renaming) || Boolean(quickSearch) || settingsOpen;
 
   const attachments =
     files.length > 0 && !isFolderView ? (
@@ -750,6 +846,8 @@ export function App() {
       onMetaChange={onMetaChange}
       onSaving={setSaving}
       onToast={flash}
+      courseRootId={courseRootId}
+      prediction={settings.prediction === "amphi"}
     />
   );
 
@@ -784,6 +882,9 @@ export function App() {
           onPhoto={() => void requestPhoto()}
           onTasks={() => setView("tasks")}
           onReview={() => setView("review")}
+          onHome={() => setView("home")}
+          onOpenSide={(id) => void openSide({ pageId: id })}
+          onSettings={() => setSettingsOpen(true)}
         />
       )}
       <main className="main">
@@ -823,7 +924,7 @@ export function App() {
                 </>
               ) : (
                 <span className="crumb">
-                  <button onClick={() => setView("page")}>{view === "tasks" ? "Tâches" : "Révision"}</button>
+                  <button onClick={() => setView("page")}>{view === "tasks" ? "Tâches" : view === "home" ? "Accueil" : "Révision"}</button>
                 </span>
               )}
             </div>
@@ -913,9 +1014,20 @@ export function App() {
             )}
           </div>
         </header>
-        <div className={`content${side && view === "page" && !isFolderView ? " split" : ""}`}>
+        <div className={`content${side ? " split" : ""}`} style={side ? ({ "--side": `${sideWidth}%` } as React.CSSProperties) : undefined}>
           <div className="scroll">
-            {view === "tasks" && <Tasks onOpenPage={(id) => void open(id)} />}
+            {view === "home" && (
+              <Home
+                pages={pages}
+                running={running}
+                onOpenPage={(id) => void open(id)}
+                onOpenTasks={() => setView("tasks")}
+                onOpenReview={() => setView("review")}
+                onQuickSearch={() => setQuickSearch({})}
+                onNewPage={() => void create(null)}
+              />
+            )}
+            {view === "tasks" && <Tasks onOpenPage={(id) => void open(id)} pages={pages} onChanged={() => void refreshCounts()} />}
             {view === "review" && <Review onDone={() => setView("page")} onOpenPage={(id) => void open(id)} />}
             {view === "file" && openFile && (
               <FileView
@@ -923,7 +1035,7 @@ export function App() {
                 covered={covered}
                 onClose={() => setView("page")}
                 onSide={() => {
-                  setSide(openFile);
+                  setSide({ kind: "file", file: openFile });
                   setView("page");
                   if (current?.view === "folder") void setPageView(current.id, "doc");
                 }}
@@ -965,10 +1077,79 @@ export function App() {
               </div>
             )}
           </div>
-          {side && view === "page" && !isFolderView && (
-            <div className="side-pane">
-              <FileView file={side} covered={covered} side onClose={() => setSide(null)} onTask={(task) => void runFileTask(side, task)} />
-            </div>
+          {side && (
+            <>
+              <div
+                className="split-divider"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  const box = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
+                  const onMove = (ev: MouseEvent) => {
+                    const pct = Math.min(75, Math.max(25, ((box.right - ev.clientX) / box.width) * 100));
+                    setSideWidth(pct);
+                  };
+                  const onUp = () => {
+                    window.removeEventListener("mousemove", onMove);
+                    window.removeEventListener("mouseup", onUp);
+                    setSideWidth((w) => {
+                      try {
+                        localStorage.setItem("amphi-side-width", String(Math.round(w)));
+                      } catch {
+                        // largeur non mémorisée
+                      }
+                      return w;
+                    });
+                  };
+                  window.addEventListener("mousemove", onMove);
+                  window.addEventListener("mouseup", onUp);
+                }}
+                onDoubleClick={() => setSideWidth(50)}
+                title="Glisser pour redimensionner, double-clic pour centrer"
+              />
+              <div className="side-pane">
+                {side.kind === "file" ? (
+                  <FileView file={side.file} covered={covered} side onClose={() => setSide(null)} onTask={(task) => void runFileTask(side.file, task)} />
+                ) : (
+                  <>
+                    <div className="file-bar">
+                      <span className="file-bar-name">
+                        <span>{side.page.icon || "📄"}</span>
+                        <span className="ellipsis">{pages.find((p) => p.id === side.page.id)?.title || side.page.title || "Sans titre"}</span>
+                      </span>
+                      <div className="file-bar-actions">
+                        <button
+                          className="icon-text"
+                          onClick={() => {
+                            const id = side.page.id;
+                            setSide(null);
+                            void open(id);
+                          }}
+                          title="Ouvrir en grand"
+                        >
+                          Ouvrir en grand
+                        </button>
+                        <button className="icon-button" onClick={() => setSide(null)} title="Fermer (⌥⌘W)">
+                          <X size={16} />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="side-scroll">
+                      <PageEditor
+                        key={`side-${side.page.id}`}
+                        ref={sideEditorRef}
+                        page={side.page}
+                        dark={dark}
+                        onMetaChange={onMetaChange}
+                        onSaving={() => undefined}
+                        onToast={flash}
+                        courseRootId={pages.find((p) => p.id === side.page.id)?.parentId ?? side.page.id}
+                        prediction={settings.prediction === "amphi"}
+                      />
+                    </div>
+                  </>
+                )}
+              </div>
+            </>
           )}
         </div>
       </main>
@@ -977,9 +1158,45 @@ export function App() {
           pages={pages}
           actions={actions}
           pathOf={pathOf}
-          onOpen={(id) => void open(id)}
+          mode={paletteMode}
+          onOpen={(id) => (paletteMode === "side" ? void openSide({ pageId: id }) : void open(id))}
+          onOpenFile={(id) => (paletteMode === "side" ? void openSide({ fileId: id }) : void showFile(id))}
+          onCreatePage={async (title) => {
+            const page = await call<Page>("createPage", { parentId: null, title });
+            await refresh();
+            if (paletteMode === "side") void openSide({ pageId: page.id });
+            else await open(page.id);
+          }}
+          onCreateTask={async (text) => {
+            const done = await call<{ pageId: string }>("addTask", { text });
+            await refreshCounts();
+            flash("Tâche ajoutée", { label: "Voir", run: () => setView("tasks") });
+            return done;
+          }}
+          onAsk={(text) => setQuickSearch({ initial: text })}
+          onClose={() => {
+            setPalette(false);
+            setPaletteMode("open");
+          }}
+        />
+      )}
+      {quickSearch && (
+        <QuickSearch
+          initial={quickSearch.initial}
+          onClose={() => setQuickSearch(null)}
+          onOpenPage={(id) => void open(id)}
           onOpenFile={(id) => void showFile(id)}
-          onClose={() => setPalette(false)}
+          onInsert={view === "page" && editorRef.current ? (md) => editorRef.current?.insertMarkdown(md) : undefined}
+        />
+      )}
+      {settingsOpen && (
+        <Settings
+          value={settings}
+          onChange={(next) => {
+            setSettings(next);
+            applySettings(next);
+          }}
+          onClose={() => setSettingsOpen(false)}
         />
       )}
       {playing && (

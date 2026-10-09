@@ -21,6 +21,8 @@ final class AgentRunner {
 
     private(set) var status = Status()
     private var environment = ProcessInfo.processInfo.environment
+    /// Environnement du shell de connexion (PATH du Terminal), pour lancer python3, Rscript…
+    var shellEnvironment: [String: String] { environment }
     private var running: [String: Process] = [:]
     private let lock = NSLock()
     private let workDirectory: URL
@@ -82,7 +84,7 @@ final class AgentRunner {
     // MARK: - Tâches
 
     /// Lance une tâche. `images` contient des URL amphi://asset/… ; le texte reconnu (OCR) est ajouté au prompt par l'appelant.
-    func run(id: String, engine: Engine, system: String, prompt: String, images: [String],
+    func run(id: String, engine: Engine, system: String, prompt: String, images: [String], web: Bool = false,
              completion: @escaping (Result<String, AgentError>) -> Void) {
         let files = images.compactMap { url -> String? in
             guard let name = URL(string: url)?.lastPathComponent else { return nil }
@@ -101,7 +103,9 @@ final class AgentRunner {
             var fullPrompt = prompt
             var arguments = ["-p", "--output-format", "text", "--no-session-persistence",
                              "--strict-mcp-config", "--system-prompt", system]
-            if files.isEmpty {
+            if web {
+                arguments += ["--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch"]
+            } else if files.isEmpty {
                 arguments += ["--tools", ""]
             } else {
                 arguments += ["--tools", "Read", "--allowedTools", "Read", "--add-dir", assetsDirectory.path]
@@ -113,7 +117,7 @@ final class AgentRunner {
             process.executableURL = URL(fileURLWithPath: path)
             let file = workDirectory.appendingPathComponent("\(id).txt")
             outputFile = file
-            var arguments = ["exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only",
+            var arguments = (web ? ["--search"] : []) + ["exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only",
                              "--color", "never", "-o", file.path]
             for image in files { arguments += ["-i", image] }
             process.arguments = arguments + ["\(system)\n\n\(prompt)"]

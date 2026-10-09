@@ -1,0 +1,119 @@
+/* Graphiques ajoutés : empilées, cascade, nuage, bulles, radar, entonnoir, treemap. */
+
+.chart-plot g {
+  transition: opacity 0.12s;
+}
+
+.chart-dim {
+  opacity: 0.45;
+}
+
+/* Remplissage sans contour : l'écart de 2 px entre segments est laissé dans la géométrie. */
+.chart-solid {
+  fill: var(--key);
+}
+
+.chart-bubble {
+  fill: var(--key);
+  fill-opacity: 0.8;
+  stroke: var(--bg);
+  stroke-width: 2px;
+}
+
+.chart-tile {
+  fill: var(--key);
+  fill-opacity: 0.28;
+}
+
+.chart-ring {
+  fill: none;
+}
+
+.chart-connector {
+  stroke: var(--border-strong);
+  stroke-width: 1px;
+}
+
+.chart-label {
+  fill: var(--text-soft);
+  font-size: 11.5px;
+}
+
+.chart-axis-title {
+  fill: var(--text-soft);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.chart-value {
+  fill: var(--text-faint);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-value-strong {
+  fill: var(--text);
+  font-weight: 600;
+}
+
+.chart-tile-label {
+  fill: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.chart-tile-value {
+  fill: var(--text-soft);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-tip .slot-0 {
+  visibility: hidden;
+}
+
+/* Éditeur du bloc : choix du type, format attendu, exemple. */
+.chart-editor select {
+  align-self: flex-start;
+  min-width: 220px;
+  height: 30px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  padding: 0 8px;
+  font-size: 13.5px;
+  outline: 0;
+}
+
+.chart-editor select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.chart-hint {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: -4px;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.chart-hint span {
+  flex: 1;
+}
+
+.chart-hint button {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--text-soft);
+  background: var(--hover);
+}
+
+.chart-hint button:hover {
+  background: var(--active);
+  color: var(--text);
+}

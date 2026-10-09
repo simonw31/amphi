@@ -129,7 +129,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             if !ocr.isEmpty { prompt += "\n\nTexte lu automatiquement sur l'image (OCR, peut contenir des erreurs) :\n\(ocr)" }
             let attach = params["attachImages"] as? Bool ?? true
             app.agents?.run(id: id, engine: engine, system: string("system") ?? "", prompt: prompt,
-                            images: attach ? images : []) { [weak app] outcome in
+                            images: attach ? images : [], web: params["web"] as? Bool ?? false) { [weak app] outcome in
                 switch outcome {
                 case .success(let text):
                     app?.emit(["type": "agentDone", "id": id, "ok": true, "text": text])
@@ -165,6 +165,37 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             result = true
         case "cardStats":
             result = store.cardStats()
+        case "runCode":
+            app.runCode(language: string("language") ?? "python", code: string("code") ?? "") { output in
+                replyHandler(Self.json(output), nil)
+            }
+            return
+        case "exportDocument":
+            app.exportDocument(format: string("format") ?? "pdf", title: string("title") ?? "", html: string("html") ?? "",
+                               markdown: string("markdown") ?? "", destination: string("destination") ?? "ask") { path in
+                replyHandler(Self.json(path ?? NSNull()), nil)
+            }
+            return
+        case "hasOneDrive":
+            result = Exporter.oneDrive != nil
+        case "copyRichHTML":
+            app.copyRichHTML(html: string("html") ?? "", plain: string("plain") ?? "")
+            result = true
+        case "openURL":
+            if let url = URL(string: string("url") ?? ""), ["http", "https"].contains(url.scheme ?? "") { NSWorkspace.shared.open(url) }
+            result = true
+        case "setInlinePredictions":
+            UserDefaults.standard.set(string("mode"), forKey: "pref.prediction")
+            result = true
+        case "corpus":
+            result = store.corpus(rootId: string("rootId"))
+        case "addTask":
+            result = store.addTask(pageId: string("pageId"), text: string("text") ?? "")
+        case "getPref":
+            result = UserDefaults.standard.string(forKey: "pref." + (string("key") ?? "")) ?? NSNull()
+        case "setPref":
+            UserDefaults.standard.set(string("value"), forKey: "pref." + (string("key") ?? ""))
+            result = true
         case "allTasks":
             result = store.allTasks()
         case "setTaskChecked":

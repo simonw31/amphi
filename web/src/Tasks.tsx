@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
-import { call } from "./bridge";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CalendarDays, Plus } from "lucide-react";
+import { call, type PageMeta } from "./bridge";
 
 type Task = {
   pageId: string;
@@ -58,13 +59,31 @@ function group(date: Date | null, today: Date) {
 
 const ORDER = ["En retard", "Aujourd'hui", "Demain", "Cette semaine", "Plus tard", "Sans date"];
 
-export function Tasks({ onOpenPage }: { onOpenPage(id: string): void }) {
+export function Tasks({ onOpenPage, pages = [], onChanged }: { onOpenPage(id: string): void; pages?: PageMeta[]; onChanged?(): void }) {
   const [tasks, setTasks] = useState<Task[] | null>(null);
   const [showDone, setShowDone] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [date, setDate] = useState("");
+  const [target, setTarget] = useState("");
+  const input = useRef<HTMLInputElement>(null);
 
+  const reload = () => call<Task[]>("allTasks").then(setTasks);
   useEffect(() => {
-    call<Task[]>("allTasks").then(setTasks);
+    void reload();
+    input.current?.focus();
   }, []);
+
+  const add = async () => {
+    const text = draft.trim();
+    if (!text) return;
+    const [y, m, d] = date.split("-");
+    const full = date && !dueDate(text) ? `${text} — ${d}/${m}${y !== String(new Date().getFullYear()) ? `/${y}` : ""}` : text;
+    await call("addTask", { text: full, pageId: target || undefined });
+    setDraft("");
+    setDate("");
+    await reload();
+    onChanged?.();
+  };
 
   const groups = useMemo(() => {
     const today = new Date();
@@ -95,10 +114,38 @@ export function Tasks({ onOpenPage }: { onOpenPage(id: string): void }) {
         </label>
       </div>
       <p className="view-sub">
-        Toutes les cases à cocher de tes pages ({open} à faire). Écris une date dans la tâche pour la planifier : « 12/10 »,
-        « demain », « vendredi », « le 3 novembre ».
+        Toutes les cases à cocher de tes pages ({open} à faire). Une date dans le texte planifie la tâche : « 12/10 », « demain »,
+        « vendredi », « le 3 novembre ». Dans une page, tape « [] » pour créer une case à cocher.
       </p>
-      {tasks && groups.length === 0 && <div className="view-empty">Aucune tâche. Tape « [] » dans une page pour en créer une.</div>}
+      <form
+        className="task-new"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void add();
+        }}
+      >
+        <Plus size={16} />
+        <input ref={input} value={draft} placeholder="Nouvelle tâche… (ex. Rendre le dossier de stratégie vendredi)" onChange={(e) => setDraft(e.target.value)} />
+        <label className="task-date-input" title="Échéance">
+          <CalendarDays size={15} />
+          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+        </label>
+        <select value={target} onChange={(e) => setTarget(e.target.value)} title="Page où ranger la tâche">
+          <option value="">📥 Tâches</option>
+          {pages
+            .filter((p) => p.title && p.title !== "Tâches")
+            .map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.icon ? `${p.icon} ` : ""}
+                {p.title}
+              </option>
+            ))}
+        </select>
+        <button type="submit" className="primary" disabled={!draft.trim()}>
+          Ajouter
+        </button>
+      </form>
+      {tasks && groups.length === 0 && <div className="view-empty">Aucune tâche pour l'instant.</div>}
       {groups.map((g) => (
         <section key={g.name} className={`task-group${g.name === "En retard" ? " late" : ""}`}>
           <h2>

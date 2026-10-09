@@ -19,16 +19,37 @@ import { BlockNoteView } from "@blocknote/mantine";
 import { filterSuggestionItems } from "@blocknote/core";
 import { SideMenuExtension } from "@blocknote/core/extensions";
 import { fr } from "@blocknote/core/locales";
-import { BarChart3, BookOpen, Grid2x2, Lightbulb, ScanText, Sparkles, TableProperties, Type } from "lucide-react";
+import { syntaxHighlighter } from "@blocknote/code-block";
+import {
+  BarChart3,
+  BookOpen,
+  Braces,
+  Copy,
+  Grid2x2,
+  Lightbulb,
+  Network,
+  Pencil,
+  Play,
+  ScanText,
+  Sigma,
+  Sparkles,
+  TableProperties,
+  Type,
+} from "lucide-react";
 import { call, type Page } from "./bridge";
 import { EmojiPicker } from "./EmojiPicker";
 import { AIMenu, type AIMenuTarget } from "./AIMenu";
 import { AIJobsLayer } from "./AIJobs";
-import { schema } from "./blocks";
+import { schema } from "./schema";
+import { enrichBlocks } from "./richMarkdown";
+import { useGhost } from "./Ghost";
+import { CodeRunner, blockMenuItems, normalizeLanguage, type RunResult } from "./BlockTools";
+import { ContextMenu, type MenuItem } from "./ContextMenu";
 import {
   BLOCK_ACTIONS,
   blockPrompt,
   CHART_ACTION,
+  CODE_ACTIONS,
   cleanMarkdown,
   currentEngine,
   getAutoTranscribe,
@@ -37,6 +58,8 @@ import {
   removeJob,
   SLIDE_ACTION,
   startJob,
+  structuredPrompt,
+  FORMAT_ACTION,
   TRANSCRIBE_ACTION,
   useJobs,
   type AIAction,
@@ -52,6 +75,14 @@ export type EditorHandle = {
   slidesToNotes(): number;
   transcribe(raw?: boolean): boolean;
   blockToChart(): void;
+  /** Corrige (fix) ou met en forme (format) la sélection, sinon toute la page, par morceaux. */
+  rework(kind: "fix" | "format"): number;
+  acceptAll(): number;
+  /** HTML rendu de la page, pour l'export. */
+  element(): HTMLElement | null;
+  title(): string;
+  /** Insère du Markdown enrichi sous le curseur (réponse de la recherche rapide…). */
+  insertMarkdown(markdown: string): void;
 };
 
 type Props = {
@@ -61,6 +92,9 @@ type Props = {
   onMetaChange(id: string, title: string, icon: string): void;
   onSaving(state: "saving" | "saved"): void;
   onToast(message: string): void;
+  /** Page racine du cours, pour la prédiction du mot suivant. */
+  courseRootId?: string;
+  prediction?: boolean;
 };
 
 /** Texte brut d'un document BlockNote, pour la recherche. */
@@ -223,13 +257,17 @@ function ImageActions({
   );
 }
 
-export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor({ page, dark, header, onMetaChange, onSaving, onToast }, ref) {
+export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
+  { page, dark, header, onMetaChange, onSaving, onToast, courseRootId, prediction = true },
+  ref,
+) {
   const [title, setTitle] = useState(page.title);
   const [icon, setIcon] = useState(page.icon);
   const [picking, setPicking] = useState(false);
   const [aiTarget, setAiTarget] = useState<AIMenuTarget | null>(null);
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const [recentImage, setRecentImage] = useState<string | null>(null);
+  const [blockMenu, setBlockMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const titleRef = useRef<HTMLTextAreaElement>(null);
   const latest = useRef({ title: page.title, icon: page.icon });
   const timer = useRef<number | undefined>(undefined);
@@ -238,6 +276,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor({ 
   const editor = useCreateBlockNote(
     {
       schema,
+      extensions: [syntaxHighlighter],
       initialContent: parseContent(page.content) as any,
       dictionary: fr,
       tables: { splitCells: true, cellBackgroundColor: true, cellTextColor: true, headers: true },
@@ -333,6 +372,24 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor({ 
   const runAI = (blockIds: string[], action: AIAction, custom: string) => {
     const blocks = blockIds.map((id) => editor.getBlock(id)).filter(Boolean) as any[];
     if (!blocks.length) return;
+    // Graphique, schéma ou formule : l'agent modifie directement ses données.
+    const single = blocks.length === 1 ? blocks[0] : null;
+    if (single && ["chart", "diagram", "math"].includes(single.type) && (action.id === "custom" || action.id === "write")) {
+      const request = structuredPrompt(single.type, single.props, custom);
+      startJob({
+        pageId: page.id,
+        kind: "block",
+        blockIds,
+        mode: "replace",
+        action: { ...action, id: "structured" },
+        custom,
+        label: custom,
+        target: single.type,
+        engine: currentEngine(),
+        request: { ...request, images: [], attachImages: false },
+      });
+      return;
+    }
     const write = action.id === "write";
     const markdown = write ? "" : editor.blocksToMarkdownLossy(blocks);
     const context = write ? editor.blocksToMarkdownLossy(editor.document) : "";
@@ -371,6 +428,25 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor({ 
 
   const applyJob = (job: Job, how: "replace" | "insert") => {
     let parsed: any[];
+    if (job.action.id === "structured") {
+      const block = editor.getBlock(job.blockIds[0]) as any;
+      if (block) {
+        const text = cleanMarkdown(job.result ?? "").replace(/^```\w*\n?|```$/g, "").trim();
+        try {
+          if (job.target === "chart") {
+            const spec = parseJsonReply<Record<string, string>>(text);
+            editor.updateBlock(block, { props: { kind: spec.kind ?? block.props.kind, title: spec.title ?? "", unit: spec.unit ?? "", data: spec.data ?? block.props.data } } as any);
+          } else if (job.target === "diagram") {
+            editor.updateBlock(block, { props: { code: text } } as any);
+          } else {
+            editor.updateBlock(block, { props: { latex: text } } as any);
+          }
+        } catch {
+          onToast("Réponse illisible, rien n'a été changé.");
+        }
+      }
+      return removeJob(job.id);
+    }
     if (job.action.id === "chart") {
       try {
         const spec = parseJsonReply<{ kind: string; title: string; unit: string; data: string }>(job.result ?? "");
@@ -380,7 +456,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor({ 
         return removeJob(job.id);
       }
     } else {
-      parsed = editor.tryParseMarkdownToBlocks(cleanMarkdown(job.result ?? ""));
+      parsed = enrichBlocks(editor.tryParseMarkdownToBlocks(cleanMarkdown(job.result ?? "")) as any[]);
     }
     if (!parsed.length) return removeJob(job.id);
     const existing = job.blockIds.map((id) => editor.getBlock(id)).filter(Boolean) as any[];
@@ -400,6 +476,92 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor({ 
     if (job) applyJob(job, job.mode);
     return Boolean(job);
   };
+
+  /** Découpe la sélection (ou la page) en morceaux de blocs de texte, confiés chacun à un agent. */
+  const TEXT_TYPES = new Set(["paragraph", "heading", "bulletListItem", "numberedListItem", "checkListItem", "quote", "toggleListItem"]);
+  const rework = (kind: "fix" | "format") => {
+    const selected = editor.getSelection()?.blocks;
+    const source: any[] = selected?.length ? selected : editor.document;
+    const chunks: string[][] = [];
+    let current: string[] = [];
+    let size = 0;
+    const flush = () => {
+      if (current.length) chunks.push(current);
+      current = [];
+      size = 0;
+    };
+    for (const block of source) {
+      const text = blocksToText([block]);
+      if (!TEXT_TYPES.has(block.type)) {
+        flush();
+        continue;
+      }
+      if (!text.trim() && !current.length) continue;
+      current.push(block.id);
+      size += text.length;
+      if (current.length >= 25 || size > 3500) flush();
+    }
+    flush();
+    const action = kind === "fix" ? BLOCK_ACTIONS.find((a) => a.id === "fix")! : FORMAT_ACTION;
+    chunks.forEach((ids) => runAI(ids, action, ""));
+    return chunks.length;
+  };
+
+  const acceptAll = () => {
+    const done = getJobs().filter((j) => j.kind === "block" && j.pageId === page.id && j.status === "done");
+    done.forEach((job) => applyJob(job, job.mode));
+    return done.length;
+  };
+
+  const insertRunOutput = async (blockId: string, result: RunResult) => {
+    const block = editor.getBlock(blockId);
+    if (!block) return;
+    const blocks: any[] = [];
+    const text = [result.stdout.trim(), result.stderr.trim()].filter(Boolean).join("\n");
+    if (text) blocks.push({ type: "codeBlock", props: { language: "text" }, content: text });
+    for (const src of result.images) {
+      const url = await call<string>("uploadImage", { pageId: page.id, data: src.split(",")[1] });
+      blocks.push({ type: "image", props: { url } });
+    }
+    if (blocks.length) editor.insertBlocks(blocks, block, "after");
+  };
+
+  // Clic droit sur un bloc spécial : menu avec l'IA. Le texte garde le menu de macOS (suggestions d'orthographe).
+  const onContextMenu = (e: React.MouseEvent) => {
+    const outer = (e.target as Element).closest?.(".bn-block-outer");
+    const content = outer?.querySelector(":scope > .bn-block > .bn-block-content");
+    const type = content?.getAttribute("data-content-type") ?? "";
+    if (!outer || !["chart", "diagram", "math", "image", "codeBlock"].includes(type)) return;
+    e.preventDefault();
+    const id = outer.getAttribute("data-id")!;
+    const block = editor.getBlock(id) as any;
+    const ask = () => openAI({ blockIds: [id], customOnly: ["chart", "diagram", "math"].includes(type) });
+    const extra =
+      type === "image"
+        ? [
+            { label: "Transcrire le texte", icon: <ScanText size={15} />, run: () => transcribe(id) },
+            { label: "Texte brut (instantané)", icon: <Type size={15} />, run: () => void transcribeRaw(id) },
+          ]
+        : type === "codeBlock"
+          ? [
+              ...(["python", "r"].includes(normalizeLanguage(block?.props?.language ?? ""))
+                ? [{ label: "Exécuter", icon: <Play size={15} />, run: () => window.dispatchEvent(new CustomEvent("amphi-run-code", { detail: id })) }]
+                : []),
+              ...CODE_ACTIONS.map((a) => ({ label: a.label, icon: <Braces size={15} />, run: () => runAI([id], a, "") })),
+              { label: "Copier le code", icon: <Copy size={15} />, run: () => navigator.clipboard?.writeText(blocksToText([block])) },
+            ]
+          : [{ label: "Modifier à la main", icon: <Pencil size={15} />, run: () => (outer.querySelector(".block-edit, .chart-edit") as HTMLElement | null)?.click() }];
+    setBlockMenu({
+      x: e.clientX,
+      y: e.clientY,
+      items: blockMenuItems(type, { ask, remove: () => block && editor.removeBlocks([block]), extra }) as MenuItem[],
+    });
+  };
+
+  // --- Prédiction du mot suivant --------------------------------------------
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  containerRef.current = container;
+  const ghost = useGhost(courseRootId ?? page.id, prediction, (text) => editor.insertInlineContent([text] as any), () => containerRef.current);
 
   // --- Images : transcription ----------------------------------------------
 
@@ -467,6 +629,14 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor({ 
       if (raw) void transcribeRaw(id);
       else transcribe(id);
       return true;
+    },
+    rework,
+    acceptAll,
+    element: () => container?.querySelector(".bn-editor") as HTMLElement | null,
+    title: () => latest.current.title,
+    insertMarkdown: (markdown: string) => {
+      const blocks = enrichBlocks(editor.tryParseMarkdownToBlocks(markdown) as any[]);
+      if (blocks.length) insertAfterCursor(blocks);
     },
     blockToChart: () => {
       const selected = editor.getSelection()?.blocks;
@@ -542,7 +712,29 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor({ 
         formattingToolbar={false}
         sideMenu={false}
         slashMenu={false}
+        onContextMenu={onContextMenu}
         onKeyDownCapture={(e) => {
+          if (e.key === "Tab" && !e.shiftKey && ghost.visible && ghost.accept()) {
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+          }
+          if (e.key === "Escape") ghost.dismiss();
+          if (e.metaKey && e.shiftKey && e.key === "Enter") {
+            e.preventDefault();
+            e.stopPropagation();
+            acceptAll();
+            return;
+          }
+          if (e.metaKey && e.key === "Enter") {
+            const current = editor.getTextCursorPosition().block as any;
+            if (current?.type === "codeBlock") {
+              e.preventDefault();
+              e.stopPropagation();
+              window.dispatchEvent(new CustomEvent("amphi-run-code", { detail: current.id }));
+              return;
+            }
+          }
           if (e.metaKey && e.key === "Enter" && acceptLatest()) {
             e.preventDefault();
             e.stopPropagation();
@@ -599,6 +791,38 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor({ 
                   onItemClick: () => insertAfterCursor([{ type: "chart" }]),
                 },
                 {
+                  title: "Schéma",
+                  subtext: "Logigramme, carte mentale, Gantt, frise, matrice 2×2, UML…",
+                  aliases: ["schema", "diagramme", "mermaid", "mindmap", "gantt", "flowchart", "frise", "organigramme"],
+                  group: "Outils de cours",
+                  icon: <Network size={18} />,
+                  onItemClick: () => insertAfterCursor([{ type: "diagram" }]),
+                },
+                {
+                  title: "Formule",
+                  subtext: "Équation en LaTeX",
+                  aliases: ["math", "latex", "equation", "formule", "katex"],
+                  group: "Outils de cours",
+                  icon: <Sigma size={18} />,
+                  onItemClick: () => insertAfterCursor([{ type: "math" }]),
+                },
+                {
+                  title: "Code Python",
+                  subtext: "Coloré et exécutable (⌘↵)",
+                  aliases: ["python", "py", "code"],
+                  group: "Outils de cours",
+                  icon: <Braces size={18} />,
+                  onItemClick: () => insertAfterCursor([{ type: "codeBlock", props: { language: "python" } }]),
+                },
+                {
+                  title: "Code R",
+                  subtext: "Coloré et exécutable (⌘↵), graphiques inclus",
+                  aliases: ["r", "rstats", "code"],
+                  group: "Outils de cours",
+                  icon: <Braces size={18} />,
+                  onItemClick: () => insertAfterCursor([{ type: "codeBlock", props: { language: "r" } }]),
+                },
+                {
                   title: "Encadré",
                   subtext: "Idée, attention, à retenir…",
                   aliases: ["callout", "note", "info", "encadre", "remarque"],
@@ -637,8 +861,11 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor({ 
           }
         />
       </BlockNoteView>
+      <CodeRunner container={container} editor={editor} onInsertOutput={(id, result) => void insertRunOutput(id, result)} />
+      {ghost.element}
+      {blockMenu && <ContextMenu {...blockMenu} onClose={() => setBlockMenu(null)} />}
       <ImageActions container={container} recent={recentImage} onTranscribe={transcribe} onRaw={(id) => void transcribeRaw(id)} />
-      <AIJobsLayer pageId={page.id} container={container} onApply={applyJob} />
+      <AIJobsLayer pageId={page.id} container={container} onApply={applyJob} onApplyAll={() => acceptAll()} />
       {aiTarget && (
         <AIMenu
           target={aiTarget}

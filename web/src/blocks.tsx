@@ -24,6 +24,7 @@ export const ChartBlock = createReactBlockSpec(
       const props = block.props as { kind: ChartKind; title: string; unit: string; data: string };
       const update = (patch: Partial<typeof props>) => editor.updateBlock(block, { props: patch } as any);
       const data = parseChartData(props.data);
+      const kindInfo = CHART_KINDS.find((k) => k.id === props.kind);
       return (
         <div className="chart-block" contentEditable={false} onKeyDown={(e) => editing && e.stopPropagation()}>
           <button className="chart-edit" onClick={() => setEditing((v) => !v)}>
@@ -32,13 +33,20 @@ export const ChartBlock = createReactBlockSpec(
           <ChartView kind={props.kind} title={props.title} unit={props.unit} data={data} />
           {editing && (
             <div className="chart-editor" onPaste={(e) => e.stopPropagation()}>
-              <div className="segmented">
-                {CHART_KINDS.map((k) => (
-                  <button key={k.id} className={props.kind === k.id ? "on" : ""} onClick={() => update({ kind: k.id })}>
-                    {k.label}
-                  </button>
-                ))}
-              </div>
+              <label>
+                Type
+                <select value={props.kind} onChange={(e) => update({ kind: e.target.value as ChartKind })}>
+                  {[...new Set(CHART_KINDS.map((k) => k.group))].map((group) => (
+                    <optgroup key={group} label={group}>
+                      {CHART_KINDS.filter((k) => k.group === group).map((k) => (
+                        <option key={k.id} value={k.id}>
+                          {k.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+              </label>
               <div className="chart-editor-row">
                 <label>
                   Titre
@@ -53,6 +61,12 @@ export const ChartBlock = createReactBlockSpec(
                 Données — première ligne : en-têtes ; une ligne par catégorie (copie-colle depuis Excel ou Numbers)
                 <textarea rows={6} value={props.data} spellCheck={false} onChange={(e) => update({ data: e.target.value })} />
               </label>
+              {kindInfo && (
+                <div className="chart-hint">
+                  <span>Format : {kindInfo.hint}</span>
+                  <button onClick={() => update({ data: kindInfo.sample })}>Exemple</button>
+                </div>
+              )}
             </div>
           )}
         </div>

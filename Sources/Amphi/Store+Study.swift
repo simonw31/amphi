@@ -104,6 +104,29 @@ extension Store {
         ]
     }
 
+    // MARK: - Corpus pour la prédiction du mot suivant
+
+    /// Texte des pages d'un cours (la page racine donnée et ses sous-pages), ou de toutes les pages.
+    func corpus(rootId: String?, limit: Int = 1_500_000) -> String {
+        let rows: [[String: Any]]
+        if let rootId {
+            rows = query("""
+                WITH RECURSIVE tree(id) AS (
+                    SELECT id FROM pages WHERE id = ?
+                    UNION ALL SELECT p.id FROM pages p JOIN tree t ON p.parent_id = t.id
+                ) SELECT title, plain FROM pages WHERE id IN tree AND deleted_at IS NULL ORDER BY updated_at DESC
+                """, [rootId])
+        } else {
+            rows = query("SELECT title, plain FROM pages WHERE deleted_at IS NULL ORDER BY updated_at DESC")
+        }
+        var text = ""
+        for row in rows {
+            text += (row["title"] as? String ?? "") + ".\n" + (row["plain"] as? String ?? "") + "\n"
+            if text.count > limit { break }
+        }
+        return text
+    }
+
     // MARK: - Tâches (cases à cocher de toutes les pages)
 
     func allTasks() -> [[String: Any]] {
@@ -159,6 +182,38 @@ extension Store {
         savePage(id: pageId, title: page["title"] as? String ?? "", icon: page["icon"] as? String ?? "",
                  content: string, plain: page["plain"] as? String ?? "")
         return true
+    }
+
+    /// Ajoute une case à cocher à la fin d'une page (ou de la page « Tâches », créée au besoin).
+    func addTask(pageId: String?, text: String) -> [String: Any] {
+        var targetId = pageId
+        if targetId == nil {
+            targetId = query("SELECT id FROM pages WHERE title = 'Tâches' AND parent_id IS NULL AND deleted_at IS NULL LIMIT 1")
+                .first?["id"] as? String
+            if targetId == nil {
+                targetId = createPage(parentId: nil, title: "Tâches", icon: "✅", content: "")["id"] as? String
+            }
+        }
+        guard let id = targetId, let page = query("SELECT title, icon, content, plain FROM pages WHERE id = ?", [id]).first else {
+            return [:]
+        }
+        let content = page["content"] as? String ?? ""
+        var blocks = (content.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [[String: Any]]) ?? []
+        // On retire le paragraphe vide final que l'éditeur ajoute toujours.
+        if let last = blocks.last, last["type"] as? String == "paragraph", Self.inlineText(last["content"]).isEmpty {
+            blocks.removeLast()
+        }
+        let blockId = UUID().uuidString.lowercased()
+        blocks.append([
+            "id": blockId, "type": "checkListItem", "props": ["checked": false],
+            "content": [["type": "text", "text": text, "styles": [:] as [String: Any]]], "children": [] as [Any],
+        ])
+        guard let json = try? JSONSerialization.data(withJSONObject: blocks), let string = String(data: json, encoding: .utf8) else {
+            return [:]
+        }
+        let plain = (page["plain"] as? String ?? "") + "\n" + text
+        savePage(id: id, title: page["title"] as? String ?? "", icon: page["icon"] as? String ?? "", content: string, plain: plain)
+        return ["pageId": id, "blockId": blockId]
     }
 
     private static func inlineText(_ content: Any?) -> String {

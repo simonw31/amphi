@@ -1,4 +1,6 @@
 import AppKit
+import Carbon.HIToolbox
+import UniformTypeIdentifiers
 import WebKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, WKNavigationDelegate, WKUIDelegate {
@@ -24,6 +26,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     // MARK: - Lancement
 
+    private var quickSearchHotKey: HotKey?
+    private let exporter = Exporter()
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // Correcteur de macOS (comme Pages) actif par défaut : orthographe, grammaire, correction automatique.
+        UserDefaults.standard.register(defaults: [
+            "WebContinuousSpellCheckingEnabled": true,
+            "WebGrammarCheckingEnabled": true,
+            "WebAutomaticSpellingCorrectionEnabled": true,
+            "WebAutomaticTextReplacementEnabled": true,
+            "WebAutomaticQuoteSubstitutionEnabled": true,
+            "WebAutomaticDashSubstitutionEnabled": true,
+            "NSAllowsInlinePredictions": true,
+        ])
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
             store = try Store()
@@ -39,6 +57,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         buildMenu()
         buildWindow()
         detectAgents()
+        // Autotest : AMPHI_SELFTEST=<dossier> exécute du Python et du R et exporte un PDF et un .docx dans ce dossier.
+        if let folder = ProcessInfo.processInfo.environment["AMPHI_SELFTEST"] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.selfTest(URL(fileURLWithPath: folder)) }
+        }
+        // ⌃⌥Espace, depuis n'importe quelle app : recherche rapide dans Amphi.
+        quickSearchHotKey = HotKey(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey)) { [weak self] in
+            NSApp.activate(ignoringOtherApps: true)
+            self?.window.makeKeyAndOrderFront(nil)
+            self?.emit(["type": "command", "name": "quickSearch"])
+        }
         NSApp.activate(ignoringOtherApps: true)
         Log.info("Amphi lancé")
         // Diagnostic : AMPHI_DEBUG_PHOTO_MENU=1 ouvre le menu iPhone, le décrit dans le journal et le referme.
@@ -51,6 +79,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     private func buildWindow() {
         let config = WKWebViewConfiguration()
+        // Prédiction du mot suivant de macOS (texte grisé, Tab pour accepter), si activée dans les réglages d'Amphi.
+        if #available(macOS 14.0, *) {
+            config.allowsInlinePredictions = UserDefaults.standard.string(forKey: "pref.prediction") == "macos"
+        }
         let webRoot = Bundle.main.resourceURL!.appendingPathComponent("web", isDirectory: true)
         let schemeHandler = SchemeHandler(webRoot: webRoot, assetsRoot: store!.assetsDirectory)
         schemeHandler.fileURL = { [weak self] id in self?.store?.fileURL(id: id) }
@@ -138,6 +170,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "À propos d'Amphi", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
+        appMenu.addItem(command("Réglages…", "settings", key: ","))
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Ouvrir le dossier des données", action: #selector(revealData(_:)), keyEquivalent: "")
         appMenu.addItem(withTitle: "Ouvrir les notes en Markdown", action: #selector(revealMarkdown(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
@@ -155,9 +189,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         file.addItem(command("Importer des fichiers…", "importFiles", key: "i", modifiers: [.command, .shift]))
         file.addItem(.separator())
         file.addItem(command("Palette de commandes…", "palette", key: "k"))
+        file.addItem(command("Recherche rapide (web et notes)…", "quickSearch", key: " ", modifiers: [.command, .shift]))
+        file.addItem(command("Nouvelle tâche…", "newTask", key: "t", modifiers: [.command, .option]))
         file.addItem(command("Aller à une page…", "palette", key: "p"))
         file.addItem(.separator())
         file.addItem(command("Supprimer la page", "deletePage", key: ""))
+        file.addItem(.separator())
+        let export = NSMenu(title: "Exporter")
+        export.addItem(command("PDF…", "exportPdf", key: "e", modifiers: [.command, .control]))
+        export.addItem(command("Word (.docx)…", "exportDocx", key: ""))
+        export.addItem(command("Word dans OneDrive", "exportOneDrive", key: ""))
+        export.addItem(command("Google Docs (copier et ouvrir)", "exportGoogle", key: ""))
+        export.addItem(command("Markdown…", "exportMd", key: ""))
+        add(export, title: "Exporter", to: file)
         file.addItem(.separator())
         file.addItem(withTitle: "Fermer la fenêtre", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         add(file, title: "Fichier", to: main)
@@ -173,6 +217,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let pastePlain = edit.addItem(withTitle: "Coller sans mise en forme", action: #selector(NSTextView.pasteAsPlainText(_:)), keyEquivalent: "v")
         pastePlain.keyEquivalentModifierMask = [.command, .option, .shift]
         edit.addItem(withTitle: "Tout sélectionner", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(.separator())
+        let spelling = NSMenu(title: "Orthographe et grammaire")
+        spelling.addItem(withTitle: "Afficher l'orthographe et la grammaire", action: #selector(NSText.showGuessPanel(_:)), keyEquivalent: ":")
+        spelling.addItem(withTitle: "Vérifier le document maintenant", action: #selector(NSText.checkSpelling(_:)), keyEquivalent: ";")
+        spelling.addItem(.separator())
+        spelling.addItem(withTitle: "Vérifier l'orthographe lors de la frappe", action: #selector(NSTextView.toggleContinuousSpellChecking(_:)), keyEquivalent: "")
+        spelling.addItem(withTitle: "Vérifier la grammaire avec l'orthographe", action: #selector(NSTextView.toggleGrammarChecking(_:)), keyEquivalent: "")
+        spelling.addItem(withTitle: "Corriger l'orthographe automatiquement", action: #selector(NSTextView.toggleAutomaticSpellingCorrection(_:)), keyEquivalent: "")
+        spelling.addItem(.separator())
+        spelling.addItem(command("Corriger toute la page avec l'IA", "fixPage", key: "k", modifiers: [.command, .option]))
+        add(spelling, title: "Orthographe et grammaire", to: edit)
+        let substitutions = NSMenu(title: "Substitutions")
+        substitutions.addItem(withTitle: "Guillemets intelligents", action: #selector(NSTextView.toggleAutomaticQuoteSubstitution(_:)), keyEquivalent: "")
+        substitutions.addItem(withTitle: "Tirets intelligents", action: #selector(NSTextView.toggleAutomaticDashSubstitution(_:)), keyEquivalent: "")
+        substitutions.addItem(withTitle: "Remplacement de texte", action: #selector(NSTextView.toggleAutomaticTextReplacement(_:)), keyEquivalent: "")
+        add(substitutions, title: "Substitutions", to: edit)
         add(edit, title: "Édition", to: main)
 
         let insert = NSMenu(title: "Insertion")
@@ -203,6 +263,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         ai.addItem(command("Texte brut de l'image (instantané)", "transcribeRaw", key: "e", modifiers: [.command, .option]))
         ai.addItem(command("Transcrire automatiquement les images collées", "toggleAutoTranscribe", key: ""))
         ai.addItem(command("Bloc → graphique", "aiChart", key: ""))
+        ai.addItem(command("Mettre en forme la page", "formatPage", key: "f", modifiers: [.command, .option]))
         ai.addItem(.separator())
         ai.addItem(command("Fiche de révision de la page", "aiSheet", key: ""))
         ai.addItem(command("Quiz sur la page", "aiQuiz", key: ""))
@@ -224,6 +285,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         view.addItem(command("Afficher/masquer la barre latérale", "toggleSidebar", key: "s", modifiers: [.command, .control]))
         view.addItem(command("Mode amphi", "focusMode", key: "f", modifiers: [.command, .shift]))
         view.addItem(command("Afficher en dossier / en document", "toggleView", key: "d", modifiers: [.command, .shift]))
+        view.addItem(command("Ouvrir à côté (écran divisé)…", "openSide", key: "o", modifiers: [.command, .option]))
+        view.addItem(command("Fermer le volet de droite", "closeSide", key: "w", modifiers: [.command, .option]))
+        view.addItem(command("Accueil", "home", key: "h", modifiers: [.command, .shift]))
         view.addItem(.separator())
         view.addItem(withTitle: "Agrandir le texte", action: #selector(zoomIn(_:)), keyEquivalent: "+").target = self
         view.addItem(withTitle: "Réduire le texte", action: #selector(zoomOut(_:)), keyEquivalent: "-").target = self
@@ -513,6 +577,75 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             let text = (try? Data(contentsOf: path)).map { ImageProcessor.recognizeText(in: $0) } ?? ""
             DispatchQueue.main.async { completion(text) }
         }
+    }
+
+    // MARK: - Code et export
+
+    func runCode(language: String, code: String, completion: @escaping ([String: Any]) -> Void) {
+        CodeRunner.run(language: language, code: code, environment: agents?.shellEnvironment ?? ProcessInfo.processInfo.environment) {
+            completion($0.json)
+        }
+    }
+
+    /// Exporte la page. `destination` : "ask" (fenêtre Enregistrer) ou "onedrive".
+    func exportDocument(format: String, title: String, html: String, markdown: String, destination: String,
+                        completion: @escaping (String?) -> Void) {
+        let safe = title.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        let name = "\(safe.isEmpty ? "Sans titre" : safe).\(format)"
+        let write: (URL) -> Void = { [weak self] url in
+            do {
+                switch format {
+                case "pdf":
+                    self?.exporter.pdf(html: html, to: url) { ok in
+                        if ok { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                        completion(ok ? url.path : nil)
+                    }
+                    return
+                case "docx": try Exporter.docx(html: html).write(to: url)
+                case "html": try html.write(to: url, atomically: true, encoding: .utf8)
+                default: try markdown.write(to: url, atomically: true, encoding: .utf8)
+                }
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+                completion(url.path)
+            } catch {
+                Log.info("Export impossible : \(error)")
+                completion(nil)
+            }
+        }
+        if destination == "onedrive", let drive = Exporter.oneDrive {
+            let folder = drive.appendingPathComponent("Amphi", isDirectory: true)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            return write(folder.appendingPathComponent(name))
+        }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = name
+        panel.canCreateDirectories = true
+        if let type = UTType(filenameExtension: format) { panel.allowedContentTypes = [type] }
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url else { return completion(nil) }
+            write(url)
+        }
+    }
+
+    private func selfTest(_ folder: URL) {
+        runCode(language: "python", code: "x = [12, 15, 9]\nprint(sum(x) / len(x))") { Log.info("Autotest Python : \($0)") }
+        runCode(language: "r", code: "x <- c(12, 15, 9)\nprint(mean(x))\nplot(x)") { out in
+            Log.info("Autotest R : stdout=\(out["stdout"] ?? "") stderr=\(out["stderr"] ?? "") images=\((out["images"] as? [String])?.count ?? 0)")
+        }
+        let html = "<html><body><h1>Test</h1><p>Le <b>BFR</b> mesure le besoin de financement.</p><ul><li>Stocks</li><li>Créances</li></ul></body></html>"
+        do {
+            try Exporter.docx(html: html).write(to: folder.appendingPathComponent("test.docx"))
+            Log.info("Autotest Word : ok")
+        } catch { Log.info("Autotest Word : \(error)") }
+        exporter.pdf(html: html, to: folder.appendingPathComponent("test.pdf")) { Log.info("Autotest PDF : \($0)") }
+    }
+
+    /// Google Docs : on copie la page en texte riche puis on ouvre un nouveau document (⌘V pour coller).
+    func copyRichHTML(html: String, plain: String) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(html, forType: .html)
+        pasteboard.setString(plain, forType: .string)
     }
 
     // MARK: - Dialogues et liens

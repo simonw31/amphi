@@ -10,6 +10,16 @@ App Mac perso de prise de notes de cours, façon Notion. Prototype v0.1.
 - **Produire** à partir d'une page : fiche de révision (sous-page), quiz QCM jouable au clavier, flashcards avec répétition espacée.
 - **Tâches** : toutes les cases à cocher de toutes les pages, triées par échéance (« 12/10 », « demain », « vendredi »…).
 - **Export Markdown** automatique de chaque page (lisible par Claude Code, Codex, Obsidian).
+- **Correcteur de macOS** (orthographe, grammaire, correction automatique, comme Pages) + **Corriger toute la page** avec l'IA (⌥⌘K).
+- **Prédiction du mot suivant** qui apprend le vocabulaire de chaque cours (Tab pour accepter), ou celle de macOS (Réglages).
+- **Mettre en forme** (⌥⌘F) : l'IA restructure des notes prises vite avec titres, tableaux, encadrés, formules, code, schémas.
+- **Code** Python, R, SQL… coloré ; Python et R s'exécutent (⌘↵), graphiques compris.
+- **Schémas** Mermaid (logigramme, carte mentale, Gantt, frise, matrice 2×2, UML), **formules** LaTeX, **graphiques** (13 types), encadrés, SWOT, PESTEL. Clic droit › Demander à l'IA pour les modifier en une phrase.
+- **Écran divisé** : une page ou un PDF à côté (⌥⌘O, ⌥ clic dans la barre latérale).
+- **Recherche rapide** (⇧⌘Espace, ou ⌃⌥Espace depuis n'importe quelle app) : tes notes et une réponse IA avec le web, à insérer dans la page.
+- **Export** PDF, Word, Word dans OneDrive, Google Docs (copie + docs.new), Markdown.
+- **Accueil** à widgets (tâches du jour, révisions, examens, minuteur, note rapide…) et **Réglages** (⌘,) : couleur, police, taille, largeur.
+- **Tâches** : création depuis la vue Tâches, l'accueil ou la palette (« Créer la tâche … »).
 - Sauvegarde automatique, historique (instantané toutes les 10 min), suppression douce.
 - Mode clair/sombre selon macOS, mode amphi plein cadre.
 
@@ -27,7 +37,13 @@ Construit `build/Amphi.app` puis l'installe dans `~/Applications` (Spotlight la 
 |---|---|
 | ⌘⇧P | Photo de la diapo avec l'iPhone |
 | ⌥⌘P | Choisir l'appareil, scanner un document, croquis |
-| ⌘K ou ⌘P | Palette : pages, recherche dans le contenu, commandes |
+| ⌘K ou ⌘P | Palette : tout est faisable d'ici (pages, contenu, PDF, commandes, créer une page ou une tâche) |
+| ⇧⌘Espace / ⌃⌥Espace | Recherche rapide (web et notes) |
+| ⌥⌘K / ⌥⌘F | Corriger / mettre en forme la page avec l'IA ; ⇧⌘↵ tout accepter |
+| ⌥⌘O / ⌥⌘W | Ouvrir à côté / fermer le volet de droite |
+| ⌥⌘T | Nouvelle tâche |
+| ⇧⌘H | Accueil |
+| ⌃⌘E | Exporter en PDF |
 | ⌘J | Agent IA sur le bloc ou la sélection (⇥ pour passer de Claude à Codex) |
 | ⌘⇧J | Prompt personnalisé sur le bloc |
 | ⌘↵ | Accepter le dernier résultat d'agent |

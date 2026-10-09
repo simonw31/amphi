@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CornerDownLeft, Search, Zap } from "lucide-react";
+import { CheckSquare, Columns2, CornerDownLeft, FilePlus2, Globe, Search, Zap } from "lucide-react";
 import { call, type PageMeta, type SearchHit } from "./bridge";
 import { FileGlyph, PageGlyph } from "./icons";
 
@@ -7,6 +7,7 @@ export type PaletteAction = { id: string; label: string; hint?: string; run(): v
 
 type Item =
   | { kind: "action"; key: string; action: PaletteAction }
+  | { kind: "create"; key: string; label: string; icon: React.ReactNode; run(): void }
   | { kind: "page"; key: string; page: PageMeta; snippet?: string }
   | { kind: "file"; key: string; hit: SearchHit };
 
@@ -32,6 +33,10 @@ export function Palette({
   onOpen,
   onOpenFile,
   onClose,
+  mode = "open",
+  onCreatePage,
+  onCreateTask,
+  onAsk,
 }: {
   pages: PageMeta[];
   actions: PaletteAction[];
@@ -39,6 +44,10 @@ export function Palette({
   onOpen(id: string): void;
   onOpenFile(id: string): void;
   onClose(): void;
+  mode?: "open" | "side";
+  onCreatePage?(title: string): void;
+  onCreateTask?(text: string): void;
+  onAsk?(text: string): void;
 }) {
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
@@ -58,6 +67,19 @@ export function Palette({
 
   const groups = useMemo<{ title: string; items: Item[] }[]>(() => {
     const q = normalize(query.trim());
+    const raw = query.trim();
+    // Ce que tu tapes peut devenir une page, une tâche ou une question.
+    const create: Item[] = raw
+      ? [
+          ...(onCreatePage ? [{ kind: "create" as const, key: "page", label: `Créer la page « ${raw} »`, icon: <FilePlus2 size={15} />, run: () => onCreatePage(raw) }] : []),
+          ...(onCreateTask && mode === "open" ? [{ kind: "create" as const, key: "task", label: `Créer la tâche « ${raw} »`, icon: <CheckSquare size={15} />, run: () => onCreateTask(raw) }] : []),
+          ...(onAsk && mode === "open" ? [{ kind: "create" as const, key: "ask", label: `Demander à l'IA (avec le web) : « ${raw} »`, icon: <Globe size={15} />, run: () => onAsk(raw) }] : []),
+        ]
+      : [];
+    if (mode === "side" && !q) {
+      const recent = [...pages].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 10);
+      return [{ title: "Ouvrir à côté", items: recent.map((page) => ({ kind: "page" as const, key: page.id, page })) }];
+    }
     if (!q) {
       const recent = [...pages].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 6);
       return [
@@ -76,9 +98,12 @@ export function Palette({
       { title: "Pages", items: titleMatches.map((page) => ({ kind: "page" as const, key: page.id, page, snippet: snippets.get(page.id) })) },
       { title: "Dans tes notes", items: contentMatches.map(({ page, snippet }) => ({ kind: "page" as const, key: page.id, page, snippet })) },
       { title: "Documents", items: hits.filter((h) => h.kind === "file").map((hit) => ({ kind: "file" as const, key: hit.id, hit })) },
-      { title: "Commandes", items: actions.filter((a) => normalize(a.label).includes(q)).map((action) => ({ kind: "action" as const, key: action.id, action })) },
+      ...(mode === "open"
+        ? [{ title: "Commandes", items: actions.filter((a) => normalize(a.label).includes(q)).map((action) => ({ kind: "action" as const, key: action.id, action })) }]
+        : []),
+      { title: "Créer", items: create },
     ].filter((g) => g.items.length);
-  }, [query, pages, actions, hits]);
+  }, [query, pages, actions, hits, mode, onCreatePage, onCreateTask, onAsk]);
 
   const items: Item[] = groups.flatMap((g) => g.items);
 
@@ -91,6 +116,7 @@ export function Palette({
     if (!item) return;
     onClose();
     if (item.kind === "action") item.action.run();
+    else if (item.kind === "create") item.run();
     else if (item.kind === "file") onOpenFile(item.hit.id);
     else onOpen(item.page.id);
   };
@@ -101,10 +127,10 @@ export function Palette({
     <div className="palette-backdrop" onMouseDown={onClose}>
       <div className="palette" onMouseDown={(e) => e.stopPropagation()}>
         <div className="palette-input">
-          <Search size={18} />
+          {mode === "side" ? <Columns2 size={18} /> : <Search size={18} />}
           <input
             autoFocus
-            placeholder="Chercher une page, un mot dans tes cours ou tes PDF, une commande…"
+            placeholder={mode === "side" ? "Ouvrir à côté : une page ou un document…" : "Chercher une page, un mot, une commande… ou créer une page, une tâche"}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -138,7 +164,12 @@ export function Palette({
                     onMouseMove={() => setIndex(i)}
                     onClick={() => choose(item)}
                   >
-                    {item.kind === "action" ? (
+                    {item.kind === "create" ? (
+                      <>
+                        <span className="palette-icon">{item.icon}</span>
+                        <span className="palette-label">{item.label}</span>
+                      </>
+                    ) : item.kind === "action" ? (
                       <>
                         <span className="palette-icon">
                           <Zap size={15} />

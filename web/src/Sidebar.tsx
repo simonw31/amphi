@@ -1,5 +1,8 @@
 import { useState } from "react";
 import {
+  Columns2,
+  House,
+  Settings as SettingsIcon,
   Camera,
   ChevronRight,
   FilePlus2,
@@ -40,6 +43,9 @@ type Props = {
   onPhoto(): void;
   onTasks(): void;
   onReview(): void;
+  onHome(): void;
+  onOpenSide(id: string): void;
+  onSettings(): void;
 };
 
 export function Sidebar(props: Props) {
@@ -75,6 +81,8 @@ export function Sidebar(props: Props) {
   };
 
   const pageMenu = (page: PageMeta): MenuItem[] => [
+    { label: "Ouvrir à côté", icon: <Columns2 size={15} />, hint: "⌥ clic", run: () => props.onOpenSide(page.id) },
+    "separator",
     { label: "Renommer", icon: <Pencil size={15} />, run: () => props.onRename(page.id) },
     { label: "Nouvelle page dedans", icon: <FilePlus2 size={15} />, run: () => props.onCreate(page.id) },
     { label: "Nouveau dossier dedans", icon: <FolderPlus size={15} />, run: () => props.onCreate(page.id, true) },
@@ -96,7 +104,7 @@ export function Sidebar(props: Props) {
           <div
             className={`tree-row${page.id === props.currentId ? " active" : ""}${dropTarget === page.id ? " drop" : ""}`}
             style={{ paddingLeft: 6 + depth * 16 }}
-            onClick={() => props.onOpen(page.id)}
+            onClick={(e) => (e.altKey ? props.onOpenSide(page.id) : props.onOpen(page.id))}
             onContextMenu={(e) => {
               e.preventDefault();
               setMenu({ x: e.clientX, y: e.clientY, items: pageMenu(page) });
@@ -165,6 +173,10 @@ export function Sidebar(props: Props) {
         <kbd>⌘K</kbd>
       </button>
       <nav className="sidebar-nav">
+        <button className={props.view === "home" ? "active" : ""} onClick={props.onHome}>
+          <House size={16} />
+          <span>Accueil</span>
+        </button>
         <button className={props.view === "tasks" ? "active" : ""} onClick={props.onTasks}>
           <ListChecks size={16} />
           <span>Tâches</span>
@@ -207,7 +219,12 @@ export function Sidebar(props: Props) {
             <span className="mini-ring" /> {props.running} agent{props.running > 1 ? "s" : ""} au travail
           </div>
         )}
-        <EngineSwitch />
+        <div className="sidebar-foot-row">
+          <EngineSwitch />
+          <button className="icon-button" onClick={props.onSettings} title="Réglages (⌘,)">
+            <SettingsIcon size={16} />
+          </button>
+        </div>
       </div>
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
     </aside>

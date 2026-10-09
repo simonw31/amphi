@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { call, onNative } from "./bridge";
+import { RICH_FORMAT_GUIDE } from "./richMarkdown";
 
 export type Engine = "claude" | "codex";
 
@@ -18,6 +19,11 @@ export type ActionId =
   | "slide"
   | "transcribe"
   | "chart"
+  | "format"
+  | "explainCode"
+  | "commentCode"
+  | "debugCode"
+  | "structured"
   | "write"
   | "custom";
 
@@ -67,6 +73,22 @@ export const CHART_ACTION: AIAction = {
     "pie pour des parts d'un tout (une seule série), bar sinon. N'invente aucun chiffre.",
 };
 
+export const FORMAT_ACTION: AIAction = {
+  id: "format",
+  label: "Mettre en forme",
+  icon: "✦",
+  instruction:
+    "Ces notes ont été prises vite, en cours. Mets-les en forme : corrige l'orthographe et la grammaire, structure avec des titres, " +
+    "des listes, des tableaux, des encadrés (définitions, points à retenir), des formules, du code ou un schéma là où c'est vraiment utile. " +
+    "Garde TOUT le contenu et le sens, dans le même ordre ; n'invente rien, ne résume pas.",
+};
+
+export const CODE_ACTIONS: AIAction[] = [
+  { id: "explainCode", label: "Expliquer le code", icon: "?", instruction: "Explique ce code ligne par ligne, simplement, pour un étudiant qui débute. Réponds en Markdown : le code reste inchangé dans un bloc de code, suivi des explications en puces." },
+  { id: "commentCode", label: "Commenter le code", icon: "#", instruction: "Ajoute des commentaires clairs en français dans ce code, sans changer son comportement. Réponds uniquement avec le bloc de code commenté, avec le bon langage." },
+  { id: "debugCode", label: "Corriger le code", icon: "✓", instruction: "Trouve et corrige les erreurs de ce code. Réponds avec le bloc de code corrigé (bon langage), puis une courte liste des corrections." },
+];
+
 // Transcription automatique des images collées ou prises avec l'iPhone.
 const AUTO_KEY = "amphi-auto-transcribe";
 let autoTranscribe = (() => {
@@ -111,6 +133,7 @@ const SYSTEM_STUDY =
 export function blockPrompt(action: AIAction, custom: string, pageTitle: string, markdown: string, context: string) {
   const instruction = action.id === "custom" || action.id === "write" ? custom : action.instruction;
   const parts = [`Consigne : ${instruction}`, `Page : « ${pageTitle || "Sans titre"} »`];
+  if (["custom", "write", "format", "improve", "expand"].includes(action.id)) parts.push(RICH_FORMAT_GUIDE);
   if (action.id === "write") {
     parts.push("Écris le contenu demandé. Il sera inséré à l'endroit du curseur dans la page.");
     if (context.trim()) parts.push(`Contenu actuel de la page, pour le contexte :\n<<<\n${context.slice(0, 12000)}\n>>>`);
@@ -120,6 +143,24 @@ export function blockPrompt(action: AIAction, custom: string, pageTitle: string,
   return { system: SYSTEM_EDIT, prompt: parts.join("\n\n") };
 }
 
+/** Modifier un graphique, un schéma ou une formule à partir d'une demande en français. */
+export function structuredPrompt(type: string, props: Record<string, string>, request: string) {
+  const system =
+    "Tu modifies un élément d'une page de notes de cours. Réponds UNIQUEMENT avec le résultat demandé, sans texte autour ni balises Markdown.";
+  if (type === "chart")
+    return {
+      system,
+      prompt:
+        `Voici un graphique au format JSON : ${JSON.stringify({ kind: props.kind, title: props.title, unit: props.unit, data: props.data })}\n` +
+        "kind possibles : bar, hbar, line, area, pie, stacked, stacked100, scatter, bubble, radar, waterfall, funnel, treemap. " +
+        "data est un tableau texte séparé par des points-virgules, première ligne = en-têtes.\n" +
+        `Demande : ${request}\nRenvoie uniquement le JSON modifié, avec les mêmes clés.`,
+    };
+  if (type === "diagram")
+    return { system, prompt: `Voici un schéma Mermaid :\n${props.code}\n\nDemande : ${request}\nRenvoie uniquement le code Mermaid modifié et valide.` };
+  return { system, prompt: `Voici une formule LaTeX : ${props.latex}\nDemande : ${request}\nRenvoie uniquement le LaTeX modifié.` };
+}
+
 export const PAGE_TASKS = {
   sheet: {
     label: "Fiche de révision",
@@ -127,7 +168,8 @@ export const PAGE_TASKS = {
       "Rédige une fiche de révision claire et complète à partir de ces notes de cours. Structure : " +
       "## L'essentiel (3 à 5 puces) ; ## Notions clés (chaque terme en gras suivi de sa définition) ; " +
       "## Mécanismes et raisonnements ; ## Exemples ; ## Pièges à éviter ; ## Questions pour s'entraîner (5 questions, chacune suivie de sa réponse courte). " +
-      "Markdown avec titres ## et ###, puces, gras pour les termes clés. Si une partie manque dans les notes, écris « (à compléter) ».",
+      "Markdown avec titres ## et ###, puces, gras pour les termes clés. Si une partie manque dans les notes, écris « (à compléter) ».\n" +
+      RICH_FORMAT_GUIDE,
   },
   quiz: {
     label: "Quiz",
@@ -174,7 +216,9 @@ export function cleanMarkdown(text: string) {
 export type Job = {
   id: string;
   pageId: string | null;
-  kind: "block" | "page";
+  kind: "block" | "page" | "search";
+  /** Type du bloc visé pour une modification structurée (chart, diagram, math). */
+  target?: string;
   blockIds: string[];
   mode: "replace" | "insert";
   action: AIAction;

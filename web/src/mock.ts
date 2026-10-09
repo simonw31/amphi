@@ -44,6 +44,10 @@ function demoDb(): Db {
     { id: "b2", type: "callout", props: { icon: "📖", tone: "purple" }, content: [...t("BFR", true), ...t(" : besoin de financement du cycle d'exploitation (stocks + créances − dettes fournisseurs).")] },
     { id: "b3", type: "chart", props: { kind: "bar", title: "Chiffre d'affaires et résultat", unit: "M€", data: "Année;Chiffre d'affaires;Résultat\n2022;120;14\n2023;138;17\n2024;151;21\n2025;167;19" } },
     { id: "b4", type: "image", props: { url: fakeSlide() } },
+    { id: "b6", type: "codeBlock", props: { language: "python" }, content: [{ type: "text", text: "notes = [12, 15, 9, 14]\nmoyenne = sum(notes) / len(notes)\nprint(f\"Moyenne : {moyenne}\")", styles: {} }] },
+    { id: "b7", type: "diagram", props: { code: "mindmap\n  root((Stratégie))\n    Analyse externe\n      PESTEL\n      5 forces de Porter\n    Analyse interne\n      Ressources\n    Choix stratégiques" } },
+    { id: "b8", type: "math", props: { latex: "\\text{BFR} = \\text{Stocks} + \\text{Créances} - \\text{Dettes fournisseurs}" } },
+    { id: "b9", type: "paragraph", content: t("La stratégie concurrentielle repose sur l'avantage concurrentiel. La stratégie concurrentielle de domination par les coûts vise les prix bas. La stratégie concurrentielle de différenciation vise la valeur perçue. L'avantage concurrentiel durable protège la marge.") },
     { id: "b5", type: "chart", props: { kind: "line", title: "Part de marché", unit: "%", data: "Trimestre;Airbnb;Booking\nT1;31;42\nT2;33;41\nT3;36;40\nT4;38;39" } },
   ];
   return {
@@ -239,6 +243,34 @@ export async function mockCall(method: string, params: Record<string, any>): Pro
       return true;
     case "cardStats":
       return { total: (db.cards ?? []).length, due: (db.cards ?? []).filter((c) => c.due <= now).length, perPage: {} };
+    case "runCode":
+      return { stdout: "[1] 4.5\nMoyenne calculée.\n", stderr: "", status: 0, seconds: 0.4, images: [] };
+    case "corpus":
+      return db.pages.filter((p) => !p.deleted).map((p) => `${p.title}.\n${p.plain || p.content}`).join("\n");
+    case "exportDocument":
+    case "copyRichHTML":
+    case "openURL":
+    case "setInlinePredictions":
+      return true;
+    case "getPref":
+      return (db as any).prefs?.[params.key] ?? null;
+    case "setPref":
+      (db as any).prefs = { ...((db as any).prefs ?? {}), [params.key]: params.value };
+      save(db);
+      return true;
+    case "addTask": {
+      let page = params.pageId ? db.pages.find((p) => p.id === params.pageId) : db.pages.find((p) => p.title === "Tâches" && !p.parentId && !p.deleted);
+      if (!page) {
+        page = { id: crypto.randomUUID(), parentId: null, title: "Tâches", icon: "✅", content: "[]", plain: "", sort: 99, updatedAt: now };
+        db.pages.push(page);
+      }
+      const blocks = JSON.parse(page.content || "[]");
+      const blockId = crypto.randomUUID();
+      blocks.push({ id: blockId, type: "checkListItem", props: { checked: false }, content: [{ type: "text", text: params.text, styles: {} }], children: [] });
+      page.content = JSON.stringify(blocks);
+      save(db);
+      return { pageId: page.id, blockId };
+    }
     case "allTasks": {
       const tasks: any[] = [];
       for (const page of db.pages.filter((p) => !p.deleted)) {

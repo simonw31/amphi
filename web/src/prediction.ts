@@ -1,0 +1,85 @@
+// Prédiction du mot suivant, entraînée sur les notes du cours (n-grammes, tout en local).
+// Elle complète le mot en cours (« concurr » → « concurrentielle ») ou propose le mot d'après.
+
+const WORD = /[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu;
+
+const key = (w: string) => w.toLowerCase();
+
+export class CourseModel {
+  private unigrams = new Map<string, Map<string, number>>(); // forme minuscule → formes écrites → fréquence
+  private next1 = new Map<string, Map<string, number>>(); // mot → mot suivant
+  private next2 = new Map<string, Map<string, number>>(); // deux mots → mot suivant
+  size = 0;
+
+  constructor(text = "") {
+    this.learn(text);
+  }
+
+  learn(text: string) {
+    for (const sentence of text.split(/[.!?\n;:]+/)) {
+      const words = sentence.match(WORD) ?? [];
+      for (let i = 0; i < words.length; i++) {
+        const w = words[i];
+        const forms = this.unigrams.get(key(w)) ?? new Map<string, number>();
+        forms.set(w, (forms.get(w) ?? 0) + 1);
+        this.unigrams.set(key(w), forms);
+        this.size += 1;
+        if (i >= 1) bump(this.next1, key(words[i - 1]), w);
+        if (i >= 2) bump(this.next2, `${key(words[i - 2])} ${key(words[i - 1])}`, w);
+      }
+    }
+  }
+
+  /** Suggestion à ajouter après le texte donné (fin du bloc avant le curseur), ou null. */
+  suggest(before: string): string | null {
+    if (this.size < 30) return null;
+    const words = before.match(WORD) ?? [];
+    const endsWithSpace = /\s$/.test(before);
+    if (!words.length) return null;
+
+    if (!endsWithSpace) {
+      // Compléter le mot en cours : au moins 3 lettres tapées, un mot du cours sensiblement plus long.
+      const prefix = words[words.length - 1];
+      if (prefix.length < 3) return null;
+      const lower = key(prefix);
+      const context = words.length >= 2 ? this.next1.get(key(words[words.length - 2])) : undefined;
+      let best: { word: string; score: number } | null = null;
+      for (const [k, forms] of this.unigrams) {
+        if (k.length < lower.length + 2 || !k.startsWith(lower)) continue;
+        const [form, count] = topEntry(forms);
+        const score = count + (context?.get(form) ?? 0) * 5;
+        if (count >= 2 && (!best || score > best.score)) best = { word: form, score };
+      }
+      if (!best) return null;
+      // Respecte la casse tapée (« Conc » → « Concurrence »).
+      return best.word.slice(prefix.length);
+    }
+
+    // Mot suivant : d'abord avec les deux mots précédents, sinon avec le dernier.
+    const last = key(words[words.length - 1]);
+    const pair = words.length >= 2 ? `${key(words[words.length - 2])} ${last}` : "";
+    for (const [table, ctx, minCount, minShare] of [
+      [this.next2, pair, 2, 0.34],
+      [this.next1, last, 3, 0.45],
+    ] as const) {
+      const options = ctx ? table.get(ctx) : undefined;
+      if (!options) continue;
+      const total = [...options.values()].reduce((a, b) => a + b, 0);
+      const [word, count] = topEntry(options);
+      if (count >= minCount && count / total >= minShare) return word;
+    }
+    return null;
+  }
+}
+
+function bump(table: Map<string, Map<string, number>>, context: string, word: string) {
+  const options = table.get(context) ?? new Map<string, number>();
+  options.set(word, (options.get(word) ?? 0) + 1);
+  table.set(context, options);
+}
+
+function topEntry(map: Map<string, number>): [string, number] {
+  let best: [string, number] = ["", 0];
+  for (const entry of map) if (entry[1] > best[1]) best = entry;
+  return best;
+}

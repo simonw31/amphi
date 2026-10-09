@@ -2,9 +2,16 @@ import { Fragment, useEffect, useLayoutEffect, useState, type ReactNode } from "
 import { Sparkles, X } from "lucide-react";
 import { cancelJob, ENGINE_LABEL, parseJsonReply, removeJob, retryJob, useJobs, type Engine, type Job } from "./ai";
 import { ChartView, parseChartData, type ChartKind } from "./Chart";
+import { MermaidView } from "./extraBlocks";
 
 function ResultPreview({ job }: { job: Job }) {
-  if (job.action.id === "chart") {
+  if (job.action.id === "structured" && job.target === "diagram") {
+    return <MermaidView code={(job.result ?? "").replace(/^```\w*\n?|```\s*$/g, "").trim()} />;
+  }
+  if (job.action.id === "structured" && job.target === "math") {
+    return <code className="math-preview">{job.result}</code>;
+  }
+  if (job.action.id === "chart" || (job.action.id === "structured" && job.target === "chart")) {
     try {
       const spec = parseJsonReply<{ kind: ChartKind; title: string; unit: string; data: string }>(job.result ?? "");
       return <ChartView kind={spec.kind || "bar"} title={spec.title} unit={spec.unit ?? ""} data={parseChartData(spec.data ?? "")} />;
@@ -67,10 +74,12 @@ export function AIJobsLayer({
   pageId,
   container,
   onApply,
+  onApplyAll,
 }: {
   pageId: string;
   container: HTMLElement | null;
   onApply(job: Job, how: "replace" | "insert"): void;
+  onApplyAll?(): void;
 }) {
   const jobs = useJobs().filter((j) => j.kind === "block" && j.pageId === pageId);
   const [boxes, setBoxes] = useState<Record<string, Box | null>>({});
@@ -109,8 +118,17 @@ export function AIJobsLayer({
     return () => cancelAnimationFrame(frame);
   }, [jobs.map((j) => j.id).join(), container]);
 
+  const ready = jobs.filter((j) => j.status === "done").length;
   return (
     <div className="ai-layer" aria-live="polite">
+      {ready >= 2 && onApplyAll && (
+        <div className="ai-accept-all">
+          <Sparkles size={14} /> {ready} résultats prêts
+          <button className="primary" onClick={onApplyAll}>
+            Tout accepter <kbd>⇧⌘↵</kbd>
+          </button>
+        </div>
+      )}
       {jobs.map((job) => {
         const box = boxes[job.id];
         const other: Engine = job.engine === "claude" ? "codex" : "claude";
@@ -155,9 +173,9 @@ export function AIJobsLayer({
                     </div>
                     <div className="ai-card-actions">
                       <button className="primary" onClick={() => onApply(job, job.mode)}>
-                        {job.mode === "insert" ? "Insérer sous le bloc" : job.action.id === "transcribe" ? "Remplacer l'image" : "Remplacer"} <kbd>⌘↵</kbd>
+                        {job.action.id === "structured" ? "Appliquer" : job.mode === "insert" ? "Insérer sous le bloc" : job.action.id === "transcribe" ? "Remplacer l'image" : "Remplacer"} <kbd>⌘↵</kbd>
                       </button>
-                      {job.mode === "replace" && <button onClick={() => onApply(job, "insert")}>Insérer dessous</button>}
+                      {job.mode === "replace" && job.action.id !== "structured" && <button onClick={() => onApply(job, "insert")}>Insérer dessous</button>}
                       <button onClick={() => retryJob(job)}>Réessayer</button>
                       <button onClick={() => removeJob(job.id)}>Ignorer</button>
                     </div>
