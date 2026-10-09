@@ -31,6 +31,9 @@ export const welcomeBlocks = [
   { type: "paragraph", content: [] },
   { type: "heading", props: { level: 2 }, content: text("Raccourcis") },
   shortcut("⌘⇧P", "photo de la diapo depuis l'iPhone"),
+  shortcut("⇧⌘E", "transcrire le texte d'une image collée ou d'une photo (⌥⌘E : texte brut instantané)"),
+  shortcut("⌘J", "agent IA sur le bloc : améliorer, reformuler, en tableau, en graphique…"),
+  shortcut("⇧⌘D", "afficher une page en dossier (fichiers, PDF, sous-pages) ou en document"),
   shortcut("⌥⌘P", "choisir l'appareil ou scanner un document"),
   shortcut("⌘K ou ⌘P", "chercher une page, un mot dans tes notes ou sur tes diapos, une commande"),
   shortcut("⌘N / ⌘⇧N", "nouvelle page / nouvelle sous-page"),
@@ -42,7 +45,7 @@ export const welcomeBlocks = [
 ];
 
 export const seedCourses = [
-  { title: "Stratégie", icon: "♟️" },
+  { title: "Stratégie", icon: "🧭" },
   { title: "Gestion de projet", icon: "📐" },
   { title: "Recherche en management", icon: "🔎" },
 ];

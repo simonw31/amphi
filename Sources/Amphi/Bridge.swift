@@ -25,7 +25,8 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             result = store.getPage(id: string("id") ?? "") ?? NSNull()
         case "createPage":
             result = store.createPage(parentId: string("parentId"), title: string("title") ?? "",
-                                      icon: string("icon") ?? "", content: string("content") ?? "")
+                                      icon: string("icon") ?? "", content: string("content") ?? "",
+                                      view: string("view") ?? "doc")
         case "savePage":
             guard let id = string("id") else { return replyHandler(nil, "id manquant") }
             store.savePage(id: id, title: string("title") ?? "", icon: string("icon") ?? "",
@@ -42,7 +43,58 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             store.deletePage(id: string("id") ?? "")
             result = true
         case "search":
-            result = store.search(string("query") ?? "")
+            result = store.search(string("query") ?? "") + store.searchFiles(string("query") ?? "")
+        case "renamePage":
+            store.renamePage(id: string("id") ?? "", title: string("title") ?? "", icon: string("icon") ?? "")
+            result = true
+        case "setPageView":
+            store.setPageView(id: string("id") ?? "", view: string("view") ?? "doc")
+            result = true
+        case "getFile":
+            result = store.getFile(id: string("id") ?? "") ?? NSNull()
+        case "listFiles":
+            result = store.listFiles(pageId: string("pageId") ?? "")
+        case "importFiles":
+            app.importFilesWithPanel(pageId: string("pageId")) { rows in replyHandler(Self.json(rows), nil) }
+            return
+        case "importFileData":
+            guard let base64 = string("data"), let data = Data(base64Encoded: base64) else {
+                return replyHandler(nil, "Fichier illisible")
+            }
+            result = app.importFileData(data, name: string("name") ?? "Fichier", pageId: string("pageId")) ?? NSNull()
+        case "renameFile":
+            store.renameFile(id: string("id") ?? "", name: string("name") ?? "")
+            result = true
+        case "moveFile":
+            store.moveFile(id: string("id") ?? "", pageId: string("pageId"))
+            result = true
+        case "deleteFile":
+            store.deleteFile(id: string("id") ?? "")
+            result = true
+        case "openFile":
+            app.openFile(id: string("id") ?? "")
+            result = true
+        case "revealFile":
+            app.revealFile(id: string("id") ?? "")
+            result = true
+        case "quickLook":
+            app.quickLook(ids: params["ids"] as? [String] ?? [])
+            result = true
+        case "fileText":
+            app.fileText(id: string("id") ?? "") { text in replyHandler(Self.json(text), nil) }
+            return
+        case "showPDF":
+            app.showPDF(id: string("id") ?? "", rect: params["rect"] as? [String: Double] ?? [:])
+            result = true
+        case "hidePDF":
+            app.hidePDF()
+            result = true
+        case "closePDF":
+            app.closePDF()
+            result = true
+        case "ocrImage":
+            app.ocrImage(url: string("url") ?? "") { text in replyHandler(Self.json(text), nil) }
+            return
         case "setCurrentPage":
             app.currentPageId = string("id")
             result = true

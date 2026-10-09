@@ -1,0 +1,110 @@
+import { useState } from "react";
+import { BlockNoteSchema, defaultBlockSpecs } from "@blocknote/core";
+import { createReactBlockSpec } from "@blocknote/react";
+import { BarChart3, Pencil } from "lucide-react";
+import { CHART_KINDS, ChartView, parseChartData, type ChartKind } from "./Chart";
+
+const SAMPLE = "Année;Chiffre d'affaires;Résultat\n2022;120;14\n2023;138;17\n2024;151;21\n2025;167;19";
+
+/** Bloc « Graphique » : données collées en tableau (CSV), rendu en colonnes, barres, courbes, aires ou anneau. */
+export const ChartBlock = createReactBlockSpec(
+  {
+    type: "chart",
+    propSchema: {
+      kind: { default: "bar" },
+      title: { default: "" },
+      unit: { default: "" },
+      data: { default: SAMPLE },
+    },
+    content: "none",
+  },
+  {
+    render: ({ block, editor }) => {
+      const [editing, setEditing] = useState(false);
+      const props = block.props as { kind: ChartKind; title: string; unit: string; data: string };
+      const update = (patch: Partial<typeof props>) => editor.updateBlock(block, { props: patch } as any);
+      const data = parseChartData(props.data);
+      return (
+        <div className="chart-block" contentEditable={false} onKeyDown={(e) => editing && e.stopPropagation()}>
+          <button className="chart-edit" onClick={() => setEditing((v) => !v)}>
+            <Pencil size={13} /> {editing ? "Terminer" : "Modifier"}
+          </button>
+          <ChartView kind={props.kind} title={props.title} unit={props.unit} data={data} />
+          {editing && (
+            <div className="chart-editor" onPaste={(e) => e.stopPropagation()}>
+              <div className="segmented">
+                {CHART_KINDS.map((k) => (
+                  <button key={k.id} className={props.kind === k.id ? "on" : ""} onClick={() => update({ kind: k.id })}>
+                    {k.label}
+                  </button>
+                ))}
+              </div>
+              <div className="chart-editor-row">
+                <label>
+                  Titre
+                  <input value={props.title} placeholder="Évolution du chiffre d'affaires" onChange={(e) => update({ title: e.target.value })} />
+                </label>
+                <label className="narrow">
+                  Unité
+                  <input value={props.unit} placeholder="M€, %…" onChange={(e) => update({ unit: e.target.value })} />
+                </label>
+              </div>
+              <label>
+                Données — première ligne : en-têtes ; une ligne par catégorie (copie-colle depuis Excel ou Numbers)
+                <textarea rows={6} value={props.data} spellCheck={false} onChange={(e) => update({ data: e.target.value })} />
+              </label>
+            </div>
+          )}
+        </div>
+      );
+    },
+  },
+);
+
+const TONES = [
+  { icon: "💡", tone: "blue", label: "Idée" },
+  { icon: "📖", tone: "purple", label: "Définition" },
+  { icon: "⚠️", tone: "yellow", label: "Attention" },
+  { icon: "✅", tone: "green", label: "À retenir" },
+  { icon: "❓", tone: "gray", label: "Question" },
+  { icon: "🔥", tone: "red", label: "Important" },
+];
+
+/** Bloc « Encadré » : définition, point d'attention, à retenir… Cliquer l'icône change le style. */
+export const CalloutBlock = createReactBlockSpec(
+  {
+    type: "callout",
+    propSchema: { icon: { default: "💡" }, tone: { default: "blue" } },
+    content: "inline",
+  },
+  {
+    render: ({ block, editor, contentRef }) => {
+      const props = block.props as { icon: string; tone: string };
+      const next = () => {
+        const i = TONES.findIndex((t) => t.icon === props.icon);
+        const t = TONES[(i + 1) % TONES.length];
+        editor.updateBlock(block, { props: { icon: t.icon, tone: t.tone } } as any);
+      };
+      return (
+        <div className={`callout tone-${props.tone}`}>
+          <button className="callout-icon" contentEditable={false} onClick={next} title="Changer le style">
+            {props.icon}
+          </button>
+          <div className="callout-text" ref={contentRef} />
+        </div>
+      );
+    },
+  },
+);
+
+export const CALLOUT_PRESETS = TONES;
+
+export const schema = BlockNoteSchema.create({
+  blockSpecs: {
+    ...defaultBlockSpecs,
+    chart: ChartBlock(),
+    callout: CalloutBlock(),
+  },
+});
+
+export const ChartIcon = BarChart3;

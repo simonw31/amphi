@@ -12,6 +12,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var importMenuItem: NSMenuItem?
     private let menuAnchor = NSView()
     private var insertMenu: NSMenu?
+    private let pdfOverlay = PDFOverlay()
+    private let quickLook = QuickLookController()
+    private var contentContainer: NSView?
     private let processingQueue = DispatchQueue(label: "amphi.images", qos: .userInitiated)
 
     private var straightenSlides: Bool {
@@ -49,8 +52,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private func buildWindow() {
         let config = WKWebViewConfiguration()
         let webRoot = Bundle.main.resourceURL!.appendingPathComponent("web", isDirectory: true)
-        config.setURLSchemeHandler(SchemeHandler(webRoot: webRoot, assetsRoot: store!.assetsDirectory),
-                                   forURLScheme: SchemeHandler.scheme)
+        let schemeHandler = SchemeHandler(webRoot: webRoot, assetsRoot: store!.assetsDirectory)
+        schemeHandler.fileURL = { [weak self] id in self?.store?.fileURL(id: id) }
+        schemeHandler.thumbsRoot = store!.thumbsDirectory
+        config.setURLSchemeHandler(schemeHandler, forURLScheme: SchemeHandler.scheme)
         bridge.app = self
         config.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "amphi")
         // Les erreurs JavaScript finissent dans ~/Library/Logs/Amphi.log.
@@ -65,6 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         webView.allowsMagnification = false
         webView.setValue(false, forKey: "drawsBackground")
         if #available(macOS 13.3, *) { webView.isInspectable = true }
+        webView.quickLook = quickLook
         webView.onImage = { [weak self] image, isScan in self?.handleIncomingPhoto(image, isScan: isScan) }
 
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 820),
@@ -80,6 +86,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
 
         let container = NSView()
+        // Fond translucide de macOS sous la barre latérale (l'interface laisse cette zone transparente).
+        let vibrancy = NSVisualEffectView()
+        vibrancy.material = .sidebar
+        vibrancy.blendingMode = .behindWindow
+        vibrancy.state = .followsWindowActiveState
+        vibrancy.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(vibrancy)
+        NSLayoutConstraint.activate([
+            vibrancy.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            vibrancy.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            vibrancy.topAnchor.constraint(equalTo: container.topAnchor),
+            vibrancy.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ])
         webView.translatesAutoresizingMaskIntoConstraints = false
         let strip = DragStripView()
         strip.translatesAutoresizingMaskIntoConstraints = false
@@ -94,9 +113,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             strip.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 80),
             strip.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             strip.topAnchor.constraint(equalTo: container.topAnchor),
-            strip.heightAnchor.constraint(equalToConstant: 14),
+            strip.heightAnchor.constraint(equalToConstant: 8),
         ])
         window.contentView = container
+        contentContainer = container
         window.setFrameAutosaveName("AmphiMainWindow")
         if !window.setFrameUsingName("AmphiMainWindow") { window.center() }
         window.makeKeyAndOrderFront(nil)
@@ -131,6 +151,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let file = NSMenu(title: "Fichier")
         file.addItem(command("Nouvelle page", "newPage", key: "n"))
         file.addItem(command("Nouvelle sous-page", "newSubpage", key: "n", modifiers: [.command, .shift]))
+        file.addItem(command("Nouveau dossier", "newFolder", key: "n", modifiers: [.command, .option]))
+        file.addItem(command("Importer des fichiers…", "importFiles", key: "i", modifiers: [.command, .shift]))
         file.addItem(.separator())
         file.addItem(command("Palette de commandes…", "palette", key: "k"))
         file.addItem(command("Aller à une page…", "palette", key: "p"))
@@ -177,6 +199,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         ai.addItem(command("Agent sur le bloc…", "aiBlock", key: "j"))
         ai.addItem(command("Prompt personnalisé sur le bloc…", "aiCustom", key: "j", modifiers: [.command, .shift]))
         ai.addItem(.separator())
+        ai.addItem(command("Transcrire l'image", "transcribe", key: "e", modifiers: [.command, .shift]))
+        ai.addItem(command("Texte brut de l'image (instantané)", "transcribeRaw", key: "e", modifiers: [.command, .option]))
+        ai.addItem(command("Transcrire automatiquement les images collées", "toggleAutoTranscribe", key: ""))
+        ai.addItem(command("Bloc → graphique", "aiChart", key: ""))
+        ai.addItem(.separator())
         ai.addItem(command("Fiche de révision de la page", "aiSheet", key: ""))
         ai.addItem(command("Quiz sur la page", "aiQuiz", key: ""))
         ai.addItem(command("Flashcards de la page", "aiCards", key: ""))
@@ -196,6 +223,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let view = NSMenu(title: "Présentation")
         view.addItem(command("Afficher/masquer la barre latérale", "toggleSidebar", key: "s", modifiers: [.command, .control]))
         view.addItem(command("Mode amphi", "focusMode", key: "f", modifiers: [.command, .shift]))
+        view.addItem(command("Afficher en dossier / en document", "toggleView", key: "d", modifiers: [.command, .shift]))
         view.addItem(.separator())
         view.addItem(withTitle: "Agrandir le texte", action: #selector(zoomIn(_:)), keyEquivalent: "+").target = self
         view.addItem(withTitle: "Réduire le texte", action: #selector(zoomOut(_:)), keyEquivalent: "-").target = self
@@ -397,6 +425,96 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         return "\(SchemeHandler.scheme)://asset/\(file)"
     }
 
+    // MARK: - Fichiers
+
+    func importFilesWithPanel(pageId: String?, completion: @escaping ([[String: Any]]) -> Void) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.prompt = "Importer"
+        panel.message = "Choisis les fichiers à ranger dans ce dossier (PDF, Word, PowerPoint, images…)"
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let self else { return completion([]) }
+            completion(panel.urls.compactMap { self.importFile(at: $0, pageId: pageId) })
+        }
+    }
+
+    func importFile(at url: URL, pageId: String?) -> [String: Any]? {
+        guard let store, let row = try? store.importFile(from: url, pageId: pageId) else { return nil }
+        indexFileText(row)
+        return row
+    }
+
+    func importFileData(_ data: Data, name: String, pageId: String?) -> [String: Any]? {
+        guard let store, let row = try? store.addFile(data: data, name: name, pageId: pageId) else { return nil }
+        indexFileText(row)
+        return row
+    }
+
+    /// Le texte des PDF et documents est indexé en arrière-plan pour la recherche.
+    private func indexFileText(_ row: [String: Any]) {
+        guard let id = row["id"] as? String, let url = store?.fileURL(id: id) else { return }
+        processingQueue.async { [weak self] in
+            let text = Store.extractText(from: url)
+            DispatchQueue.main.async {
+                self?.store?.indexFile(id: id, text: text)
+                Log.info("Fichier indexé : \(url.lastPathComponent) (\(text.count) caractères)")
+            }
+        }
+    }
+
+    func fileText(id: String, completion: @escaping (String) -> Void) {
+        guard let url = store?.fileURL(id: id) else { return completion("") }
+        processingQueue.async {
+            let text = Store.extractText(from: url)
+            DispatchQueue.main.async { completion(text) }
+        }
+    }
+
+    func openFile(id: String) {
+        if let url = store?.fileURL(id: id) { NSWorkspace.shared.open(url) }
+    }
+
+    func revealFile(id: String) {
+        if let url = store?.fileURL(id: id) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+    }
+
+    func quickLook(ids: [String]) {
+        let urls = ids.compactMap { store?.fileURL(id: $0) }
+        guard !urls.isEmpty else { return }
+        window.makeFirstResponder(webView)
+        quickLook.show(urls)
+    }
+
+    /// Place le lecteur PDF natif sur le rectangle (en points CSS) que l'interface lui réserve.
+    func showPDF(id: String, rect: [String: Double]) {
+        guard let url = store?.fileURL(id: id), let container = contentContainer,
+              let x = rect["x"], let y = rect["y"], let width = rect["width"], let height = rect["height"] else { return }
+        let zoom = webView.pageZoom
+        let flippedY = webView.bounds.height - (y + height) * zoom
+        pdfOverlay.show(url: url, fileId: id, frame: NSRect(x: x * zoom, y: flippedY, width: width * zoom, height: height * zoom),
+                        in: container, above: webView)
+    }
+
+    func hidePDF() { pdfOverlay.hide() }
+
+    /// Un lien amphi://file/… (bloc fichier dans une note) s'ouvre dans le lecteur de l'app.
+    private func openAmphiFile(_ url: URL) -> Bool {
+        guard url.scheme == SchemeHandler.scheme, url.host == "file" else { return false }
+        emit(["type": "openFile", "id": url.deletingPathExtension().lastPathComponent])
+        return true
+    }
+    func closePDF() { pdfOverlay.close() }
+
+    func ocrImage(url: String, completion: @escaping (String) -> Void) {
+        guard let store, let name = URL(string: url)?.lastPathComponent else { return completion("") }
+        let path = store.assetsDirectory.appendingPathComponent(name)
+        processingQueue.async {
+            let text = (try? Data(contentsOf: path)).map { ImageProcessor.recognizeText(in: $0) } ?? ""
+            DispatchQueue.main.async { completion(text) }
+        }
+    }
+
     // MARK: - Dialogues et liens
 
     func confirm(title: String, message: String, action: String) -> Bool {
@@ -410,6 +528,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if let url = action.request.url, openAmphiFile(url) { return decisionHandler(.cancel) }
         if let url = action.request.url, ["http", "https", "mailto"].contains(url.scheme ?? ""),
            action.navigationType == .linkActivated || action.targetFrame == nil {
             NSWorkspace.shared.open(url)
@@ -433,7 +552,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let url = action.request.url { NSWorkspace.shared.open(url) }
+        if let url = action.request.url, !openAmphiFile(url) { NSWorkspace.shared.open(url) }
         return nil
     }
 

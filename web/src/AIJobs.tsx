@@ -1,5 +1,19 @@
 import { Fragment, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
-import { cancelJob, ENGINE_LABEL, removeJob, retryJob, useJobs, type Engine, type Job } from "./ai";
+import { Sparkles, X } from "lucide-react";
+import { cancelJob, ENGINE_LABEL, parseJsonReply, removeJob, retryJob, useJobs, type Engine, type Job } from "./ai";
+import { ChartView, parseChartData, type ChartKind } from "./Chart";
+
+function ResultPreview({ job }: { job: Job }) {
+  if (job.action.id === "chart") {
+    try {
+      const spec = parseJsonReply<{ kind: ChartKind; title: string; unit: string; data: string }>(job.result ?? "");
+      return <ChartView kind={spec.kind || "bar"} title={spec.title} unit={spec.unit ?? ""} data={parseChartData(spec.data ?? "")} />;
+    } catch {
+      return <div className="ai-card-body error">Réponse illisible pour un graphique.</div>;
+    }
+  }
+  return <MiniMarkdown text={job.result ?? ""} />;
+}
 
 type Box = { top: number; left: number; width: number; height: number };
 
@@ -118,7 +132,7 @@ export function AIJobsLayer({
                 <span className="ai-chip-dot" />
                 {ENGINE_LABEL[job.engine]} · {job.label.length > 28 ? `${job.label.slice(0, 28)}…` : job.label} · {seconds} s
                 <button onClick={() => cancelJob(job.id)} aria-label="Annuler" title="Annuler">
-                  ✕
+                  <X size={11} />
                 </button>
               </div>
             )}
@@ -131,17 +145,17 @@ export function AIJobsLayer({
                 }}
               >
                 <div className="ai-card-head">
-                  <span className="ai-spark">✦</span>
+                  <Sparkles size={13} className="ai-spark" />
                   {ENGINE_LABEL[job.engine]} — {job.label}
                 </div>
                 {job.status === "done" ? (
                   <>
                     <div className="ai-card-body">
-                      <MiniMarkdown text={job.result ?? ""} />
+                      <ResultPreview job={job} />
                     </div>
                     <div className="ai-card-actions">
                       <button className="primary" onClick={() => onApply(job, job.mode)}>
-                        {job.mode === "insert" ? "Insérer sous le bloc" : "Remplacer"} <kbd>⌘↵</kbd>
+                        {job.mode === "insert" ? "Insérer sous le bloc" : job.action.id === "transcribe" ? "Remplacer l'image" : "Remplacer"} <kbd>⌘↵</kbd>
                       </button>
                       {job.mode === "replace" && <button onClick={() => onApply(job, "insert")}>Insérer dessous</button>}
                       <button onClick={() => retryJob(job)}>Réessayer</button>

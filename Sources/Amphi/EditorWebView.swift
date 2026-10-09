@@ -1,5 +1,6 @@
 import AppKit
 import ImageIO
+import Quartz
 import WebKit
 
 /// La WebView de l'éditeur. Elle se déclare capable de recevoir une image : c'est ce qui
@@ -50,6 +51,21 @@ final class EditorWebView: WKWebView, NSServicesMenuRequestor {
         let scale = max(1, 2400 / max(nsImage.size.width, nsImage.size.height))
         rect.size = CGSize(width: nsImage.size.width * scale, height: nsImage.size.height * scale)
         return nsImage.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+    }
+
+    // Quick Look : la WebView pilote le panneau d'aperçu quand elle a le focus.
+    var quickLook: QuickLookController?
+
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { quickLook != nil }
+
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        panel.dataSource = quickLook
+        panel.delegate = quickLook
+    }
+
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        panel.dataSource = nil
+        panel.delegate = nil
     }
 
     /// Ajoute l'entrée iPhone au menu contextuel (clic droit) de l'éditeur.

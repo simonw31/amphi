@@ -5,6 +5,7 @@ type Db = {
   pages: (Page & { plain: string; deleted?: boolean })[];
   state: string | null;
   quizzes?: any[];
+  files?: any[];
   cards?: any[];
 };
 
@@ -30,8 +31,34 @@ function load(): Db {
   try {
     return JSON.parse(localStorage.getItem(KEY) ?? "") as Db;
   } catch {
-    return { pages: [], state: null };
+    return location.search.includes("demo") ? demoDb() : { pages: [], state: null };
   }
+}
+
+/** Données de démonstration (?demo dans l'URL) pour vérifier le rendu des blocs. */
+function demoDb(): Db {
+  const t = (text: string, bold = false) => [{ type: "text", text, styles: bold ? { bold: true } : {} }];
+  const now = Date.now() / 1000;
+  const content = [
+    { id: "b1", type: "paragraph", content: t("Le cours porte sur l'analyse concurrentielle et la performance financière.") },
+    { id: "b2", type: "callout", props: { icon: "📖", tone: "purple" }, content: [...t("BFR", true), ...t(" : besoin de financement du cycle d'exploitation (stocks + créances − dettes fournisseurs).")] },
+    { id: "b3", type: "chart", props: { kind: "bar", title: "Chiffre d'affaires et résultat", unit: "M€", data: "Année;Chiffre d'affaires;Résultat\n2022;120;14\n2023;138;17\n2024;151;21\n2025;167;19" } },
+    { id: "b4", type: "image", props: { url: fakeSlide() } },
+    { id: "b5", type: "chart", props: { kind: "line", title: "Part de marché", unit: "%", data: "Trimestre;Airbnb;Booking\nT1;31;42\nT2;33;41\nT3;36;40\nT4;38;39" } },
+  ];
+  return {
+    state: JSON.stringify({ currentId: "demo", expanded: ["cours"], sidebar: true }),
+    pages: [
+      { id: "cours", parentId: null, title: "Cours", icon: "🎓", content: "", plain: "", sort: 1, updatedAt: now, view: "folder" } as any,
+      { id: "demo", parentId: "cours", title: "Stratégie — séance 4", icon: "♟️", content: JSON.stringify(content), plain: "", sort: 1, updatedAt: now },
+      { id: "p2", parentId: "cours", title: "Finance d'entreprise", icon: "💶", content: "", plain: "", sort: 2, updatedAt: now },
+    ],
+    files: [
+      { id: "f1", pageId: "cours", name: "Cours 3 - Stratégie concurrentielle.pdf", ext: "pdf", size: 2400000, createdAt: now },
+      { id: "f2", pageId: "cours", name: "Cas Tereos.docx", ext: "docx", size: 180000, createdAt: now },
+      { id: "f3", pageId: "cours", name: "Slides séance 4.pptx", ext: "pptx", size: 5300000, createdAt: now },
+    ],
+  };
 }
 
 function save(db: Db) {
@@ -61,7 +88,9 @@ export async function mockCall(method: string, params: Record<string, any>): Pro
   const now = Date.now() / 1000;
   switch (method) {
     case "listPages":
-      return db.pages.filter((p) => !p.deleted).map(meta);
+      return db.pages
+        .filter((p) => !p.deleted)
+        .map((p) => ({ ...meta(p), fileCount: (db.files ?? []).filter((f) => f.pageId === p.id && !f.deleted).length }));
     case "getPage":
       return db.pages.find((p) => p.id === params.id && !p.deleted) ?? null;
     case "createPage": {
@@ -72,6 +101,7 @@ export async function mockCall(method: string, params: Record<string, any>): Pro
         title: params.title ?? "",
         icon: params.icon ?? "",
         content: params.content ?? "",
+        view: params.view ?? "doc",
         plain: "",
         sort: Math.max(0, ...siblings.map((p) => p.sort)) + 1,
         updatedAt: now,
@@ -119,6 +149,50 @@ export async function mockCall(method: string, params: Record<string, any>): Pro
       setTimeout(() => emitNative({ type: "photoIncoming" }), 300);
       setTimeout(() => emitNative({ type: "insertImage", url: fakeSlide(), pageId: null, straightened: true }), 900);
       return true;
+    case "listFiles":
+      return (db.files ?? []).filter((f) => f.pageId === params.pageId && !f.deleted);
+    case "getFile":
+      return (db.files ?? []).find((f) => f.id === params.id) ?? null;
+    case "importFileData": {
+      const ext = String(params.name).split(".").pop()?.toLowerCase() ?? "";
+      const file = { id: crypto.randomUUID(), pageId: params.pageId, name: params.name, ext, size: Math.round(String(params.data).length * 0.75), createdAt: now };
+      db.files = [...(db.files ?? []), file];
+      save(db);
+      return file;
+    }
+    case "importFiles": {
+      const samples = ["Cours 3 - Stratégie concurrentielle.pdf", "Cas Tereos.docx", "Slides séance 4.pptx", "Données marché.xlsx"];
+      const added = samples.map((name) => ({ id: crypto.randomUUID(), pageId: params.pageId, name, ext: name.split(".").pop(), size: 240000 + Math.round(Math.random() * 3e6), createdAt: now }));
+      db.files = [...(db.files ?? []), ...added];
+      save(db);
+      return added;
+    }
+    case "renameFile":
+    case "moveFile":
+    case "deleteFile": {
+      const file = (db.files ?? []).find((f) => f.id === params.id);
+      if (file && method === "renameFile") file.name = params.name;
+      if (file && method === "moveFile") file.pageId = params.pageId;
+      if (file && method === "deleteFile") file.deleted = true;
+      save(db);
+      return true;
+    }
+    case "renamePage": {
+      const page = db.pages.find((p) => p.id === params.id);
+      if (page) Object.assign(page, { title: params.title, icon: params.icon });
+      save(db);
+      return true;
+    }
+    case "setPageView": {
+      const page = db.pages.find((p) => p.id === params.id);
+      if (page) (page as any).view = params.view;
+      save(db);
+      return true;
+    }
+    case "fileText":
+      return "Stratégie concurrentielle. Les cinq forces de Porter : rivalité, nouveaux entrants, substituts, clients, fournisseurs.";
+    case "ocrImage":
+      return "Les 5 forces de Porter\nRivalité entre concurrents\nMenace des nouveaux entrants";
     case "agentStatus":
       return { claude: { installed: true, loggedIn: true }, codex: { installed: true, loggedIn: true } };
     case "runAgent":

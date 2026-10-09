@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { BLOCK_ACTIONS, ENGINE_LABEL, SLIDE_ACTION, setEngine, useAgentStatus, useEngine, type AIAction, type Engine } from "./ai";
+import { BLOCK_ACTIONS, CHART_ACTION, ENGINE_LABEL, SLIDE_ACTION, TRANSCRIBE_ACTION, setEngine, useAgentStatus, useEngine, type AIAction, type Engine } from "./ai";
 
 export type AIMenuTarget = {
   blockIds: string[];
@@ -64,7 +64,9 @@ export function AIMenu({
       instruction: "",
     };
     if (target.write || target.customOnly) return [custom];
-    const base = target.image ? [SLIDE_ACTION, ...BLOCK_ACTIONS.filter((a) => a.id === "summarize")] : BLOCK_ACTIONS;
+    const base = target.image
+      ? [TRANSCRIBE_ACTION, SLIDE_ACTION, ...BLOCK_ACTIONS.filter((a) => a.id === "summarize")]
+      : [...BLOCK_ACTIONS, CHART_ACTION];
     const matches = base.filter((a) => normalize(a.label).includes(q));
     return q ? [...matches, custom] : [...matches, custom];
   }, [query, target]);

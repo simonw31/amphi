@@ -1,20 +1,41 @@
 import { useState } from "react";
+import {
+  Camera,
+  ChevronRight,
+  FilePlus2,
+  FolderPlus,
+  LayoutGrid,
+  ListChecks,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  Search,
+  SquareStack,
+  Trash2,
+  FileText,
+} from "lucide-react";
 import type { PageMeta } from "./bridge";
 import { EngineSwitch } from "./AIMenu";
+import { ContextMenu, type MenuItem } from "./ContextMenu";
+import { PageGlyph } from "./icons";
 
 type Props = {
   pages: PageMeta[];
   currentId: string | null;
-  view: "page" | "tasks" | "review";
+  view: string;
   expanded: Set<string>;
   dueCount: number;
+  openTasks: number;
   running: number;
   busyPages: Set<string>;
   onToggle(id: string): void;
   onOpen(id: string): void;
-  onCreate(parentId: string | null): void;
+  onCreate(parentId: string | null, folder?: boolean): void;
   onDelete(id: string): void;
+  onRename(id: string): void;
   onMove(id: string, parentId: string | null): void;
+  onMoveItems(ids: string[], parentId: string): void;
+  onSetView(id: string, view: "doc" | "folder"): void;
   onSearch(): void;
   onPhoto(): void;
   onTasks(): void;
@@ -24,8 +45,10 @@ type Props = {
 export function Sidebar(props: Props) {
   const { pages, expanded } = props;
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const children = (parentId: string | null) =>
     pages.filter((p) => p.parentId === parentId).sort((a, b) => a.sort - b.sort);
+  const isFolder = (p: PageMeta) => p.view === "folder" || pages.some((c) => c.parentId === p.id) || (p.fileCount ?? 0) > 0;
 
   // Empêche de ranger une page dans l'une de ses propres sous-pages.
   const isDescendant = (id: string, ancestor: string): boolean => {
@@ -40,23 +63,49 @@ export function Sidebar(props: Props) {
   const drop = (e: React.DragEvent, parentId: string | null) => {
     e.preventDefault();
     setDropTarget(null);
+    const items = e.dataTransfer.getData("text/amphi-items");
+    if (items && parentId) {
+      const ids = (JSON.parse(items) as string[]).filter((id) => id !== parentId && !isDescendant(parentId, id));
+      if (ids.length) props.onMoveItems(ids, parentId);
+      return;
+    }
     const id = e.dataTransfer.getData("text/amphi-page");
     if (!id || id === parentId || (parentId && isDescendant(parentId, id))) return;
     props.onMove(id, parentId);
   };
 
+  const pageMenu = (page: PageMeta): MenuItem[] => [
+    { label: "Renommer", icon: <Pencil size={15} />, run: () => props.onRename(page.id) },
+    { label: "Nouvelle page dedans", icon: <FilePlus2 size={15} />, run: () => props.onCreate(page.id) },
+    { label: "Nouveau dossier dedans", icon: <FolderPlus size={15} />, run: () => props.onCreate(page.id, true) },
+    "separator",
+    page.view === "folder"
+      ? { label: "Afficher en document", icon: <FileText size={15} />, run: () => props.onSetView(page.id, "doc") }
+      : { label: "Afficher en dossier", icon: <LayoutGrid size={15} />, run: () => props.onSetView(page.id, "folder") },
+    "separator",
+    { label: "Supprimer", icon: <Trash2 size={15} />, danger: true, run: () => props.onDelete(page.id) },
+  ];
+
   const renderTree = (parentId: string | null, depth: number): React.ReactNode =>
     children(parentId).map((page) => {
       const kids = children(page.id);
       const open = expanded.has(page.id);
+      const folder = isFolder(page);
       return (
-        <div key={page.id}>
+        <div key={page.id} className="tree-node">
           <div
             className={`tree-row${page.id === props.currentId ? " active" : ""}${dropTarget === page.id ? " drop" : ""}`}
-            style={{ paddingLeft: 8 + depth * 14 }}
+            style={{ paddingLeft: 6 + depth * 16 }}
             onClick={() => props.onOpen(page.id)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setMenu({ x: e.clientX, y: e.clientY, items: pageMenu(page) });
+            }}
             draggable
-            onDragStart={(e) => e.dataTransfer.setData("text/amphi-page", page.id)}
+            onDragStart={(e) => {
+              e.dataTransfer.setData("text/amphi-page", page.id);
+              e.dataTransfer.setData("text/amphi-items", JSON.stringify([page.id]));
+            }}
             onDragOver={(e) => {
               e.preventDefault();
               setDropTarget(page.id);
@@ -65,40 +114,44 @@ export function Sidebar(props: Props) {
             onDrop={(e) => drop(e, page.id)}
           >
             <button
-              className={`chevron${open ? " open" : ""}${kids.length ? "" : " empty"}`}
+              className={`tree-chevron${open ? " open" : ""}${kids.length ? "" : " leaf"}`}
               onClick={(e) => {
                 e.stopPropagation();
-                props.onToggle(page.id);
+                if (kids.length) props.onToggle(page.id);
               }}
+              tabIndex={-1}
               aria-label={open ? "Replier" : "Déplier"}
             >
-              ›
+              <ChevronRight size={13} strokeWidth={2.25} />
             </button>
-            <span className="tree-icon">{page.icon || (kids.length ? "📁" : "📄")}</span>
+            <span className="tree-icon">
+              <PageGlyph page={page} folder={folder} size={16} />
+            </span>
             <span className="tree-title">{page.title || "Sans titre"}</span>
             {props.busyPages.has(page.id) && <span className="mini-ring" title="Un agent travaille sur cette page" />}
             <span className="tree-actions">
               <button
-                title="Supprimer"
+                title="Options"
                 onClick={(e) => {
                   e.stopPropagation();
-                  props.onDelete(page.id);
+                  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                  setMenu({ x: r.left, y: r.bottom + 4, items: pageMenu(page) });
                 }}
               >
-                ⌫
+                <MoreHorizontal size={14} />
               </button>
               <button
-                title="Ajouter une sous-page"
+                title="Ajouter une page dedans"
                 onClick={(e) => {
                   e.stopPropagation();
                   props.onCreate(page.id);
                 }}
               >
-                +
+                <Plus size={14} />
               </button>
             </span>
           </div>
-          {open && (kids.length ? renderTree(page.id, depth + 1) : <div className="tree-empty" style={{ paddingLeft: 34 + depth * 14 }}>Aucune page</div>)}
+          {open && kids.length > 0 && <div className="tree-children">{renderTree(page.id, depth + 1)}</div>}
         </div>
       );
     });
@@ -106,22 +159,26 @@ export function Sidebar(props: Props) {
   return (
     <aside className="sidebar">
       <div className="sidebar-top" />
-      <nav className="sidebar-actions">
-        <button onClick={props.onSearch}>
-          <span className="action-icon">⌕</span> Rechercher <kbd>⌘K</kbd>
-        </button>
-        <button onClick={() => props.onCreate(null)}>
-          <span className="action-icon">＋</span> Nouvelle page <kbd>⌘N</kbd>
-        </button>
-        <button onClick={props.onPhoto}>
-          <span className="action-icon">◉</span> Photo de la diapo <kbd>⌘⇧P</kbd>
-        </button>
+      <button className="search-pill" onClick={props.onSearch}>
+        <Search size={14} />
+        <span>Rechercher</span>
+        <kbd>⌘K</kbd>
+      </button>
+      <nav className="sidebar-nav">
         <button className={props.view === "tasks" ? "active" : ""} onClick={props.onTasks}>
-          <span className="action-icon">☑</span> Tâches <kbd>⌘⇧T</kbd>
+          <ListChecks size={16} />
+          <span>Tâches</span>
+          {props.openTasks > 0 && <span className="count">{props.openTasks}</span>}
         </button>
         <button className={props.view === "review" ? "active" : ""} onClick={props.onReview}>
-          <span className="action-icon">🃏</span> Réviser
-          {props.dueCount > 0 ? <span className="badge">{props.dueCount}</span> : <kbd>⌘⇧R</kbd>}
+          <SquareStack size={16} />
+          <span>Réviser</span>
+          {props.dueCount > 0 && <span className="badge">{props.dueCount}</span>}
+        </button>
+        <button onClick={props.onPhoto}>
+          <Camera size={16} />
+          <span>Photo de la diapo</span>
+          <kbd>⇧⌘P</kbd>
         </button>
       </nav>
       <div
@@ -133,7 +190,15 @@ export function Sidebar(props: Props) {
         onDragLeave={() => setDropTarget(null)}
         onDrop={(e) => drop(e, null)}
       >
-        Pages
+        <span>Mes cours</span>
+        <span className="section-actions">
+          <button title="Nouveau dossier (⌥⌘N)" onClick={() => props.onCreate(null, true)}>
+            <FolderPlus size={14} />
+          </button>
+          <button title="Nouvelle page (⌘N)" onClick={() => props.onCreate(null)}>
+            <Plus size={15} />
+          </button>
+        </span>
       </div>
       <div className="tree">{renderTree(null, 0)}</div>
       <div className="sidebar-foot">
@@ -144,6 +209,7 @@ export function Sidebar(props: Props) {
         )}
         <EngineSwitch />
       </div>
+      {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
     </aside>
   );
 }

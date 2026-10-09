@@ -9,6 +9,8 @@ final class Store {
     let directory: URL
     let assetsDirectory: URL
     let markdownDirectory: URL
+    let filesDirectory: URL
+    let thumbsDirectory: URL
     private var db: OpaquePointer?
 
     init() throws {
@@ -16,6 +18,10 @@ final class Store {
         directory = support.appendingPathComponent("Amphi", isDirectory: true)
         assetsDirectory = directory.appendingPathComponent("assets", isDirectory: true)
         markdownDirectory = directory.appendingPathComponent("markdown", isDirectory: true)
+        filesDirectory = directory.appendingPathComponent("files", isDirectory: true)
+        thumbsDirectory = directory.appendingPathComponent("thumbs", isDirectory: true)
+        try FileManager.default.createDirectory(at: filesDirectory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: thumbsDirectory, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: assetsDirectory, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: markdownDirectory, withIntermediateDirectories: true)
 
@@ -74,11 +80,30 @@ final class Store {
                 created_at REAL NOT NULL
             );
             CREATE INDEX IF NOT EXISTS cards_due ON cards(due);
+            CREATE TABLE IF NOT EXISTS files (
+                id TEXT PRIMARY KEY,
+                page_id TEXT,
+                name TEXT NOT NULL,
+                file TEXT NOT NULL,
+                ext TEXT NOT NULL DEFAULT '',
+                size REAL NOT NULL DEFAULT 0,
+                created_at REAL NOT NULL,
+                deleted_at REAL
+            );
+            CREATE INDEX IF NOT EXISTS files_page ON files(page_id);
+            CREATE VIRTUAL TABLE IF NOT EXISTS file_search USING fts5(
+                file_id UNINDEXED, name, body,
+                tokenize = 'unicode61 remove_diacritics 2'
+            );
             CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(
                 page_id UNINDEXED, title, body,
                 tokenize = 'unicode61 remove_diacritics 2'
             );
             """)
+        // Migration : mode d'affichage d'une page (document ou dossier).
+        if !query("PRAGMA table_info(pages)").contains(where: { $0["name"] as? String == "view" }) {
+            run("ALTER TABLE pages ADD COLUMN view TEXT NOT NULL DEFAULT 'doc'")
+        }
         Log.info("Base ouverte : \(path)")
     }
 
@@ -88,19 +113,30 @@ final class Store {
 
     func listPages() -> [[String: Any]] {
         query("""
-            SELECT id, parent_id AS parentId, title, icon, sort, updated_at AS updatedAt
-            FROM pages WHERE deleted_at IS NULL ORDER BY sort, created_at
+            SELECT p.id, p.parent_id AS parentId, p.title, p.icon, p.sort, p.updated_at AS updatedAt, p.view,
+                   p.created_at AS createdAt,
+                   (SELECT COUNT(*) FROM files f WHERE f.page_id = p.id AND f.deleted_at IS NULL) AS fileCount
+            FROM pages p WHERE p.deleted_at IS NULL ORDER BY p.sort, p.created_at
             """)
     }
 
     func getPage(id: String) -> [String: Any]? {
         query("""
-            SELECT id, parent_id AS parentId, title, icon, content, updated_at AS updatedAt
+            SELECT id, parent_id AS parentId, title, icon, content, updated_at AS updatedAt, view
             FROM pages WHERE id = ? AND deleted_at IS NULL
             """, [id]).first
     }
 
-    func createPage(parentId: String?, title: String, icon: String, content: String) -> [String: Any] {
+    func renamePage(id: String, title: String, icon: String) {
+        run("UPDATE pages SET title = ?, icon = ?, updated_at = ? WHERE id = ?", [title, icon, Date().timeIntervalSince1970, id])
+        reindex(pageId: id)
+    }
+
+    func setPageView(id: String, view: String) {
+        run("UPDATE pages SET view = ? WHERE id = ?", [view, id])
+    }
+
+    func createPage(parentId: String?, title: String, icon: String, content: String, view: String = "doc") -> [String: Any] {
         let id = UUID().uuidString.lowercased()
         let now = Date().timeIntervalSince1970
         let maxSort = query(
@@ -108,9 +144,9 @@ final class Store {
             [parentId]
         ).first?["m"] as? Double ?? 0
         run("""
-            INSERT INTO pages (id, parent_id, title, icon, content, sort, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """, [id, parentId, title, icon, content, maxSort + 1, now, now])
+            INSERT INTO pages (id, parent_id, title, icon, content, sort, created_at, updated_at, view)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, [id, parentId, title, icon, content, maxSort + 1, now, now, view])
         reindex(pageId: id)
         return getPage(id: id) ?? ["id": id]
     }
@@ -148,6 +184,9 @@ final class Store {
             run("UPDATE pages SET deleted_at = ? WHERE id = ?", [now, pageId])
             run("DELETE FROM search WHERE page_id = ?", [pageId])
             removeMarkdown(id: pageId)
+            for file in query("SELECT id FROM files WHERE page_id = ?", [pageId]) {
+                if let fileId = file["id"] as? String { deleteFile(id: fileId) }
+            }
         }
     }
 

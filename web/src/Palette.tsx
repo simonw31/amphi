@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { CornerDownLeft, Search, Zap } from "lucide-react";
 import { call, type PageMeta, type SearchHit } from "./bridge";
+import { FileGlyph, PageGlyph } from "./icons";
 
 export type PaletteAction = { id: string; label: string; hint?: string; run(): void };
 
 type Item =
   | { kind: "action"; key: string; action: PaletteAction }
-  | { kind: "page"; key: string; page: PageMeta; snippet?: string };
+  | { kind: "page"; key: string; page: PageMeta; snippet?: string }
+  | { kind: "file"; key: string; hit: SearchHit };
 
 const normalize = (s: string) =>
   s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
@@ -27,12 +30,14 @@ export function Palette({
   actions,
   pathOf,
   onOpen,
+  onOpenFile,
   onClose,
 }: {
   pages: PageMeta[];
   actions: PaletteAction[];
   pathOf(id: string): string;
   onOpen(id: string): void;
+  onOpenFile(id: string): void;
   onClose(): void;
 }) {
   const [query, setQuery] = useState("");
@@ -40,7 +45,7 @@ export function Palette({
   const [index, setIndex] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
 
-  // Recherche plein texte (notes + texte lu sur les diapos), légèrement différée.
+  // Recherche plein texte (notes, texte des diapos, PDF et documents), légèrement différée.
   useEffect(() => {
     if (query.trim().length < 2) return setHits([]);
     const t = window.setTimeout(() => {
@@ -49,28 +54,33 @@ export function Palette({
     return () => window.clearTimeout(t);
   }, [query]);
 
-  const items = useMemo<Item[]>(() => {
+  const isFolder = (p: PageMeta) => p.view === "folder" || pages.some((c) => c.parentId === p.id);
+
+  const groups = useMemo<{ title: string; items: Item[] }[]>(() => {
     const q = normalize(query.trim());
     if (!q) {
       const recent = [...pages].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 6);
       return [
-        ...recent.map((page) => ({ kind: "page" as const, key: page.id, page })),
-        ...actions.map((action) => ({ kind: "action" as const, key: action.id, action })),
+        { title: "Récentes", items: recent.map((page) => ({ kind: "page" as const, key: page.id, page })) },
+        { title: "Commandes", items: actions.slice(0, 8).map((action) => ({ kind: "action" as const, key: action.id, action })) },
       ];
     }
     const titleMatches = pages.filter((p) => normalize(p.title || "Sans titre").includes(q));
     const seen = new Set(titleMatches.map((p) => p.id));
+    const snippets = new Map(hits.filter((h) => h.kind !== "file").map((h) => [h.id, h.snippet]));
     const contentMatches = hits
-      .filter((h) => !seen.has(h.id))
+      .filter((h) => h.kind !== "file" && !seen.has(h.id))
       .map((h) => ({ page: pages.find((p) => p.id === h.id), snippet: h.snippet }))
       .filter((h): h is { page: PageMeta; snippet: string } => Boolean(h.page));
-    const snippets = new Map(hits.map((h) => [h.id, h.snippet]));
     return [
-      ...actions.filter((a) => normalize(a.label).includes(q)).map((action) => ({ kind: "action" as const, key: action.id, action })),
-      ...titleMatches.map((page) => ({ kind: "page" as const, key: page.id, page, snippet: snippets.get(page.id) })),
-      ...contentMatches.map(({ page, snippet }) => ({ kind: "page" as const, key: page.id, page, snippet })),
-    ];
+      { title: "Pages", items: titleMatches.map((page) => ({ kind: "page" as const, key: page.id, page, snippet: snippets.get(page.id) })) },
+      { title: "Dans tes notes", items: contentMatches.map(({ page, snippet }) => ({ kind: "page" as const, key: page.id, page, snippet })) },
+      { title: "Documents", items: hits.filter((h) => h.kind === "file").map((hit) => ({ kind: "file" as const, key: hit.id, hit })) },
+      { title: "Commandes", items: actions.filter((a) => normalize(a.label).includes(q)).map((action) => ({ kind: "action" as const, key: action.id, action })) },
+    ].filter((g) => g.items.length);
   }, [query, pages, actions, hits]);
+
+  const items: Item[] = groups.flatMap((g) => g.items);
 
   useEffect(() => setIndex(0), [query]);
   useEffect(() => {
@@ -81,62 +91,96 @@ export function Palette({
     if (!item) return;
     onClose();
     if (item.kind === "action") item.action.run();
+    else if (item.kind === "file") onOpenFile(item.hit.id);
     else onOpen(item.page.id);
   };
+
+  let position = -1;
 
   return (
     <div className="palette-backdrop" onMouseDown={onClose}>
       <div className="palette" onMouseDown={(e) => e.stopPropagation()}>
-        <input
-          autoFocus
-          placeholder="Chercher une page, un mot de tes cours ou une commande…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "ArrowDown" || (e.ctrlKey && e.key === "n")) {
-              e.preventDefault();
-              setIndex((i) => Math.min(i + 1, items.length - 1));
-            } else if (e.key === "ArrowUp" || (e.ctrlKey && e.key === "p")) {
-              e.preventDefault();
-              setIndex((i) => Math.max(i - 1, 0));
-            } else if (e.key === "Enter") {
-              e.preventDefault();
-              choose(items[index]);
-            } else if (e.key === "Escape") {
-              e.preventDefault();
-              onClose();
-            }
-          }}
-        />
+        <div className="palette-input">
+          <Search size={18} />
+          <input
+            autoFocus
+            placeholder="Chercher une page, un mot dans tes cours ou tes PDF, une commande…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown" || (e.ctrlKey && e.key === "n")) {
+                e.preventDefault();
+                setIndex((i) => Math.min(i + 1, items.length - 1));
+              } else if (e.key === "ArrowUp" || (e.ctrlKey && e.key === "p")) {
+                e.preventDefault();
+                setIndex((i) => Math.max(i - 1, 0));
+              } else if (e.key === "Enter") {
+                e.preventDefault();
+                choose(items[index]);
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                onClose();
+              }
+            }}
+          />
+        </div>
         <div className="palette-list" ref={listRef}>
-          {!query.trim() && pages.length > 0 && <div className="palette-group">Récentes</div>}
-          {items.map((item, i) => (
-            <div
-              key={`${item.kind}-${item.key}`}
-              className={`palette-item${i === index ? " selected" : ""}`}
-              onMouseMove={() => setIndex(i)}
-              onClick={() => choose(item)}
-            >
-              {item.kind === "action" ? (
-                <>
-                  <span className="palette-icon">↳</span>
-                  <span className="palette-label">{item.action.label}</span>
-                  {item.action.hint && <kbd>{item.action.hint}</kbd>}
-                </>
-              ) : (
-                <>
-                  <span className="palette-icon">{item.page.icon || "📄"}</span>
-                  <span className="palette-label">
-                    <span>{item.page.title || "Sans titre"}</span>
-                    {pathOf(item.page.id) && <span className="palette-path">{pathOf(item.page.id)}</span>}
-                    {item.snippet && (
-                      <span className="palette-snippet">
-                        <Snippet text={item.snippet} />
-                      </span>
+          {groups.map((group) => (
+            <div key={group.title}>
+              <div className="palette-group">{group.title}</div>
+              {group.items.map((item) => {
+                position += 1;
+                const i = position;
+                return (
+                  <div
+                    key={`${item.kind}-${item.key}`}
+                    className={`palette-item${i === index ? " selected" : ""}`}
+                    onMouseMove={() => setIndex(i)}
+                    onClick={() => choose(item)}
+                  >
+                    {item.kind === "action" ? (
+                      <>
+                        <span className="palette-icon">
+                          <Zap size={15} />
+                        </span>
+                        <span className="palette-label">{item.action.label}</span>
+                        {item.action.hint && <kbd>{item.action.hint}</kbd>}
+                      </>
+                    ) : item.kind === "file" ? (
+                      <>
+                        <span className="palette-icon">
+                          <FileGlyph ext={item.hit.ext ?? ""} size={16} />
+                        </span>
+                        <span className="palette-label">
+                          <span>{item.hit.title}</span>
+                          {item.hit.pageId && <span className="palette-path">{[pathOf(item.hit.pageId), pages.find((p) => p.id === item.hit.pageId)?.title].filter(Boolean).join(" / ")}</span>}
+                          {item.hit.snippet && (
+                            <span className="palette-snippet">
+                              <Snippet text={item.hit.snippet} />
+                            </span>
+                          )}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="palette-icon">
+                          <PageGlyph page={item.page} folder={isFolder(item.page)} size={16} />
+                        </span>
+                        <span className="palette-label">
+                          <span>{item.page.title || "Sans titre"}</span>
+                          {pathOf(item.page.id) && <span className="palette-path">{pathOf(item.page.id)}</span>}
+                          {"snippet" in item && item.snippet && (
+                            <span className="palette-snippet">
+                              <Snippet text={item.snippet} />
+                            </span>
+                          )}
+                        </span>
+                      </>
                     )}
-                  </span>
-                </>
-              )}
+                    {i === index && item.kind !== "action" && <CornerDownLeft size={14} className="palette-enter" />}
+                  </div>
+                );
+              })}
             </div>
           ))}
           {items.length === 0 && <div className="palette-empty">Rien trouvé.</div>}

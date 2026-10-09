@@ -7,16 +7,25 @@ export type PageMeta = {
   icon: string;
   sort: number;
   updatedAt: number;
+  createdAt?: number;
+  view?: "doc" | "folder";
+  fileCount?: number;
 };
+
+export type FileMeta = { id: string; pageId: string | null; name: string; ext: string; size: number; createdAt: number };
+
+export const fileUrl = (f: Pick<FileMeta, "id" | "ext">) => `amphi://file/${f.id}${f.ext ? `.${f.ext}` : ""}`;
+export const thumbUrl = (f: Pick<FileMeta, "id">) => `amphi://thumb/${f.id}.png`;
 
 export type Page = PageMeta & { content: string };
 
-export type SearchHit = { id: string; title: string; icon: string; snippet: string };
+export type SearchHit = { id: string; title: string; icon?: string; snippet: string; kind?: "file"; ext?: string; pageId?: string };
 
 export type NativeEvent =
   | { type: "command"; name: string }
   | { type: "photoIncoming" }
-  | { type: "insertImage"; url: string; pageId: string | null; straightened: boolean };
+  | { type: "insertImage"; url: string; pageId: string | null; straightened: boolean }
+  | { type: "openFile"; id: string };
 
 type Handler = { postMessage(message: unknown): Promise<string> };
 

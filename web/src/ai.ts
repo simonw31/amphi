@@ -16,6 +16,8 @@ export type ActionId =
   | "table"
   | "english"
   | "slide"
+  | "transcribe"
+  | "chart"
   | "write"
   | "custom";
 
@@ -43,6 +45,60 @@ export const SLIDE_ACTION: AIAction = {
     "Voici la photo d'une diapo de cours. Transforme-la en notes de cours propres : un titre de niveau 3 (###) avec le titre de la diapo, puis les idées en puces, avec les définitions, chiffres et noms exacts. Si la diapo contient un schéma ou un graphique, décris-le en une ou deux puces. N'ajoute rien qui n'est pas sur la diapo.",
 };
 
+export const TRANSCRIBE_ACTION: AIAction = {
+  id: "transcribe",
+  label: "Transcrire l'image",
+  icon: "Aa",
+  instruction:
+    "Cette image est une photo ou une capture d'écran d'une diapo ou d'un document de cours. Transcris fidèlement TOUT son texte en Markdown " +
+    "en gardant la structure : titres (###), listes à puces et numérotées, gras pour ce qui est mis en valeur, tableaux en tableaux Markdown, " +
+    "formules en texte simple. Décris un schéma ou un graphique en une ligne entre crochets. Ignore l'interface autour (barres de menus, boutons, " +
+    "notifications, logos répétés, numéro de diapo). Ne résume pas, ne commente pas, n'ajoute rien.",
+};
+
+export const CHART_ACTION: AIAction = {
+  id: "chart",
+  label: "Transformer en graphique",
+  icon: "▤",
+  instruction:
+    'Construis un graphique à partir des chiffres de ce passage. Réponds UNIQUEMENT avec un JSON valide, sans texte autour : ' +
+    '{"kind": "bar" | "hbar" | "line" | "area" | "pie", "title": "...", "unit": "€, %, M€… ou vide", "data": "Catégorie;Série 1;Série 2\nA;10;12\nB;14;9"}. ' +
+    "data est un tableau texte séparé par des points-virgules, première ligne = en-têtes. Choisis line pour une évolution dans le temps, " +
+    "pie pour des parts d'un tout (une seule série), bar sinon. N'invente aucun chiffre.",
+};
+
+// Transcription automatique des images collées ou prises avec l'iPhone.
+const AUTO_KEY = "amphi-auto-transcribe";
+let autoTranscribe = (() => {
+  try {
+    return localStorage.getItem(AUTO_KEY) === "1";
+  } catch {
+    return false;
+  }
+})();
+const autoListeners = new Set<() => void>();
+export function setAutoTranscribe(value: boolean) {
+  autoTranscribe = value;
+  try {
+    localStorage.setItem(AUTO_KEY, value ? "1" : "0");
+  } catch {
+    // préférence non mémorisée
+  }
+  autoListeners.forEach((l) => l());
+}
+export function getAutoTranscribe() {
+  return autoTranscribe;
+}
+export function useAutoTranscribe() {
+  return useSyncExternalStore(
+    (l) => {
+      autoListeners.add(l);
+      return () => autoListeners.delete(l);
+    },
+    () => autoTranscribe,
+  );
+}
+
 const SYSTEM_EDIT =
   "Tu es l'assistant d'écriture intégré à Amphi, l'app de prise de notes de cours d'un étudiant en master de management. " +
   "On te donne un extrait de ses notes en Markdown. Réponds UNIQUEMENT avec le texte final en Markdown : pas d'introduction, pas de commentaire, " +
@@ -58,7 +114,7 @@ export function blockPrompt(action: AIAction, custom: string, pageTitle: string,
   if (action.id === "write") {
     parts.push("Écris le contenu demandé. Il sera inséré à l'endroit du curseur dans la page.");
     if (context.trim()) parts.push(`Contenu actuel de la page, pour le contexte :\n<<<\n${context.slice(0, 12000)}\n>>>`);
-  } else if (action.id !== "slide") {
+  } else if (action.id !== "slide" && action.id !== "transcribe") {
     parts.push(`Texte à traiter :\n<<<\n${markdown}\n>>>`);
   }
   return { system: SYSTEM_EDIT, prompt: parts.join("\n\n") };
