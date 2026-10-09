@@ -36,7 +36,14 @@ OLD_ASSETS="$HOME/Applications/Amphi.app/Contents/Resources/web/assets"
 if [ -d "$OLD_ASSETS" ]; then
   find "$OLD_ASSETS" -type f -mtime -1 -exec cp -np {} "$APP/Contents/Resources/web/assets/" \;
 fi
-codesign --force --sign - "$APP"
+# Signature stable : macOS garde les autorisations (micro, Téléchargements) d'une version à l'autre.
+# Le certificat « Apple Development » du Mac est utilisé s'il existe, sinon une signature locale (ad hoc).
+IDENTITY="${AMPHI_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | grep -m1 '"Apple Development' | awk '{print $2}')}"
+if [ -n "$IDENTITY" ]; then
+  codesign --force --sign "$IDENTITY" --timestamp=none "$APP"
+else
+  codesign --force --sign - "$APP"
+fi
 
 if [ "${1:-}" != "--no-install" ]; then
   mkdir -p "$HOME/Applications"
