@@ -78,6 +78,9 @@ export function dismissChecklist() {
 
 const ICONS: [RegExp, string][] = [
   [/strat/i, "🧭"],
+  [/difficult|faillite|redressement|proc[ée]dure collective/i, "⚖️"],
+  [/enqu[êe]te|sondage|questionnaire/i, "🔎"],
+  [/[àa] rendre|devoirs?|rendus?/i, "📬"],
   [/financ|bourse|march[ée]s? fin/i, "💶"],
   [/compta|audit|contr[ôo]le de gestion/i, "📒"],
   [/marketing|commun|pub/i, "📣"],

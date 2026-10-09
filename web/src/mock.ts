@@ -180,6 +180,35 @@ export async function mockCall(method: string, params: Record<string, any>): Pro
     case "seekPlayback":
       (window as any).__playTime = params.at;
       return true;
+    // Import OneNote simulé : deux sections du groupe « Semestre 1 », une sous-page, une image.
+    case "onenoteTree":
+      if (!params.token || params.token === "bad") throw new Error("Le jeton Microsoft a expiré ou n'est pas valable. Recopie-le depuis Graph Explorer.");
+      return [
+        {
+          id: "nb1",
+          name: "Mon bloc-notes",
+          sections: [{ id: "s0", name: "Notes rapides", pages: [{ id: "p0", title: "Idées", level: 0 }] }],
+          groups: [
+            {
+              id: "g1",
+              name: "Semestre 1",
+              groups: [],
+              sections: [
+                { id: "s1", name: "Stratégie de l'entreprise", pages: [{ id: "p1", title: "CM 1", level: 0 }, { id: "p2", title: "TD 1", level: 1 }] },
+                { id: "s2", name: "Entreprise en difficulté", pages: [{ id: "p3", title: "Cours 1", level: 0 }] },
+              ],
+            },
+          ],
+        },
+      ];
+    case "onenotePage":
+      await new Promise((r) => setTimeout(r, 300));
+      return {
+        html: `<html><head><title>${params.id}</title></head><body><div style="position:absolute;top:120px;left:40px"><h1>Partie ${params.id}</h1><p>Texte <span style="background-color:yellow">surligné</span> et <span style="font-weight:bold">gras</span>.</p><p data-tag="to-do">Relire</p><ul><li>Point A</li></ul></div></body></html>`,
+        images: params.id === "p1" ? 1 : 0,
+        failedImages: 0,
+        attachments: 0,
+      };
     case "backlinks":
       return db.pages
         .filter((p) => !p.deleted && p.id !== params.id && String(p.content ?? "").includes(`"pageId":"${params.id}"`))

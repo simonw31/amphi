@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// LectureRecorder (macOS 26) ; typé AnyObject pour garder la compatibilité macOS 13.
     var recorder: AnyObject?
     let player = RecordingPlayer()
+    let onenote = OneNoteImporter()
     var currentPageId: String?
 
     private var window: NSWindow!

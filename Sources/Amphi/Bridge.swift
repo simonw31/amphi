@@ -296,6 +296,19 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
                 }
             }
             return
+        // MARK: Import OneNote (Microsoft Graph)
+        case "onenoteTree":
+            let token = string("token") ?? ""
+            Task { @MainActor in
+                do { replyHandler(Self.json(try await app.onenote.tree(token: token)), nil) } catch { replyHandler(nil, error.localizedDescription) }
+            }
+            return
+        case "onenotePage":
+            let token = string("token") ?? "", id = string("id") ?? "", amphiPageId = string("pageId") ?? ""
+            Task { @MainActor in
+                do { replyHandler(Self.json(try await app.onenote.page(id: id, token: token, amphiPageId: amphiPageId, app: app)), nil) } catch { replyHandler(nil, error.localizedDescription) }
+            }
+            return
         case "requestMic":
             AVCaptureDevice.requestAccess(for: .audio) { granted in
                 DispatchQueue.main.async { replyHandler(Self.json(granted), nil) }
