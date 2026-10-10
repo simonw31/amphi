@@ -420,6 +420,29 @@
   transition: box-shadow 0.25s var(--ease);
 }
 
+/* Une page ou un fichier glissé au-dessus : le compositeur s'allume pour l'accueillir. */
+.ax-composer.ax-composer.dropping {
+  box-shadow:
+    inset 0 0 0 1.5px var(--text-soft),
+    0 0 0 4px var(--accent-soft),
+    0 14px 40px -14px rgba(0, 0, 0, 0.5);
+}
+
+.ax-composer.dropping::after {
+  content: "Déposer pour ajouter en source";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  background: color-mix(in srgb, var(--bg-elev) 82%, transparent);
+  pointer-events: none;
+  animation: ax-menu 0.15s var(--ease) both;
+}
+
 .ax-composer:focus-within {
   box-shadow:
     inset 0 0 0 1px var(--border-strong),

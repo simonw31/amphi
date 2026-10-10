@@ -1,5 +1,5 @@
 import "./agents.css";
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import {
   ArrowUp,
   ArrowUpRight,
@@ -21,6 +21,7 @@ import {
 import { ENGINE_LABEL, setEngine, useAgentStatus, useEngine, useJobs, type Engine, type Job } from "./ai";
 import { call, type FileMeta, type PageMeta, type SearchHit } from "./bridge";
 import { FileGlyph, hasText, PageGlyph } from "./icons";
+import { fileToBase64 } from "./PageEditor";
 import {
   active,
   cancelRun,
@@ -524,6 +525,7 @@ function Composer(props: {
   const [text, setText] = useState("");
   const [web, setWeb] = useState(Boolean(initial?.web));
   const [menu, setMenu] = useState<null | "sources" | "mission">(null);
+  const [dropping, setDropping] = useState(false);
   const [sent, setSent] = useState(0);
   const area = useRef<HTMLTextAreaElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -603,6 +605,51 @@ function Composer(props: {
     area.current?.focus();
   };
 
+  // Glisser-déposer : une page de la barre latérale, un fichier de l'explorateur ou un fichier du Finder devient une source.
+  const DRAG_TYPES = ["text/amphi-items", "text/amphi-page", "Files"];
+  const accepts = (e: ReactDragEvent) => DRAG_TYPES.some((t) => e.dataTransfer.types.includes(t));
+  const onDragOver = (e: ReactDragEvent) => {
+    if (!accepts(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = e.dataTransfer.types.includes("Files") ? "copy" : "move";
+    if (!dropping) setDropping(true);
+  };
+  const onDragLeave = (e: ReactDragEvent) => {
+    if (!box.current?.contains(e.relatedTarget as Node | null)) setDropping(false);
+  };
+  const addFile = (f: { id: string; name: string; ext: string; pageId: string | null }) =>
+    setFiles((prev) => new Map(prev).set(f.id, { id: f.id, name: f.name, ext: f.ext, pageId: f.pageId }));
+  const onDrop = async (e: ReactDragEvent) => {
+    if (!accepts(e)) return;
+    e.preventDefault();
+    setDropping(false);
+    touched.current = true;
+    const dropped = [...e.dataTransfer.files];
+    const raw = e.dataTransfer.getData("text/amphi-items");
+    let ids: string[] = [];
+    try {
+      ids = raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      ids = [];
+    }
+    const single = e.dataTransfer.getData("text/amphi-page");
+    if (!ids.length && single) ids = [single];
+    for (const id of ids) {
+      if (pages.some((p) => p.id === id)) editChosen((next) => void (next.has(id) || next.set(id, hasKids(id))));
+      else {
+        const file = await call<FileMeta | null>("getFile", { id }).catch(() => null);
+        if (file) addFile({ id: file.id, name: file.name, ext: file.ext, pageId: file.pageId ?? null });
+      }
+    }
+    // Fichiers du Finder : rangés avec la première page choisie (ou la page ouverte), puis ajoutés en source.
+    const home = [...chosen.keys()][0] ?? currentPageId ?? null;
+    for (const file of dropped) {
+      const row = await call<FileMeta | null>("importFileData", { pageId: home, name: file.name, data: await fileToBase64(file) }).catch(() => null);
+      if (row) addFile({ id: row.id, name: row.name, ext: row.ext, pageId: row.pageId ?? home });
+    }
+    area.current?.focus();
+  };
+
   const submit = () => {
     if (!ready) {
       if (count < M.min) setMenu("sources");
@@ -616,7 +663,13 @@ function Composer(props: {
   };
 
   return (
-    <div className={`ax-composer ${props.placement}${menu ? " menu-open" : ""}`} ref={box}>
+    <div
+      className={`ax-composer ${props.placement}${menu ? " menu-open" : ""}${dropping ? " dropping" : ""}`}
+      ref={box}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={(e) => void onDrop(e)}
+    >
       {count > 0 && (
         <div className="ax-chips">
           {scopePages.map((p) => (
