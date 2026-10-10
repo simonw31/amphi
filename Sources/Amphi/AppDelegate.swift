@@ -958,6 +958,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         Log.info("Interface chargée : \(webView.url?.absoluteString ?? "?")")
+        // Import par lot (AMPHI_IMPORT_BUNDLE=<dossier> avec manifest.json) : lancé une fois l'interface prête.
+        if let dir = importBundleDirectory, FileManager.default.fileExists(atPath: dir.appendingPathComponent("manifest.json").path) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.emit(["type": "importBundle"]) }
+        }
+    }
+
+    /// Dossier d'un import par lot préparé à l'avance (pages copiées depuis OneNote pour le web, par exemple).
+    var importBundleDirectory: URL? {
+        ProcessInfo.processInfo.environment["AMPHI_IMPORT_BUNDLE"].map { URL(fileURLWithPath: $0, isDirectory: true) }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

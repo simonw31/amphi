@@ -44,6 +44,10 @@ export function useNativeEvents(deps: {
           const { selfTestExport } = await import("./exportSelfTest");
           await selfTestExport(event.folder);
         }
+        if (event.type === "importBundle") {
+          const { runBundleImport } = await import("./bundleImport");
+          await runBundleImport({ refresh, open, flash });
+        }
         if (event.type === "openPage") {
           await refresh();
           await open(event.id);

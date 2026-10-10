@@ -296,6 +296,23 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
                 }
             }
             return
+        // MARK: Import par lot (dossier préparé, lu une fois)
+        case "bundleManifest":
+            guard let dir = app.importBundleDirectory,
+                  let text = try? String(contentsOf: dir.appendingPathComponent("manifest.json"), encoding: .utf8) else { result = NSNull(); break }
+            result = text
+        case "bundleFile":
+            // Seulement un nom de fichier du dossier de l'import, jamais un chemin.
+            guard let dir = app.importBundleDirectory, let name = string("name"), !name.contains("/"), !name.contains("..") else { result = NSNull(); break }
+            result = (try? String(contentsOf: dir.appendingPathComponent(name), encoding: .utf8)) ?? NSNull()
+        case "bundleDone":
+            guard let dir = app.importBundleDirectory else { result = false; break }
+            try? (string("report") ?? "{}").write(to: dir.appendingPathComponent("report.json"), atomically: true, encoding: .utf8)
+            // L'import ne se relance pas au prochain démarrage.
+            try? FileManager.default.moveItem(at: dir.appendingPathComponent("manifest.json"), to: dir.appendingPathComponent("manifest.done.json"))
+            Log.info("Import par lot terminé")
+            result = true
+
         // MARK: Import OneNote (Microsoft Graph)
         case "onenoteTree":
             let token = string("token") ?? ""

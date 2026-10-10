@@ -129,6 +129,8 @@ export function onenoteToHTML(raw: string): { title: string; html: string } {
     }
     const pre = doc.createElement("pre");
     const code = doc.createElement("code");
+    // Schéma en texte, pas du code : pas de coloration.
+    code.className = "language-text";
     code.textContent = lines.map((l) => (l.textContent ?? "").replace(/ /g, " ")).join("\n");
     pre.appendChild(code);
     p.replaceWith(pre);
@@ -177,7 +179,7 @@ export function onenoteToHTML(raw: string): { title: string; html: string } {
   // Nettoyage des attributs (on garde les couleurs posées ci-dessus).
   doc.querySelectorAll("*").forEach((el) => {
     for (const attr of [...el.attributes]) {
-      const keep = ["href", "src", "alt", "colspan", "rowspan", "type", "checked", "start"].includes(attr.name) || (attr.name === "style" && el.tagName === "SPAN" && /color/.test(attr.value));
+      const keep = ["href", "src", "alt", "colspan", "rowspan", "type", "checked", "start"].includes(attr.name) || (attr.name === "class" && el.tagName === "CODE") || (attr.name === "style" && el.tagName === "SPAN" && /color/.test(attr.value));
       if (!keep) el.removeAttribute(attr.name);
     }
   });
@@ -214,4 +216,75 @@ export function onenoteToBlocks(raw: string): { title: string; blocks: any[]; ke
   const blocks = reader.tryParseHTMLToBlocks(html);
   const kept = sourceLetters ? Math.min(1, letters(blockText(blocks)) / sourceLetters) : 1;
   return { title, blocks, kept, lost };
+}
+
+// ---------------------------------------------------------------------------
+// Page copiée depuis OneNote pour le web (⌘A, ⌘C) : HTML d'Office Online avec les styles calculés.
+// Les titres n'y sont que du texte plus grand : on les reconnaît à leur taille par rapport au texte courant.
+
+const pt = (style: string) => {
+  const m = style.match(/font-size:\s*([\d.]+)(pt|px)/);
+  return m ? (m[2] === "px" ? parseFloat(m[1]) * 0.75 : parseFloat(m[1])) : 0;
+};
+
+export function officeWebToHTML(raw: string): string {
+  const doc = new DOMParser().parseFromString(raw, "text/html");
+  // Marqueurs internes d'Office : fin de paragraphe, descriptions d'images pour lecteurs d'écran…
+  doc.querySelectorAll(".EOP, .WACAltTextDescribedBy, span[hidden], meta").forEach((el) => el.remove());
+
+  // Office pose taille, police, gras… sur des enveloppes : on ramène ces styles sur chaque morceau de texte.
+  const PROPS = ["font-size", "font-family", "font-weight", "font-style", "text-decoration", "color", "background-color"];
+  const styleOf = (el: Element) => {
+    const out = new Map<string, string>();
+    for (const part of (el.getAttribute("style") ?? "").split(";")) {
+      const i = part.indexOf(":");
+      if (i > 0) out.set(part.slice(0, i).trim().toLowerCase(), part.slice(i + 1).trim());
+    }
+    return out;
+  };
+  const leaves = [...doc.querySelectorAll<HTMLElement>("span")].filter((s) => !s.querySelector("span") && s.textContent);
+  for (const leaf of leaves) {
+    const merged = new Map<string, string>();
+    for (let el: Element | null = leaf; el && el.tagName !== "P" && el !== doc.body; el = el.parentElement) {
+      const own = styleOf(el);
+      for (const prop of PROPS) if (!merged.has(prop) && own.has(prop)) merged.set(prop, own.get(prop)!);
+    }
+    leaf.setAttribute("style", [...merged].map(([k, v]) => `${k}: ${v}`).join("; "));
+  }
+  // Les enveloppes n'ont plus besoin de leurs styles (sinon le gras serait appliqué deux fois).
+  doc.querySelectorAll("span").forEach((span) => span.querySelector("span") && span.removeAttribute("style"));
+
+  // Chaque paragraphe est dans sa propre enveloppe : on les retire pour que les lignes d'un schéma soient voisines.
+  doc.querySelectorAll("div").forEach((div) => div.replaceWith(...div.childNodes));
+
+  // Taille du texte courant : celle qui porte le plus de caractères.
+  const weight = new Map<number, number>();
+  leaves.forEach((span) => {
+    const size = pt(span.getAttribute("style") ?? "");
+    if (size) weight.set(size, (weight.get(size) ?? 0) + (span.textContent?.length ?? 0));
+  });
+  const body = [...weight].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 11;
+
+  doc.querySelectorAll("p").forEach((p) => {
+    const text = p.textContent?.replace(/ /g, " ").trim() ?? "";
+    if (!text || text.length > 160 || p.closest("li, td")) return;
+    const runs = [...p.querySelectorAll<HTMLElement>("span")].filter((s) => s.textContent?.trim() && !s.querySelector("span"));
+    if (!runs.length) return;
+    const size = Math.max(...runs.map((s) => pt(s.getAttribute("style") ?? "")));
+    const bold = runs.every((s) => /font-weight:\s*(bold|[6-9]00)/.test(s.getAttribute("style") ?? "") || s.classList.contains("MacChromeBold"));
+    let level = 0;
+    if (size >= body * 1.7) level = 1;
+    else if (size >= body * 1.18) level = 2;
+    else if (size >= body * 1.03 && bold) level = 3;
+    if (!level) return;
+    const h = doc.createElement(`h${level}`);
+    h.innerHTML = p.innerHTML;
+    p.replaceWith(h);
+  });
+  return `<html><body>${doc.body.innerHTML}</body></html>`;
+}
+
+/** Page copiée depuis OneNote pour le web → blocs, avec la part du texte retrouvée. */
+export function officeWebToBlocks(raw: string) {
+  return onenoteToBlocks(officeWebToHTML(raw));
 }
