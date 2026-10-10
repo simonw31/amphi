@@ -224,6 +224,8 @@ export type Job = {
   kind: "block" | "page" | "search" | "agent";
   /** Type du bloc visé pour une modification structurée (chart, diagram, math). */
   target?: string;
+  /** Début du texte confié à l'agent, rappelé dans le panneau Assistant. */
+  excerpt?: string;
   blockIds: string[];
   mode: "replace" | "insert";
   action: AIAction;
@@ -299,13 +301,17 @@ function pump() {
 }
 
 /** Lance l'agent. La promesse renvoie le texte produit ; la tâche reste visible jusqu'à ce qu'on la traite. */
+/** Le panneau Assistant est-il ouvert (les réponses s'y empilent) ? */
+export const assistant = { open: false };
+
 export function startJob(job: Omit<Job, "id" | "startedAt" | "status">): { id: string; done: Promise<string> } {
   const id = crypto.randomUUID();
-  // Une nouvelle demande sur un bloc remplace la précédente sur ce même bloc.
+  // Une nouvelle demande sur un bloc remplace la précédente sur ce même bloc. Avec le panneau Assistant ouvert,
+  // les réponses déjà arrivées restent (on peut comparer) ; seule une demande en cours est arrêtée.
   if (job.kind === "block") {
     for (const old of jobs.filter((j) => j.kind === "block" && j.blockIds.some((b) => job.blockIds.includes(b)))) {
-      if (old.status === "running") cancelJob(old.id);
-      else removeJob(old.id);
+      if (old.status === "running" || old.status === "queued") cancelJob(old.id);
+      else if (!assistant.open || old.status === "error") removeJob(old.id);
     }
   }
   const done = new Promise<string>((resolve, reject) => waiting.set(id, { resolve, reject }));

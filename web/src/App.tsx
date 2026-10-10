@@ -10,6 +10,8 @@ import { Sidebar } from "./Sidebar";
 import { WELCOME_TITLE, welcomeBlocks } from "./welcome";
 import { finishWelcome, markStep, useOnboarding } from "./onboardingStore";
 import { Welcome } from "./Onboarding";
+import { AIPanel } from "./AIPanel";
+import { Sparkles } from "lucide-react";
 import { currentEngine, ENGINE_LABEL, getAutoTranscribe, setAutoTranscribe, setEngine, useJobs } from "./ai";
 import type { StoredQuiz } from "./Quiz";
 import { ContextMenu } from "./ContextMenu";
@@ -100,6 +102,14 @@ export function App() {
   const [dueCount, setDueCount] = useState(0);
   const [openTasks, setOpenTasks] = useState(0);
   const jobs = useJobs();
+  // Panneau Assistant : il s'ouvre dès qu'une demande d'IA arrive sur la page ouverte.
+  const [aiOpen, setAiOpen] = useState(false);
+  const seenJobs = useRef(new Set<string>());
+  useEffect(() => {
+    const fresh = jobs.filter((j) => j.kind === "block" && !seenJobs.current.has(j.id));
+    fresh.forEach((j) => seenJobs.current.add(j.id));
+    if (fresh.some((j) => j.pageId === currentRef.current?.id)) setAiOpen(true);
+  }, [jobs]);
   const [now, setNow] = useState(Date.now());
   const editorRef = useRef<EditorHandle>(null);
   const history = useRef<{ back: string[]; forward: string[] }>({ back: [], forward: [] });
@@ -368,6 +378,7 @@ export function App() {
   }, [quizzes, flash]);
 
   const isFolderView = current?.view === "folder";
+  const blockJobs = jobs.filter((j) => j.kind === "block" && j.pageId === current?.id).length;
 
   const openSide = useCallback(async (target: { pageId?: string; fileId?: string }) => {
     if (target.fileId) {
@@ -598,6 +609,7 @@ export function App() {
       courseRootId={courseRootId}
       prediction={settings.prediction === "amphi"}
       sheet={sheet}
+      aiPanel
       recordings={recordings}
       onPlayRecording={(id, at) => {
         setTranscriptId(id);
@@ -797,6 +809,22 @@ export function App() {
               onToast={flash}
             />
           )}
+          {view === "page" && current && !isFolderView && (aiOpen ? (
+            <AIPanel
+              pageId={current.id}
+              onApply={(job, how) => editorRef.current?.applyJob(job, how)}
+              onApplyAll={() => editorRef.current?.acceptAll()}
+              onAsk={(text, blockIds) => editorRef.current?.askAI(text, blockIds) ?? false}
+              onReveal={(ids) => editorRef.current?.revealBlocks(ids)}
+              onClose={() => setAiOpen(false)}
+            />
+          ) : (
+            blockJobs > 0 && (
+              <button className="aip-reopen" onClick={() => setAiOpen(true)}>
+                <Sparkles size={13} aria-hidden /> Assistant · {blockJobs}
+              </button>
+            )
+          ))}
         </div>
       </main>
       <Safe>

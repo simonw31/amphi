@@ -121,6 +121,10 @@ export type EditorHandle = {
   acceptAll(): number;
   /** HTML rendu de la page, pour l'export. */
   element(): HTMLElement | null;
+  /** Panneau Assistant : applique un résultat, relance une demande sur des blocs, montre les blocs concernés. */
+  applyJob(job: Job, how: "replace" | "insert"): void;
+  askAI(custom: string, blockIds?: string[]): boolean;
+  revealBlocks(blockIds: string[]): void;
   /** Ajoute sous la page ce que le cours enregistré contient et que les notes n'ont pas. */
   completeFromLecture(transcript: string, title: string): boolean;
   /** Insère la transcription (repliée sous un titre) à la fin de la page. */
@@ -144,6 +148,8 @@ type Props = {
   prediction?: boolean;
   /** Vue « Mise en page » : feuilles A4, comme à l'export. */
   sheet?: boolean;
+  /** Les résultats de l'IA s'affichent dans le panneau Assistant, à droite, plutôt que sur la page. */
+  aiPanel?: boolean;
   /** Enregistrements du cours liés à cette page (repères « réécouter ce moment »). */
   recordings?: RecordingMeta[];
   onPlayRecording?(id: string, at: number): void;
@@ -333,7 +339,7 @@ function ImageActions({
 }
 
 export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
-  { page, dark, header, onMetaChange, onSaving, onToast, courseRootId, prediction = true, recordings, onPlayRecording, sheet = false },
+  { page, dark, header, onMetaChange, onSaving, onToast, courseRootId, prediction = true, recordings, onPlayRecording, sheet = false, aiPanel = false },
   ref,
 ) {
   const [title, setTitle] = useState(page.title);
@@ -512,6 +518,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
         custom,
         label: custom,
         target: single.type,
+        excerpt: single.type === "chart" ? `Graphique ${single.props?.title ?? ""}`.trim() : single.type === "diagram" ? "Schéma" : "Formule",
         engine: currentEngine(),
         request: { ...request, images: [], attachImages: false },
       });
@@ -526,6 +533,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
       pageId: page.id,
       kind: "block",
       blockIds,
+      excerpt: blocksToText(blocks).replace(/\s+/g, " ").trim().slice(0, 280),
       mode: action.id === "slide" || action.id === "chart" ? "insert" : "replace",
       action,
       custom,
@@ -599,16 +607,23 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
       parsed = enrichBlocks(editor.tryParseMarkdownToBlocks(cleanMarkdown(job.result ?? "")) as any[]);
     }
     if (!parsed.length) return removeJob(job.id);
-    snapshotBeforeAI(page.id);
     const existing = job.blockIds.map((id) => editor.getBlock(id)).filter(Boolean) as any[];
     if (!existing.length) {
-      editor.insertBlocks(parsed, editor.document[editor.document.length - 1], "after");
-    } else if (how === "replace") {
+      // Le passage a été supprimé entre-temps : on ne colle pas la réponse au hasard, elle reste disponible.
+      onToast("Ce passage n'existe plus dans la page : copie la réponse depuis le panneau et colle-la où tu veux.");
+      return;
+    }
+    snapshotBeforeAI(page.id);
+    if (how === "replace") {
       editor.replaceBlocks(existing, parsed);
     } else {
       editor.insertBlocks(parsed, existing[existing.length - 1], "after");
     }
     removeJob(job.id);
+    // Les autres réponses sur ce même passage ne s'appliquent plus.
+    getJobs()
+      .filter((j) => j.id !== job.id && j.kind === "block" && j.pageId === page.id && j.status !== "running" && j.blockIds.some((b) => job.blockIds.includes(b)))
+      .forEach((j) => removeJob(j.id));
     editor.focus();
   };
 
@@ -670,8 +685,15 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
 
   const acceptAll = () => {
     const done = getJobs().filter((j) => j.kind === "block" && j.pageId === page.id && j.status === "done");
-    done.forEach((job) => applyJob(job, job.mode));
-    return done.length;
+    // Une réponse retirée entre-temps (autre réponse appliquée sur le même passage) est sautée.
+    // La plus récente d'abord : sur un même passage, c'est elle qui s'applique.
+    let applied = 0;
+    [...done].reverse().forEach((job) => {
+      if (!getJobs().some((j) => j.id === job.id)) return;
+      applyJob(job, job.mode);
+      applied++;
+    });
+    return applied;
   };
 
   const insertRunOutput = async (blockId: string, result: RunResult) => {
@@ -862,6 +884,20 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
       if (last) editor.insertBlocks(blocks as any, last, "after");
     },
     flush: () => save(true),
+    applyJob,
+    askAI: (custom: string, blockIds?: string[]) => {
+      // La sélection du moment d'abord, sinon les blocs de la demande précédente, sinon le bloc du curseur.
+      const selected = selectedBlocks();
+      let blocks = selected?.length ? selected : ((blockIds ?? []).map((id) => editor.getBlock(id)).filter(Boolean) as any[]);
+      if (!blocks.length) blocks = [editor.getTextCursorPosition().block as any];
+      if (!blocks.length || !custom.trim()) return false;
+      runOnSelection(blocks, { id: "custom", label: custom, icon: "✦", instruction: "" }, custom.trim());
+      return true;
+    },
+    revealBlocks: (blockIds: string[]) => {
+      const el = container?.querySelector(`.bn-block-outer[data-id="${CSS.escape(blockIds[0] ?? "")}"]`);
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    },
     markdown: () => editor.blocksToMarkdownLossy(editor.document),
     imageUrls: () => allBlocks(editor.document).filter((b) => b.type === "image" && b.props?.url).map((b) => b.props.url),
     openAI: (customOnly?: boolean) => openAI({ customOnly }),
@@ -1138,7 +1174,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
       {ghost.element}
       {blockMenu && <ContextMenu {...blockMenu} onClose={() => setBlockMenu(null)} />}
       <ImageActions container={container} recent={recentImage} onTranscribe={transcribe} onRaw={(id) => void transcribeRaw(id)} />
-      <AIJobsLayer pageId={page.id} container={container} onApply={applyJob} onApplyAll={() => acceptAll()} />
+      <AIJobsLayer pageId={page.id} container={container} onApply={applyJob} onApplyAll={() => acceptAll()} cards={!aiPanel} />
       {aiTarget && (
         <AIMenu
           target={aiTarget}

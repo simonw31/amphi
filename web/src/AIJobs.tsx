@@ -5,7 +5,7 @@ import { cancelJob, ENGINE_LABEL, parseJsonReply, removeJob, retryJob, useJobs, 
 import { ChartView, parseChartData, type ChartKind } from "./Chart";
 import { MermaidView } from "./extraBlocks";
 
-function ResultPreview({ job }: { job: Job }) {
+export function ResultPreview({ job }: { job: Job }) {
   if (job.action.id === "structured" && job.target === "diagram") {
     return <MermaidView code={(job.result ?? "").replace(/^```\w*\n?|```\s*$/g, "").trim()} />;
   }
@@ -76,11 +76,14 @@ export function AIJobsLayer({
   container,
   onApply,
   onApplyAll,
+  cards = true,
 }: {
   pageId: string;
   container: HTMLElement | null;
   onApply(job: Job, how: "replace" | "insert"): void;
   onApplyAll?(): void;
+  /** Cartes de résultat posées sur la page. Sans elles (panneau Assistant ouvert), il ne reste que le halo. */
+  cards?: boolean;
 }) {
   const jobs = useJobs().filter((j) => j.kind === "block" && j.pageId === pageId);
   const [boxes, setBoxes] = useState<Record<string, Box | null>>({});
@@ -91,6 +94,8 @@ export function AIJobsLayer({
   useRelayout(container, jobs.length > 0, () => {
     if (!container) return;
     const origin = container.getBoundingClientRect();
+    // Vue « Mise en page » : la feuille peut être réduite (zoom) ; les positions se posent en pixels de la feuille.
+    const ratio = container.offsetWidth ? origin.width / container.offsetWidth : 1;
     const next: Record<string, Box | null> = {};
     for (const job of jobs) {
       const rects = job.blockIds
@@ -104,7 +109,7 @@ export function AIJobsLayer({
       const bottom = Math.max(...rects.map((r) => r.bottom));
       const left = Math.min(...rects.map((r) => r.left));
       const right = Math.max(...rects.map((r) => r.right));
-      next[job.id] = { top: top - origin.top, left: left - origin.left, width: right - left, height: bottom - top };
+      next[job.id] = { top: (top - origin.top) / ratio, left: (left - origin.left) / ratio, width: (right - left) / ratio, height: (bottom - top) / ratio };
     }
     const key = JSON.stringify(next);
     if (key !== lastBoxes.current) {
@@ -116,7 +121,7 @@ export function AIJobsLayer({
   const ready = jobs.filter((j) => j.status === "done").length;
   return (
     <div className="ai-layer" aria-live="polite">
-      {ready >= 2 && onApplyAll && (
+      {cards && ready >= 2 && onApplyAll && (
         <div className="ai-accept-all">
           <Sparkles size={14} /> {ready} résultats prêts
           <button className="primary" onClick={onApplyAll}>
@@ -142,7 +147,7 @@ export function AIJobsLayer({
         return (
           <Fragment key={job.id}>
             {halo}
-            {(job.status === "running" || job.status === "queued") && box && (
+            {cards && (job.status === "running" || job.status === "queued") && box && (
               <div className={`ai-chip engine-${job.engine}`} style={{ top: box.top - 15, left: box.left + box.width + 6 }}>
                 <span className="ai-chip-dot" />
                 {ENGINE_LABEL[job.engine]} · {job.label.length > 28 ? `${job.label.slice(0, 28)}…` : job.label} · {job.status === "queued" ? "en attente" : `${seconds} s`}
@@ -151,7 +156,7 @@ export function AIJobsLayer({
                 </button>
               </div>
             )}
-            {(job.status === "done" || job.status === "error" || writing) && (
+            {cards && (job.status === "done" || job.status === "error" || writing) && (
               <div
                 className={`ai-card ${job.status} engine-${job.engine}${box ? "" : " floating"}`}
                 style={box ? { top: cardTop, left: box.left - 10, width: Math.max(340, box.width + 20) } : undefined}
