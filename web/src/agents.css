@@ -1634,3 +1634,123 @@ button.ax-source:disabled {
 .ax-edits-row:hover .ax-card-go {
   opacity: 1;
 }
+
+/* --------------------------------------------------------------------------
+   Lecture en cours : les fichiers confiés à l'agent, parcourus tour à tour par un reflet */
+
+.ax-reading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 2px 0 10px;
+  animation: ax-in 0.35s var(--ease) both;
+}
+
+.ax-file {
+  --step: 0.42s;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+  height: 26px;
+  padding: 0 9px;
+  overflow: hidden;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--text-soft);
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--border);
+  animation:
+    ax-file-in 0.4s var(--spring) both,
+    ax-file-focus calc(var(--step) * var(--n)) linear calc(var(--i) * var(--step)) infinite;
+  animation-delay: calc(var(--i) * 60ms), calc(var(--i) * var(--step));
+}
+
+.ax-file > .ellipsis {
+  min-width: 0;
+}
+
+.ax-file svg {
+  flex: none;
+}
+
+.ax-file-more {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+
+.ax-file.rest {
+  animation: ax-file-in 0.4s var(--spring) both;
+}
+
+/* Le reflet qui « lit » le fichier */
+.ax-file::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(100deg, transparent 20%, color-mix(in srgb, var(--text) 16%, transparent) 50%, transparent 80%);
+  transform: translateX(-120%);
+  animation: ax-file-scan calc(var(--step) * var(--n)) cubic-bezier(0.45, 0, 0.55, 1) calc(var(--i) * var(--step)) infinite;
+}
+
+/* En modification : un petit trait de crayon sous le fichier en cours */
+.ax-reading.edit .ax-file::before {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 3px;
+  height: 1.5px;
+  border-radius: 1px;
+  background: var(--text-soft);
+  transform-origin: left;
+  transform: scaleX(0);
+  animation: ax-file-pen calc(var(--step) * var(--n)) cubic-bezier(0.45, 0, 0.55, 1) calc(var(--i) * var(--step)) infinite;
+}
+
+@keyframes ax-file-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.96);
+  }
+}
+
+@keyframes ax-file-scan {
+  0% {
+    transform: translateX(-120%);
+  }
+  30%,
+  100% {
+    transform: translateX(120%);
+  }
+}
+
+@keyframes ax-file-focus {
+  0%,
+  30% {
+    color: var(--text);
+  }
+  40%,
+  100% {
+    color: var(--text-soft);
+  }
+}
+
+@keyframes ax-file-pen {
+  0% {
+    transform: scaleX(0);
+    opacity: 1;
+  }
+  28% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+  40%,
+  100% {
+    transform: scaleX(1);
+    opacity: 0;
+  }
+}

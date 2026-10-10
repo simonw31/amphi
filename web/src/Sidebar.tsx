@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Checklist } from "./Onboarding";
 import {
   Bot,
@@ -59,6 +59,41 @@ export function Sidebar(props: Props) {
   const { pages, expanded } = props;
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  // La page ouverte est surlignée par une pastille qui glisse d'une page à l'autre (comme sur iOS),
+  // posée par-dessus l'arbre plutôt que redessinée sur chaque ligne.
+  const tree = useRef<HTMLDivElement>(null);
+  const pill = useRef<HTMLDivElement>(null);
+  const placed = useRef(false);
+  useLayoutEffect(() => {
+    const box = tree.current;
+    const marker = pill.current;
+    if (!box || !marker) return;
+    const row = box.querySelector<HTMLElement>(".tree-row.active");
+    if (!row) {
+      marker.style.opacity = "0";
+      placed.current = false;
+      return;
+    }
+    const top = row.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+    // Première fois (ou après une page cachée) : la pastille apparaît sur place, sans glisser depuis le haut.
+    marker.classList.toggle("instant", !placed.current);
+    marker.style.transform = `translateY(${top}px)`;
+    marker.style.height = `${row.offsetHeight}px`;
+    marker.style.opacity = "1";
+    placed.current = true;
+  });
+  // Une page dont l'agent vient de finir s'illumine un instant.
+  const [finished, setFinished] = useState<Set<string>>(new Set());
+  const previousBusy = useRef<Set<string>>(new Set());
+  const busyKey = [...props.busyPages].sort().join();
+  useEffect(() => {
+    const done = [...previousBusy.current].filter((id) => !props.busyPages.has(id));
+    previousBusy.current = new Set(props.busyPages);
+    if (!done.length) return;
+    setFinished((prev) => new Set([...prev, ...done]));
+    const timer = window.setTimeout(() => setFinished((prev) => new Set([...prev].filter((id) => !done.includes(id)))), 1400);
+    return () => window.clearTimeout(timer);
+  }, [busyKey]);
   const children = (parentId: string | null) =>
     pages.filter((p) => p.parentId === parentId).sort((a, b) => a.sort - b.sort);
   const isFolder = (p: PageMeta) => p.view === "folder" || pages.some((c) => c.parentId === p.id) || (p.fileCount ?? 0) > 0;
@@ -109,7 +144,7 @@ export function Sidebar(props: Props) {
       return (
         <div key={page.id} className="tree-node">
           <div
-            className={`tree-row${page.id === props.currentId ? " active" : ""}${dropTarget === page.id ? " drop" : ""}`}
+            className={`tree-row${page.id === props.currentId ? " active" : ""}${dropTarget === page.id ? " drop" : ""}${props.busyPages.has(page.id) ? " working" : ""}${finished.has(page.id) ? " finished" : ""}`}
             style={{ paddingLeft: 6 + depth * 16 }}
             onClick={(e) => (e.altKey ? props.onOpenSide(page.id) : props.onOpen(page.id))}
             onContextMenu={(e) => {
@@ -229,7 +264,10 @@ export function Sidebar(props: Props) {
           </button>
         </span>
       </div>
-      <div className="tree">{renderTree(null, 0)}</div>
+      <div className="tree" ref={tree}>
+        <div className="tree-pill" ref={pill} aria-hidden />
+        {renderTree(null, 0)}
+      </div>
       <div className="sidebar-foot">
         {props.running > 0 && (
           <div className="agents-busy">

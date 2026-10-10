@@ -7,8 +7,13 @@ image.lockFocus()
 let inset: CGFloat = 100
 let rect = NSRect(x: inset, y: inset, width: size - inset * 2, height: size - inset * 2)
 let shape = NSBezierPath(roundedRect: rect, xRadius: 185, yRadius: 185)
-NSGradient(starting: NSColor(red: 0.13, green: 0.20, blue: 0.36, alpha: 1),
-           ending: NSColor(red: 0.14, green: 0.51, blue: 0.89, alpha: 1))!.draw(in: shape, angle: 90)
+// Noir profond, comme l'app : un léger dégradé et un liseré clair pour le relief.
+NSGradient(starting: NSColor(red: 0.02, green: 0.02, blue: 0.025, alpha: 1),
+           ending: NSColor(red: 0.16, green: 0.16, blue: 0.175, alpha: 1))!.draw(in: shape, angle: 90)
+NSColor(white: 1, alpha: 0.10).setStroke()
+let rim = NSBezierPath(roundedRect: rect.insetBy(dx: 3, dy: 3), xRadius: 182, yRadius: 182)
+rim.lineWidth = 6
+rim.stroke()
 let font = NSFont.systemFont(ofSize: 520, weight: .heavy)
 let rounded = font.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: 520) } ?? font
 let text = NSAttributedString(string: "A", attributes: [.font: rounded, .foregroundColor: NSColor.white])

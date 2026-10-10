@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { playSound } from "./sounds";
 import { call, onNative } from "./bridge";
 import { RICH_FORMAT_GUIDE } from "./richMarkdown";
 
@@ -391,6 +392,8 @@ onNative((event: any) => {
     pending?.reject(new Error(event.error));
   }
   pump();
+  // Une note douce quand le dernier agent au travail a fini (pas une cascade quand dix sections arrivent).
+  if (event.ok && job && !jobs.some((j) => j.status === "running" || j.status === "queued")) playSound("done");
 });
 
 // ---------------------------------------------------------------------------

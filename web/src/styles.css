@@ -412,8 +412,37 @@ svg {
 }
 
 .tree-row.active {
-  background: var(--active);
   font-weight: 500;
+}
+
+/* Pastille de la page ouverte : elle glisse d'une ligne à l'autre (Sidebar.tsx). */
+.tree {
+  position: relative;
+}
+
+.tree-pill {
+  position: absolute;
+  top: 0;
+  left: 2px;
+  right: 2px;
+  z-index: 0;
+  border-radius: var(--radius-sm);
+  background: var(--active);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 0.38s cubic-bezier(0.32, 1.25, 0.5, 1),
+    height 0.25s var(--ease),
+    opacity 0.2s var(--ease);
+}
+
+.tree-pill.instant {
+  transition: opacity 0.2s var(--ease);
+}
+
+.tree-node {
+  position: relative;
+  z-index: 1;
 }
 
 .tree-row.drop,
@@ -3284,6 +3313,47 @@ svg {
   transform: scale(0.96);
 }
 
+/* Le reste des boutons de l'app réagit aussi au doigt : un léger enfoncement, rendu au relâché. */
+.aip-actions button,
+.aip-icon,
+.aip-send,
+.aip-all,
+.aip-quote,
+.aip-reopen,
+.ax-tool-btn,
+.ax-tool-text,
+.ax-hrow,
+.ax-idea,
+.ax-chip-sub,
+.ai-card-actions button,
+.tree-row {
+  transition:
+    background-color 0.15s var(--ease),
+    color 0.15s var(--ease),
+    box-shadow 0.15s var(--ease),
+    opacity 0.15s var(--ease),
+    transform 0.18s var(--spring);
+}
+
+.aip-actions button:active:not(:disabled),
+.aip-icon:active,
+.aip-send:active:not(:disabled),
+.aip-all:active,
+.aip-reopen:active,
+.ax-tool-btn:active,
+.ax-tool-text:active,
+.ax-idea:active,
+.ax-chip-sub:active,
+.ai-card-actions button:active {
+  transform: scale(0.95);
+}
+
+.aip-quote:active,
+.ax-hrow:active,
+.tree-row:active {
+  transform: scale(0.985);
+}
+
 /* Survols fluides dans la barre latérale, les listes et les menus. */
 .tree-row,
 .palette-item,
@@ -3294,7 +3364,77 @@ svg {
   transition:
     background-color 0.14s var(--ease),
     color 0.14s var(--ease),
-    box-shadow 0.2s var(--ease);
+    box-shadow 0.2s var(--ease),
+    transform 0.18s var(--spring);
+}
+
+/* Un résultat d'IA appliqué : le passage s'illumine doucement, puis redevient normal (glow.ts). */
+@keyframes block-glow {
+  0% {
+    background-color: color-mix(in srgb, var(--accent) 16%, transparent);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: 0 0 0 4px transparent;
+  }
+}
+
+/* Barre latérale : la page sur laquelle un agent travaille est parcourue d'un reflet lent ;
+   quand il a fini, elle s'illumine une fois. */
+.tree-row.working {
+  overflow: hidden;
+}
+
+.tree-row.working::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(
+    100deg,
+    transparent 0%,
+    transparent 35%,
+    color-mix(in srgb, var(--engine, var(--text)) 14%, transparent) 50%,
+    transparent 65%,
+    transparent 100%
+  );
+  background-size: 250% 100%;
+  animation: row-sweep 1.9s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+.tree-row.working .tree-title {
+  color: var(--text);
+}
+
+@keyframes row-sweep {
+  from {
+    background-position: 120% 0;
+  }
+  to {
+    background-position: -120% 0;
+  }
+}
+
+.tree-row.finished {
+  animation: row-done 1.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.tree-row.finished .tree-icon {
+  animation: icon-pop 0.5s var(--spring);
+}
+
+@keyframes row-done {
+  0% {
+    background-color: color-mix(in srgb, var(--text) 14%, transparent);
+  }
+}
+
+@keyframes icon-pop {
+  40% {
+    transform: scale(1.28);
+  }
 }
 
 /* Case cochée : un petit rebond satisfaisant. */

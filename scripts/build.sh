@@ -29,6 +29,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$ROOT/.build/release/Amphi" "$APP/Contents/MacOS/Amphi"
 cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
 cp "$ROOT/build/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+cp -R "$ROOT/Resources/sounds" "$APP/Contents/Resources/sounds"
 cp -R "$ROOT/web/dist" "$APP/Contents/Resources/web"
 # Garde les fichiers d'interface de la version installée (moins d'un jour) : une Amphi déjà ouverte
 # peut encore charger ses écrans à la demande pendant la mise à jour.

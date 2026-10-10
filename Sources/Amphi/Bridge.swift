@@ -174,6 +174,9 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
                 }
             }
             result = true
+        case "playSound":
+            UISounds.play(string("name") ?? "")
+            result = true
         case "agentModels":
             result = AgentRunner.catalog()
         case "cancelAgent":

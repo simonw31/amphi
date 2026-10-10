@@ -11,6 +11,7 @@ import { WELCOME_TITLE, welcomeBlocks } from "./welcome";
 import { finishWelcome, markStep, useOnboarding } from "./onboardingStore";
 import { Welcome } from "./Onboarding";
 import { AIPanel } from "./AIPanel";
+import { useWorkingPages } from "./working";
 import { Sparkles } from "lucide-react";
 import { currentEngine, ENGINE_LABEL, getAutoTranscribe, setAutoTranscribe, setEngine, useJobs } from "./ai";
 import type { StoredQuiz } from "./Quiz";
@@ -102,6 +103,7 @@ export function App() {
   const [dueCount, setDueCount] = useState(0);
   const [openTasks, setOpenTasks] = useState(0);
   const jobs = useJobs();
+  const workingPages = useWorkingPages();
   // Panneau Assistant : il s'ouvre dès qu'une demande d'IA arrive sur la page ouverte.
   const [aiOpen, setAiOpen] = useState(false);
   const seenJobs = useRef(new Set<string>());
@@ -631,7 +633,7 @@ export function App() {
           dueCount={dueCount}
           openTasks={openTasks}
           running={running}
-          busyPages={new Set(jobs.filter((j) => j.status === "running" && j.pageId).map((j) => j.pageId!))}
+          busyPages={new Set([...jobs.filter((j) => j.status === "running" && j.pageId).map((j) => j.pageId!), ...workingPages])}
           onToggle={(id) =>
             setExpanded((set) => {
               const next = new Set(set);

@@ -1,8 +1,9 @@
 import "./screens-base.css";
 import "./screens-settings.css";
-import { useEffect, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { X } from "lucide-react";
 import { call } from "./bridge";
+import { playSound } from "./sounds";
 import { EngineSwitch } from "./AIMenu";
 import { ModelSettings } from "./ModelSettings";
 import { setAutoTranscribe, useAutoTranscribe } from "./ai";
@@ -105,6 +106,7 @@ export function Settings({ value, onChange, onClose }: { value: UiSettings; onCh
                 <span className="sx-row-text">Ouvrir l'accueil au lancement</span>
                 <input className="sx-switch" type="checkbox" checked={value.openHome} onChange={(e) => set("openHome", e.target.checked)} />
               </label>
+              <SoundSetting />
             </div>
           </section>
 
@@ -183,5 +185,30 @@ export function Settings({ value, onChange, onClose }: { value: UiSettings; onCh
         </div>
       </div>
     </div>
+  );
+}
+
+/** Petits sons de l'interface (ouverture, agent terminé, appliqué). Ils suivent aussi le réglage de macOS. */
+function SoundSetting() {
+  const [on, setOn] = useState(true);
+  useEffect(() => {
+    void call<string | null>("getPref", { key: "sounds" }).then((v) => setOn(v !== "off"));
+  }, []);
+  return (
+    <label className="sx-row">
+      <span className="sx-row-text">
+        Sons de l'interface
+        <small>Une note à l'ouverture, quand un agent a fini, un petit « tic » quand tu appliques un résultat.</small>
+      </span>
+      <input
+        className="sx-switch"
+        type="checkbox"
+        checked={on}
+        onChange={(e) => {
+          setOn(e.target.checked);
+          void call("setPref", { key: "sounds", value: e.target.checked ? "on" : "off" }).then(() => e.target.checked && playSound("done"));
+        }}
+      />
+    </label>
   );
 }

@@ -48,6 +48,8 @@ import { Sheets } from "./SheetView";
 import { PAGE_W } from "./pageGeometry";
 import { clock, markBlock, type RecordingMeta, type Segment } from "./recordingStore";
 import { schema } from "./schema";
+import { playSound } from "./sounds";
+import { glowBlocks } from "./glow";
 import { enrichBlocks } from "./richMarkdown";
 import { useGhost } from "./Ghost";
 import { CodeRunner, blockMenuItems, normalizeLanguage, type RunResult } from "./BlockTools";
@@ -636,12 +638,13 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
       return;
     }
     snapshotBeforeAI(page.id);
-    if (how === "replace") {
-      editor.replaceBlocks(existing, parsed);
-    } else {
-      editor.insertBlocks(parsed, existing[existing.length - 1], "after");
-    }
+    const inserted: any[] =
+      how === "replace"
+        ? (editor.replaceBlocks(existing, parsed) as any).insertedBlocks ?? []
+        : (editor.insertBlocks(parsed, existing[existing.length - 1], "after") as any[]) ?? [];
     removeJob(job.id);
+    playSound("apply");
+    glowBlocks(inserted.map((b: any) => b.id));
     // Les autres réponses sur ce même passage ne s'appliquent plus.
     getJobs()
       .filter((j) => j.id !== job.id && j.kind === "block" && j.pageId === page.id && j.status !== "running" && j.blockIds.some((b) => job.blockIds.includes(b)))

@@ -359,8 +359,31 @@ function Live(props: { run: Run; job?: Job; status: string; startedAt: number; n
           <Prose text={displayMarkdown(partial)} live />
         </div>
       )}
+      {!partial && (props.status === "preparing" || props.status === "running") && <Reading scope={props.scope} edit={props.run.kind === "edit"} />}
       <Thinking {...props} writing={Boolean(partial)} />
     </>
+  );
+}
+
+/** Les fichiers que l'agent est en train de lire (ou de modifier) : un reflet passe sur chacun, tour à tour. */
+function Reading({ scope, edit }: { scope: Scope; edit: boolean }) {
+  const items = [
+    ...scope.pages.map((p) => ({ key: p.id, label: p.title || "Sans titre", icon: <PageGlyph page={p} folder={p.children} size={13} />, more: p.children })),
+    ...scope.files.map((f) => ({ key: f.id, label: f.name, icon: <FileGlyph ext={f.ext} size={13} />, more: false })),
+  ];
+  if (!items.length) return null;
+  const shown = items.slice(0, 6);
+  return (
+    <div className={`ax-reading${edit ? " edit" : ""}`} aria-hidden>
+      {shown.map((item, i) => (
+        <span key={item.key} className="ax-file" style={{ "--i": i, "--n": shown.length } as React.CSSProperties}>
+          {item.icon}
+          <span className="ellipsis">{item.label}</span>
+          {item.more && <span className="ax-file-more">+ sous-pages</span>}
+        </span>
+      ))}
+      {items.length > shown.length && <span className="ax-file rest">+{items.length - shown.length}</span>}
+    </div>
   );
 }
 

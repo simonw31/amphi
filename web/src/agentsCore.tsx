@@ -8,6 +8,7 @@ import { FileGlyph, PageGlyph } from "./icons";
 import { resultToBlocks } from "./importer";
 import { RICH_FORMAT_GUIDE } from "./richMarkdown";
 import { markStep } from "./onboardingStore";
+import { markWorking } from "./working";
 import { anchoredSource, applyEdits, EDIT_PROMPT, editablePages, parseEdits, summaryOnly, wantsEdit, type EditedPage } from "./agentEdits";
 
 // ---------------------------------------------------------------------------
@@ -554,6 +555,8 @@ export async function execute(id: string) {
   if (!run) return;
   aborted.delete(id);
   const scope = parseScope(run.scope);
+  // Les pages lues (et modifiées) s'animent dans la barre latérale le temps de la mission.
+  const release = markWorking(editablePages(scope, hooks.pages).map((p) => p.id));
   try {
     const all = await loadSources(scope, hooks.pages, run.kind);
     if (aborted.has(id)) throw new Error("Annulé.");
@@ -590,6 +593,8 @@ export async function execute(id: string) {
     const message = error instanceof Error ? error.message : String(error);
     if (message === "Annulé.") patchRun(id, { status: "cancelled", error: "", finishedAt: Date.now() / 1000 });
     else patchRun(id, { status: "error", error: message || "Erreur inconnue.", finishedAt: Date.now() / 1000 });
+  } finally {
+    release();
   }
   persist(id);
 }
