@@ -514,8 +514,10 @@ function Composer(props: {
   onLaunch: Launch;
 }) {
   const { pages, currentPageId, initial } = props;
+  // Une page qui a des sous-pages (un dossier de cours, par exemple) les emmène avec elle par défaut.
+  const hasKids = (id: string) => pages.some((p) => p.parentId === id);
   const [chosen, setChosen] = useState<Map<string, boolean>>(() =>
-    initial ? new Map(initial.pages.map((p) => [p.id, p.children])) : new Map(currentPageId ? [[currentPageId, false]] : []),
+    initial ? new Map(initial.pages.map((p) => [p.id, p.children])) : new Map(currentPageId ? [[currentPageId, hasKids(currentPageId)]] : []),
   );
   const [files, setFiles] = useState<Map<string, ScopeFile>>(() => new Map((initial?.files ?? []).map((f) => [f.id, f])));
   const [mission, setMission] = useState<MissionId>("ask");
@@ -531,7 +533,7 @@ function Composer(props: {
   // La page ouverte arrive parfois après le premier rendu.
   useEffect(() => {
     if (touched.current || !currentPageId) return;
-    if (!chosen.has(currentPageId) && pages.some((p) => p.id === currentPageId)) setChosen(new Map([[currentPageId, false]]));
+    if (!chosen.has(currentPageId) && pages.some((p) => p.id === currentPageId)) setChosen(new Map([[currentPageId, hasKids(currentPageId)]]));
   }, [pages, currentPageId]);
 
   useEffect(() => {
@@ -571,7 +573,6 @@ function Composer(props: {
         .filter((p): p is ScopePage => Boolean(p)),
     [chosen, pages],
   );
-  const hasKids = (id: string) => pages.some((p) => p.parentId === id);
   const count = scopePages.length + files.size;
   const canWeb = mission === "ask" || mission === "free";
   const ready = count >= M.min && (!M.needsText || text.trim().length > 0);
@@ -587,7 +588,7 @@ function Composer(props: {
   const togglePage = (id: string) =>
     editChosen((next) => {
       if (next.has(id)) next.delete(id);
-      else next.set(id, false);
+      else next.set(id, hasKids(id));
     });
   const toggleFile = (f: ScopeFile) =>
     setFiles((prev) => {
