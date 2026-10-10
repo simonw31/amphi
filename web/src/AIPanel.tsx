@@ -13,7 +13,7 @@ import { copyText } from "./agentsCore";
  */
 export function AIPanel(props: {
   pageId: string;
-  onApply(job: Job, how: "replace" | "insert"): void;
+  onApply(job: Job, how: "replace" | "insert" | "answer"): void;
   onApplyAll(): void;
   onAsk(text: string, blockIds?: string[]): boolean;
   onReveal(blockIds: string[]): void;
@@ -21,7 +21,7 @@ export function AIPanel(props: {
 }) {
   const jobs = useJobs().filter((j) => j.kind === "block" && j.pageId === props.pageId);
   // Passages qui ont une réponse prête (plusieurs réponses sur un même passage comptent pour un).
-  const ready = new Set(jobs.filter((j) => j.status === "done").map((j) => j.blockIds[0])).size;
+  const ready = new Set(jobs.filter((j) => j.status === "done" && j.mode !== "answer").map((j) => j.blockIds[0])).size;
   const scroll = useRef<HTMLDivElement>(null);
   const [text, setText] = useState("");
   const area = useRef<HTMLTextAreaElement>(null);
@@ -104,7 +104,7 @@ export function AIPanel(props: {
   );
 }
 
-function Item({ job, now, onApply, onReveal }: { job: Job; now: number; onApply(job: Job, how: "replace" | "insert"): void; onReveal(ids: string[]): void }) {
+function Item({ job, now, onApply, onReveal }: { job: Job; now: number; onApply(job: Job, how: "replace" | "insert" | "answer"): void; onReveal(ids: string[]): void }) {
   const [copied, setCopied] = useState(false);
   const other: Engine = job.engine === "claude" ? "codex" : "claude";
   const busy = job.status === "running" || job.status === "queued";
@@ -154,9 +154,12 @@ function Item({ job, now, onApply, onReveal }: { job: Job; now: number; onApply(
             <ResultPreview job={job} />
           </div>
           <div className="aip-actions">
-            <button className="primary" onClick={() => onApply(job, job.mode)}>
-              <CornerDownLeft size={13} aria-hidden /> {primary}
-            </button>
+            {/* Une explication se lit : pas de bouton pour modifier la page. */}
+            {job.mode !== "answer" && (
+              <button className="primary" onClick={() => onApply(job, job.mode)}>
+                <CornerDownLeft size={13} aria-hidden /> {primary}
+              </button>
+            )}
             {job.mode === "replace" && job.action.id !== "structured" && <button onClick={() => onApply(job, "insert")}>Insérer dessous</button>}
             <button
               className="aip-icon"

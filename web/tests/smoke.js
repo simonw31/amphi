@@ -730,6 +730,22 @@ scenario("Modules", { url: "/?demo" }, () => {
     assertEqual(model.suggest("Conc"), "urrentielle", "majuscule tapée conservée");
   });
 
+  test("IA sur une sélection : une question reçoit une explication, pas une modification", async () => {
+    const { isQuestion } = await import("/src/ai.ts");
+    const questions = [
+      "Explique-moi ce schéma",
+      "c'est quoi la cessation des paiements ?",
+      "Pourquoi le CAC déclenche une alerte",
+      "Que veut dire LCAG ?",
+      "Donne-moi un exemple concret",
+      "Quelle est la différence entre sauvegarde et redressement ?",
+      "je comprends pas ce passage",
+    ];
+    const edits = ["Fais-en un tableau", "Reformule en plus court", "peux-tu reformuler ?", "Mets ça en tableau ?", "Version plus courte", "Comment reformuler ça ?", "Corrige les fautes"];
+    for (const q of questions) assert(isQuestion(q), `question : « ${q} »`);
+    for (const e of edits) assert(!isQuestion(e), `modification : « ${e} »`);
+  });
+
   test("agentEdits : un agent modifie une page, puis on annule", async () => {
     const { call } = await import("/src/bridge.ts");
     const E = await import("/src/agentEdits.ts");

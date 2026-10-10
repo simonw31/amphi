@@ -80,7 +80,7 @@ export function AIJobsLayer({
 }: {
   pageId: string;
   container: HTMLElement | null;
-  onApply(job: Job, how: "replace" | "insert"): void;
+  onApply(job: Job, how: "replace" | "insert" | "answer"): void;
   onApplyAll?(): void;
   /** Cartes de résultat posées sur la page. Sans elles (panneau Assistant ouvert), il ne reste que le halo. */
   cards?: boolean;
@@ -118,7 +118,7 @@ export function AIJobsLayer({
     }
   }, { key: jobs.map((j) => j.id).join() });
 
-  const ready = jobs.filter((j) => j.status === "done").length;
+  const ready = jobs.filter((j) => j.status === "done" && j.mode !== "answer").length;
   return (
     <div className="ai-layer" aria-live="polite">
       {cards && ready >= 2 && onApplyAll && (
@@ -178,9 +178,11 @@ export function AIJobsLayer({
                       <ResultPreview job={job} />
                     </div>
                     <div className="ai-card-actions">
+                      {job.mode !== "answer" && (
                       <button className="primary" onClick={() => onApply(job, job.mode)}>
                         {job.action.id === "structured" ? "Appliquer" : job.mode === "insert" ? "Insérer sous le bloc" : job.action.id === "transcribe" ? "Remplacer l'image" : "Remplacer"} <kbd>⌘↵</kbd>
                       </button>
+                      )}
                       {job.mode === "replace" && job.action.id !== "structured" && <button onClick={() => onApply(job, "insert")}>Insérer dessous</button>}
                       <button onClick={() => retryJob(job)}>Réessayer</button>
                       <button onClick={() => removeJob(job.id)}>Ignorer</button>

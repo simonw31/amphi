@@ -34,12 +34,31 @@
   --bn-colors-highlights-gray-background: #ebeced;
 }
 
-/* Les feuilles, derrière le texte */
+/* Les feuilles, derrière le texte (jamais sélectionnées avec lui) */
 .sheets {
   position: absolute;
   z-index: -1;
   inset: 0 0 auto;
   pointer-events: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* WebKit peint en bleu tout l'espace entre deux blocs sélectionnés : ici, cet espace contient le bas d'une feuille,
+   l'écart entre deux feuilles et le haut de la suivante. Seul le texte garde la couleur de sélection. */
+.sheet-mode .bn-block-group::selection,
+.sheet-mode .bn-block-outer::selection,
+.sheet-mode .bn-block::selection,
+.sheet-mode .bn-editor::selection,
+.sheet-mode .sheet::selection,
+.sheet-mode .sheet *::selection {
+  background: transparent;
+}
+
+/* Le texte, lui, garde une sélection bien visible (même si le moteur fait hériter la règle ci-dessus). */
+.sheet-mode .bn-block-content::selection,
+.sheet-mode .bn-block-content *::selection {
+  background: Highlight;
 }
 
 .sheet {

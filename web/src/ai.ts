@@ -25,13 +25,51 @@ export type ActionId =
   | "debugCode"
   | "structured"
   | "write"
+  | "explain"
   | "custom";
 
 export type AIAction = { id: ActionId; label: string; icon: string; instruction: string };
 
 export const ENGINE_LABEL: Record<Engine, string> = { claude: "Claude", codex: "Codex" };
 
+/** Expliquer un passage : une réponse dans le panneau, jamais une modification de la page. */
+export const EXPLAIN_ACTION: AIAction = {
+  id: "explain",
+  label: "Expliquer",
+  icon: "?",
+  instruction: "Explique ce passage simplement : le sens, les notions clés et pourquoi c'est important, avec un exemple concret si ça aide.",
+};
+
+/**
+ * Une demande libre est-elle une question (expliquer, comprendre) plutôt qu'une modification du passage ?
+ * « Explique-moi ce schéma », « c'est quoi la cessation des paiements ? » → question ; « fais-en un tableau » → modification.
+ */
+export function isQuestion(text: string) {
+  const t = text.trim().toLowerCase();
+  if (!t) return false;
+  const edit = /\b(reformul|réécri|reecri|corrig|transform|remplac|tradui|simplifi|raccourci|développ|developp|amélior|amelior|ajout|supprim|mets?\s+(en|le|la|les|ça|ca)|fais[- ](en|un|une|moi\s+un|moi\s+une)|rédige|redige|écris|ecris|convertis|résume|resume|liste|tableau|structure|formate|réorganise|reorganise)/;
+  const ask =
+    /^(explique|expliques|explication|pourquoi|comment|c'est quoi|c est quoi|qu'est[- ]ce|qu est[- ]ce|que (veut|signifie|dit|faut)|quel|quelle|quels|quelles|qui |quand|où |est-ce|est ce|peux-tu m'expliquer|tu peux m'expliquer|aide-moi à comprendre|aide moi a comprendre|je (ne )?comprends? pas|je capte pas|donne(-moi)? un exemple|définis|definis|définition|definition|à quoi sert|a quoi sert|quelle est la différence|quelle différence|différence entre|difference entre|ça veut dire|ca veut dire|clarifie)/;
+  if (ask.test(t)) return !/^(comment|peux-tu|tu peux)\b.*\b(reformul|réécri|corrig|transform|tradui|mets|fais)/.test(t);
+  return /\?\s*$/.test(t) && !edit.test(t);
+}
+
+/** Répondre à une question sur un passage, sans le réécrire. */
+export function explainPrompt(question: string, pageTitle: string, markdown: string, context: string) {
+  const system = [
+    "Tu es le tuteur d'un étudiant en master de management. Il te pose une question sur un passage de ses notes de cours.",
+    "Réponds à sa question, clairement et justement. Tu ne réécris pas le passage et tu ne proposes pas de version modifiée de ses notes.",
+    "Commence par la réponse directe en une ou deux phrases, puis détaille si c'est utile : notions clés, mécanisme, exemple concret.",
+    "Appuie-toi d'abord sur le passage et sur la page. Si tu ajoutes une connaissance générale, signale-le simplement (« en général… »). N'invente ni chiffre, ni date, ni article de loi.",
+    "Écris en français, tutoie l'étudiant, phrases courtes. Markdown simple : gras, puces, petit tableau si ça aide. Pas de formule d'introduction.",
+  ].join("\n");
+  const parts = [`Question : ${question}`, `Page : « ${pageTitle || "Sans titre"} »`, `Passage concerné :\n<<<\n${markdown}\n>>>`];
+  if (context.trim()) parts.push(`Reste de la page, pour le contexte :\n<<<\n${context.slice(0, 12000)}\n>>>`);
+  return { system, prompt: parts.join("\n\n") };
+}
+
 export const BLOCK_ACTIONS: AIAction[] = [
+  EXPLAIN_ACTION,
   { id: "improve", label: "Améliorer", icon: "✦", instruction: "Améliore ce passage : plus clair, mieux structuré, au style de notes de cours soignées. Garde tout le contenu." },
   { id: "rephrase", label: "Reformuler", icon: "↻", instruction: "Reformule ce passage avec d'autres mots, plus clairement, sans changer le sens ni la longueur." },
   { id: "simplify", label: "Simplifier", icon: "◌", instruction: "Simplifie ce passage pour qu'il se comprenne en une lecture. Phrases courtes, mots simples." },
@@ -227,7 +265,8 @@ export type Job = {
   /** Début du texte confié à l'agent, rappelé dans le panneau Assistant. */
   excerpt?: string;
   blockIds: string[];
-  mode: "replace" | "insert";
+  /** answer : une réponse à lire (question, explication), rien à appliquer dans la page. */
+  mode: "replace" | "insert" | "answer";
   action: AIAction;
   custom: string;
   label: string;

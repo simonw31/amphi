@@ -86,6 +86,9 @@ const pasteTargets = new Set<PasteTarget>();
 import {
   BLOCK_ACTIONS,
   blockPrompt,
+  EXPLAIN_ACTION,
+  explainPrompt,
+  isQuestion,
   CHART_ACTION,
   CODE_ACTIONS,
   cleanMarkdown,
@@ -122,7 +125,7 @@ export type EditorHandle = {
   /** HTML rendu de la page, pour l'export. */
   element(): HTMLElement | null;
   /** Panneau Assistant : applique un résultat, relance une demande sur des blocs, montre les blocs concernés. */
-  applyJob(job: Job, how: "replace" | "insert"): void;
+  applyJob(job: Job, how: "replace" | "insert" | "answer"): void;
   askAI(custom: string, blockIds?: string[]): boolean;
   revealBlocks(blockIds: string[]): void;
   /** Ajoute sous la page ce que le cours enregistré contient et que les notes n'ont pas. */
@@ -524,6 +527,24 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
       });
       return;
     }
+    // Une question sur le passage (« explique-moi… », « c'est quoi … ? ») : une réponse à lire, rien à appliquer.
+    if (action.id === "explain" || (action.id === "custom" && isQuestion(custom))) {
+      const passage = editor.blocksToMarkdownLossy(blocks);
+      const question = action.id === "explain" ? EXPLAIN_ACTION.instruction : custom;
+      startJob({
+        pageId: page.id,
+        kind: "block",
+        blockIds,
+        excerpt: blocksToText(blocks).replace(/\s+/g, " ").trim().slice(0, 280),
+        mode: "answer",
+        action: EXPLAIN_ACTION,
+        custom,
+        label: action.id === "explain" ? EXPLAIN_ACTION.label : custom,
+        engine: currentEngine(),
+        request: { ...explainPrompt(question, latest.current.title, passage, editor.blocksToMarkdownLossy(editor.document)), images: [], attachImages: false },
+      });
+      return;
+    }
     const write = action.id === "write";
     const markdown = write ? "" : editor.blocksToMarkdownLossy(blocks);
     const context = write ? editor.blocksToMarkdownLossy(editor.document) : "";
@@ -573,7 +594,8 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     });
   };
 
-  const applyJob = (job: Job, how: "replace" | "insert") => {
+  const applyJob = (job: Job, how: "replace" | "insert" | "answer") => {
+    if (how === "answer" || job.mode === "answer") return;
     let parsed: any[];
     if (job.action.id === "structured") {
       snapshotBeforeAI(page.id);
@@ -628,7 +650,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
   };
 
   const acceptLatest = () => {
-    const job = [...getJobs()].reverse().find((j) => j.kind === "block" && j.pageId === page.id && j.status === "done");
+    const job = [...getJobs()].reverse().find((j) => j.kind === "block" && j.pageId === page.id && j.status === "done" && j.mode !== "answer");
     if (job) applyJob(job, job.mode);
     return Boolean(job);
   };
@@ -667,7 +689,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
   /** Lance une action sur des blocs : directement si c'est court, par sections si c'est long. */
   const runOnSelection = (blocks: any[], action: AIAction, custom: string) => {
     const big = blocks.length > 12 || blocksToText(blocks).length > 4000;
-    const chunkable = !["write", "structured", "slide", "transcribe", "chart"].includes(action.id);
+    const chunkable = !["write", "structured", "slide", "transcribe", "chart", "explain"].includes(action.id) && !(action.id === "custom" && isQuestion(custom));
     if (!big || !chunkable) return runAI(blocks.map((b) => b.id), action, custom), 1;
     const chunks = chunkBlocks(blocks);
     chunks.forEach((ids) => runAI(ids, action, custom));
@@ -684,7 +706,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
   };
 
   const acceptAll = () => {
-    const done = getJobs().filter((j) => j.kind === "block" && j.pageId === page.id && j.status === "done");
+    const done = getJobs().filter((j) => j.kind === "block" && j.pageId === page.id && j.status === "done" && j.mode !== "answer");
     // Une réponse retirée entre-temps (autre réponse appliquée sur le même passage) est sautée.
     // La plus récente d'abord : sur un même passage, c'est elle qui s'applique.
     let applied = 0;
