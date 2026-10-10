@@ -138,15 +138,37 @@ export function SmoothCaret() {
 
     // Calculé juste après la mise à jour du texte (micro-tâche), sans attendre l'image suivante.
     const schedule = () => {
-      if (pending) return;
+      if (pending || scrolling) return;
       pending = true;
       queueMicrotask(place);
+    };
+
+    // Pendant un défilement, WebKit fait glisser la page avant que le JavaScript ne suive : tout ce qui est placé
+    // à la main (ce curseur, la poignée des blocs) aurait une image de retard et tremblerait. On les cache le temps
+    // du geste, on coupe les survols (moins de dessins), puis tout revient à sa place dès l'arrêt.
+    let scrolling = false;
+    let settle = 0;
+    const onScroll = (event: Event) => {
+      const target = event.target;
+      const area = target instanceof Element ? target : document.documentElement;
+      if (!area.querySelector?.(".bn-editor")) return;
+      if (!scrolling) {
+        scrolling = true;
+        document.documentElement.classList.add("is-scrolling");
+        caret.classList.add("instant");
+      }
+      window.clearTimeout(settle);
+      settle = window.setTimeout(() => {
+        scrolling = false;
+        document.documentElement.classList.remove("is-scrolling");
+        place();
+      }, 140);
     };
 
     document.addEventListener("keydown", onKey, true);
     document.addEventListener("selectionchange", schedule);
     document.addEventListener("input", schedule, true);
-    document.addEventListener("scroll", schedule, { capture: true, passive: true });
+    document.addEventListener("scroll", onScroll, { capture: true, passive: true });
     document.addEventListener("focusin", schedule);
     document.addEventListener("focusout", schedule);
     document.addEventListener("mouseup", schedule);
@@ -155,11 +177,12 @@ export function SmoothCaret() {
     window.addEventListener("focus", schedule);
     return () => {
       window.clearTimeout(rest);
-      document.documentElement.classList.remove("smooth-caret", "caret-native");
+      window.clearTimeout(settle);
+      document.documentElement.classList.remove("smooth-caret", "caret-native", "is-scrolling");
       document.removeEventListener("keydown", onKey, true);
       document.removeEventListener("selectionchange", schedule);
       document.removeEventListener("input", schedule, true);
-      document.removeEventListener("scroll", schedule, { capture: true });
+      document.removeEventListener("scroll", onScroll, { capture: true });
       document.removeEventListener("focusin", schedule);
       document.removeEventListener("focusout", schedule);
       document.removeEventListener("mouseup", schedule);

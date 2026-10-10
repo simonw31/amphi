@@ -3359,6 +3359,24 @@ html.caret-native .bn-editor {
     opacity 0.12s var(--ease);
 }
 
+/* Pendant un défilement : curseur et poignée des blocs cachés, survols coupés (voir SmoothCaret). */
+html.is-scrolling .smooth-caret-bar {
+  opacity: 0 !important;
+  transition: none;
+  animation: none;
+}
+
+html.is-scrolling .bn-side-menu {
+  opacity: 0 !important;
+  transition: none !important;
+}
+
+html.is-scrolling .scroll > .page,
+html.is-scrolling .side-pane .page,
+html.is-scrolling .split-pane .page {
+  pointer-events: none;
+}
+
 .smooth-caret-bar.instant {
   transition: opacity 0.12s var(--ease);
 }

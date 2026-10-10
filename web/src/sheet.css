@@ -48,10 +48,11 @@
   right: 0;
   background: #ffffff;
   border-radius: 2px;
+  /* Ombres courtes : WebKit redessine les feuilles par tuiles pendant le défilement, un grand flou coûte cher. */
   box-shadow:
-    0 0 0 0.5px rgba(0, 0, 0, 0.12),
-    0 2px 6px rgba(0, 0, 0, 0.12),
-    0 14px 40px rgba(0, 0, 0, 0.28);
+    0 0 0 0.5px rgba(0, 0, 0, 0.14),
+    0 1px 2px rgba(0, 0, 0, 0.1),
+    0 4px 12px rgba(0, 0, 0, 0.16);
   animation: sheet-in 0.35s var(--ease) backwards;
 }
 
@@ -152,6 +153,12 @@ html.sheet-on .ghost-text {
 /* L'éditeur anime les marges des blocs : la pagination doit mesurer leur position finale, tout de suite. */
 .sheet-mode .bn-block-outer {
   transition: none !important;
+}
+
+/* Chaque bloc de premier niveau garde ses marges pour lui : un décalage posé au-dessus le pousse d'autant, sans
+   fusion de marges à rattraper (la pagination se calcule alors en une seule mesure). */
+.sheet-mode .bn-editor > .bn-block-group > .bn-block-outer {
+  display: flow-root;
 }
 
 /* Images et tableaux : jamais plus larges que la zone de texte */
