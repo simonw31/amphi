@@ -10,6 +10,18 @@ type Db = {
 };
 
 function fakeAgentReply(prompt: string): string {
+  // « Modifier mes pages » : remplace le premier schéma (bloc de code) trouvé, sinon ajoute après le premier bloc.
+  if (prompt.includes("<<<EDIT page=")) {
+    const anchors = [...prompt.matchAll(/⟦(\w+):(\w+)⟧\n(```)?/g)];
+    const target = anchors.find((m) => m[3]) ?? anchors[0];
+    if (!target) return "Je n'ai trouvé aucune page à modifier.";
+    const action = target[3] ? "replace" : "insert_after";
+    return (
+      "- Schéma refait en plus lisible.\n\n" +
+      `<<<EDIT page=${target[1]} bloc=${target[2]} action=${action}>>>\n` +
+      "```text\nACTIF DISPONIBLE\n      │  comparé à\n      ▼\nPASSIF EXIGIBLE\n```\n<<<FIN EDIT>>>"
+    );
+  }
   if (prompt.includes('"questions"'))
     return JSON.stringify({
       title: "Quiz — démonstration",
@@ -313,6 +325,13 @@ export async function mockCall(method: string, params: Record<string, any>): Pro
       return "Stratégie concurrentielle. Les cinq forces de Porter : rivalité, nouveaux entrants, substituts, clients, fournisseurs.";
     case "ocrImage":
       return "Les 5 forces de Porter\nRivalité entre concurrents\nMenace des nouveaux entrants";
+    case "agentModels": {
+      const efforts = ["low", "medium", "high", "xhigh", "max"];
+      return {
+        claude: { models: [{ id: "opus", name: "Opus (le plus capable)", efforts }, { id: "sonnet", name: "Sonnet (rapide)", efforts }], default: {} },
+        codex: { models: [{ id: "gpt-5.6-sol", name: "GPT-5.6-Sol", efforts: [...efforts, "ultra"] }, { id: "gpt-6-sol", name: "GPT-6-Sol", efforts: [...efforts, "ultra"] }], default: { model: "gpt-5.6-sol", effort: "high" } },
+      };
+    }
     case "agentStatus":
       return { claude: { installed: true, loggedIn: true }, codex: { installed: true, loggedIn: true } };
     case "runAgent": {
@@ -398,17 +417,28 @@ export async function mockCall(method: string, params: Record<string, any>): Pro
       save(db);
       return true;
     case "listVersions":
+      return ((db as any).versions ?? [])
+        .filter((v: any) => v.pageId === params.pageId)
+        .sort((a: any, b: any) => b.id - a.id)
+        .map((v: any) => ({ id: v.id, title: v.title, createdAt: v.createdAt, size: v.content.length }));
+    case "getVersion":
+      return ((db as any).versions ?? []).find((v: any) => v.id === params.id) ?? null;
     case "listTrash":
-      return method === "listTrash"
-        ? db.pages.filter((p) => p.deleted).map((p) => ({ id: p.id, parentId: p.parentId, title: p.title, icon: p.icon, deletedAt: now }))
-        : [];
+      return db.pages.filter((p) => p.deleted).map((p) => ({ id: p.id, parentId: p.parentId, title: p.title, icon: p.icon, deletedAt: now }));
     case "restorePage": {
       const page = db.pages.find((p) => p.id === params.id);
       if (page) page.deleted = false;
       save(db);
       return true;
     }
-    case "snapshot":
+    case "snapshot": {
+      const page = db.pages.find((p) => p.id === params.pageId);
+      if (!page?.content) return true;
+      const versions = ((db as any).versions ??= []);
+      versions.push({ id: versions.length + 1, pageId: page.id, title: page.title, content: page.content, createdAt: now });
+      save(db);
+      return true;
+    }
     case "backupNow":
     case "revealBackups":
       return true;

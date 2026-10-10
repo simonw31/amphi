@@ -150,6 +150,22 @@ export function App() {
     setOpenTasks((tasks ?? []).filter((t) => !t.checked).length);
   }, []);
 
+  // Une page modifiée hors de l'éditeur (par un agent, ou une annulation) : on recharge la page ouverte.
+  useEffect(() => {
+    const onEdited = async (event: Event) => {
+      const ids = (event as CustomEvent<string[]>).detail ?? [];
+      const id = currentRef.current?.id;
+      if (!id || !ids.includes(id)) return;
+      const fresh = await call<Page | null>("getPage", { id });
+      if (fresh && currentRef.current?.id === id) {
+        setCurrent(fresh);
+        setEditorRev((r) => r + 1);
+      }
+    };
+    window.addEventListener("amphi:pages-edited", onEdited);
+    return () => window.removeEventListener("amphi:pages-edited", onEdited);
+  }, []);
+
   const open = useCallback(
     async (id: string, fromHistory = false) => {
       await editorRef.current?.flush();

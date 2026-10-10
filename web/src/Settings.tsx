@@ -4,6 +4,7 @@ import { useEffect, type CSSProperties } from "react";
 import { X } from "lucide-react";
 import { call } from "./bridge";
 import { EngineSwitch } from "./AIMenu";
+import { ModelSettings } from "./ModelSettings";
 import { setAutoTranscribe, useAutoTranscribe } from "./ai";
 import { GoogleSettings } from "./ExportDialog";
 import { ACCENTS, FONTS, WIDTHS, type UiSettings } from "./settingsCore";
@@ -169,6 +170,7 @@ export function Settings({ value, onChange, onClose }: { value: UiSettings; onCh
                   <EngineSwitch />
                 </div>
               </div>
+              <ModelSettings />
               <div className="sx-row">
                 <span className="sx-row-text">
                   Raccourcis globaux

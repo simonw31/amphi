@@ -1,6 +1,6 @@
 // Moteur de l'écran Agents : missions, sources, prompts, exécution et historique (indépendant de l'affichage).
 import { useEffect, useState, useSyncExternalStore, type JSX } from "react";
-import { Check, Globe, GitCompareArrows, Layers, ListChecks, ListTree, MessageSquareText, NotebookPen, PenLine, Search, SearchCheck } from "lucide-react";
+import { Check, FilePen, Globe, GitCompareArrows, Layers, ListChecks, ListTree, MessageSquareText, NotebookPen, PenLine, Search, SearchCheck } from "lucide-react";
 import { cancelJob, cleanMarkdown, currentEngine, ENGINE_LABEL, parseJsonReply, removeJob, startJob, type Engine, type Job } from "./ai";
 import { call, type PageMeta } from "./bridge";
 import { buildMarkdown, collectPages } from "./exportDoc";
@@ -8,11 +8,12 @@ import { FileGlyph, PageGlyph } from "./icons";
 import { resultToBlocks } from "./importer";
 import { RICH_FORMAT_GUIDE } from "./richMarkdown";
 import { markStep } from "./onboardingStore";
+import { anchoredSource, applyEdits, EDIT_PROMPT, editablePages, parseEdits, summaryOnly, wantsEdit, type EditedPage } from "./agentEdits";
 
 // ---------------------------------------------------------------------------
 // Missions
 
-export type MissionId = "ask" | "compare" | "check" | "synth" | "reorg" | "sheet" | "quiz" | "free";
+export type MissionId = "ask" | "edit" | "compare" | "check" | "synth" | "reorg" | "sheet" | "quiz" | "free";
 
 export type Mission = {
   id: MissionId;
@@ -24,7 +25,7 @@ export type Mission = {
   /** La consigne est obligatoire. */
   needsText: boolean;
   /** Ce que produit la mission. */
-  output: "answer" | "page" | "quiz";
+  output: "answer" | "page" | "quiz" | "edits";
   emoji: string;
   placeholder: string;
   /** Début du titre d'une page créée à partir du résultat. */
@@ -43,6 +44,18 @@ export const MISSIONS: Mission[] = [
     emoji: "💬",
     placeholder: "Ta question… Ex. : quelle différence entre BFR et trésorerie ?",
     pageTitle: "Réponse",
+  },
+  {
+    id: "edit",
+    label: "Modifier mes pages",
+    hint: "Les changements vont dans tes notes",
+    Icon: FilePen,
+    min: 1,
+    needsText: true,
+    output: "edits",
+    emoji: "✏️",
+    placeholder: "Quoi changer ? Ex. : refais tous les schémas en plus clair, directement dans les cours",
+    pageTitle: "Modifications",
   },
   {
     id: "compare",
@@ -163,6 +176,8 @@ export type Scope = {
   createdPageId?: string;
   createdTitle?: string;
   quiz?: { pageId: string; title: string; count: number };
+  /** Pages modifiées par la mission « Modifier mes pages ». */
+  edited?: EditedPage[];
 };
 
 export type Run = {
@@ -309,7 +324,13 @@ export function coveredBy(id: string, scope: { pages: ScopePage[] }, pages: Page
   return scope.pages.find((p) => p.children && p.id !== id && subtree(p.id, pages).some((x) => x.id === id)) ?? null;
 }
 
-export async function loadSources(scope: Scope, pages: PageMeta[]): Promise<Source[]> {
+export async function loadSources(scope: Scope, pages: PageMeta[], kind?: MissionId): Promise<Source[]> {
+  if (kind === "edit") {
+    // Une source par page (sous-pages comprises), avec un repère devant chaque bloc pour pouvoir le cibler.
+    const fromPages = await Promise.all(editablePages(scope, pages).map((p) => anchoredSource(p)));
+    const fromFiles = await Promise.all(scope.files.map(async (f) => ({ title: `${f.name} (document, lecture seule)`, text: await fileText(f) })));
+    return [...fromPages, ...fromFiles];
+  }
   const kept = scope.pages.filter((p) => !coveredBy(p.id, scope, pages));
   const fromPages = await Promise.all(
     kept.map(async (p) => ({ title: pages.find((x) => x.id === p.id)?.title || p.title || "Sans titre", text: await pageText(p, pages) })),
@@ -355,6 +376,7 @@ export function fitSources(sources: Source[]) {
 export const ONLY_MARKDOWN = "Réponds UNIQUEMENT avec le Markdown de la page, sans texte autour et sans bloc de code qui entoure toute la réponse.";
 
 export const MISSION_PROMPTS: Record<MissionId, string> = {
+  edit: EDIT_PROMPT,
   ask:
     "Mission : réponds à la question de l'étudiant.\n" +
     "Commence par la réponse directe, en une à trois phrases. Détaille ensuite si c'est utile : puces, petit tableau si ça aide. " +
@@ -415,7 +437,7 @@ export const MISSION_PROMPTS: Record<MissionId, string> = {
     RICH_FORMAT_GUIDE,
 };
 
-export function systemPrompt(hasSources: boolean, web: boolean) {
+export function systemPrompt(hasSources: boolean, web: boolean, edit = false) {
   const rules = [
     "Tu es un agent de travail intégré à Amphi, l'app de prise de notes de cours d'un étudiant en master de management.",
     hasSources
@@ -433,7 +455,9 @@ export function systemPrompt(hasSources: boolean, web: boolean) {
     web
       ? "- Tu peux chercher sur le web pour compléter. Sépare toujours ce qui vient du web : (Source : web, nom du site). Les sources fournies restent prioritaires."
       : "- N'utilise pas le web.",
-    "- Tu ne modifies aucun fichier et tu n'exécutes aucune commande : tu réponds seulement par du texte.",
+    edit
+      ? "- Tu n'exécutes aucune commande et tu ne touches à aucun fichier toi-même : tu décris tes modifications dans le format demandé, et Amphi les applique aux pages."
+      : "- Tu ne modifies aucun fichier et tu n'exécutes aucune commande : tu réponds seulement par du texte. Si l'étudiant veut que tu modifies ses pages, dis-lui de choisir la mission « Modifier mes pages ».",
     "- Écris en français, tutoie l'étudiant, phrases courtes et claires. Pas d'introduction ni de formule de politesse : commence directement.",
   ];
   return rules.filter(Boolean).join("\n");
@@ -447,13 +471,16 @@ export function buildPrompt(run: Run, sources: Source[], previous: Run[], web: b
   }
   if (previous.length) {
     // Les échanges précédents du fil, du plus ancien au plus récent, raccourcis.
-    const recent = previous.slice(-5).map((r) => `Question : ${r.prompt.slice(0, 600)}\nRéponse : ${shrink(r.result, 1800)}`);
+    // Pour modifier les pages, la dernière réponse passe en entier : c'est souvent elle qu'il faut appliquer.
+    const recent = previous
+      .slice(-5)
+      .map((r, i, all) => `Question : ${r.prompt.slice(0, 600)}\nRéponse : ${shrink(r.result, run.kind === "edit" && i === all.length - 1 ? 40_000 : 1800)}`);
     parts.push(`Échanges précédents dans ce fil, du plus ancien au plus récent :\n\n${recent.join("\n\n---\n\n")}`);
   }
   parts.push(MISSION_PROMPTS[run.kind]);
   const label = run.kind === "ask" ? (previous.length ? "Question de suivi" : "Question") : run.kind === "free" ? "Consigne" : "Précision de l'étudiant";
   if (run.prompt.trim()) parts.push(`${label} : ${run.prompt.trim()}`);
-  return { system: systemPrompt(sources.length > 0, web), prompt: parts.join("\n\n") };
+  return { system: systemPrompt(sources.length > 0, web, run.kind === "edit"), prompt: parts.join("\n\n") };
 }
 
 // ---------------------------------------------------------------------------
@@ -498,6 +525,18 @@ export async function finish(run: Run, text: string): Promise<Partial<Run>> {
     await call("saveQuiz", { pageId, title, data: JSON.stringify(data) });
     return { result: JSON.stringify(data), scope: JSON.stringify({ ...scope, quiz: { pageId, title, count: data.questions.length } }) };
   }
+  if (mission.output === "edits") {
+    const { summary, edits } = parseEdits(text);
+    if (!edits.length) return { result: cleanMarkdown(summary || text), error: "Aucune modification proposée : rien n'a été changé dans tes pages." };
+    const edited = await applyEdits(edits, hooks.pages);
+    hooks.onPagesChanged();
+    const missed = edited.reduce((n, p) => n + p.missed, 0);
+    return {
+      result: cleanMarkdown(summary),
+      scope: JSON.stringify({ ...scope, edited }),
+      error: missed ? `${missed} modification${missed > 1 ? "s" : ""} n'ont pas pu être placée${missed > 1 ? "s" : ""} (bloc introuvable).` : "",
+    };
+  }
   const md = cleanMarkdown(text);
   if (mission.output === "page") {
     try {
@@ -516,7 +555,7 @@ export async function execute(id: string) {
   aborted.delete(id);
   const scope = parseScope(run.scope);
   try {
-    const all = await loadSources(scope, hooks.pages);
+    const all = await loadSources(scope, hooks.pages, run.kind);
     if (aborted.has(id)) throw new Error("Annulé.");
     const { sources, total, truncated } = fitSources(all);
     const previous = runs
@@ -557,6 +596,8 @@ export async function execute(id: string) {
 
 export function createRun(kind: MissionId, prompt: string, scope: Scope, thread?: string) {
   markStep("agents");
+  // « Tu peux remplacer directement dans mes pages ? » : la question devient une modification.
+  if ((kind === "ask" || kind === "free") && scope.pages.length && wantsEdit(prompt)) kind = "edit";
   const id = crypto.randomUUID();
   const titles = [...scope.pages.map((p) => p.title || "Sans titre"), ...scope.files.map((f) => f.name)];
   const about = titles.slice(0, 3).join(" · ") + (titles.length > 3 ? ` +${titles.length - 3}` : "");
@@ -711,7 +752,8 @@ export function citedSources(text: string, scope: Scope, pages: PageMeta[]) {
 
 /** Met les mentions de source en italique et rend les encadrés lisibles dans l'aperçu. */
 export function displayMarkdown(text: string) {
-  return text
+  return summaryOnly(text)
+    .replace(/<{1,3}E?D?I?T?$/, "")
     .replace(/\((Sources?\s*:[^)*]+)\)/gi, "*($1)*")
     .replace(
       /^>\s*\[!(\w+)\]\s*/gm,

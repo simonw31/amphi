@@ -81,6 +81,61 @@ final class AgentRunner {
         return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
+    // MARK: - Modèles
+
+    /// Modèle et effort choisis dans les réglages (pref « agents.models »), sinon ceux par défaut de l'outil.
+    static func chosenModel(for engine: Engine) -> (model: String?, effort: String?) {
+        guard let raw = UserDefaults.standard.string(forKey: "pref.agents.models"),
+              let json = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
+              let entry = json[engine.rawValue] as? [String: Any] else { return (nil, nil) }
+        // Un nom de modèle sûr : lettres, chiffres, points, tirets, deux-points.
+        let safe = { (value: Any?) -> String? in
+            guard let text = (value as? String)?.trimmingCharacters(in: .whitespaces), !text.isEmpty,
+                  text.range(of: "^[A-Za-z0-9._:\\[\\]-]+$", options: .regularExpression) != nil else { return nil }
+            return text
+        }
+        return (safe(entry["model"]), safe(entry["effort"]))
+    }
+
+    /// Modèles proposés : la liste de Codex (son cache local) et les alias de Claude Code, avec les réglages par défaut.
+    static func catalog() -> [String: Any] {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        var codexModels: [[String: Any]] = []
+        if let data = try? Data(contentsOf: home.appendingPathComponent(".codex/models_cache.json")),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let models = json["models"] as? [[String: Any]] {
+            for model in models where (model["visibility"] as? String ?? "list") == "list" {
+                guard let slug = model["slug"] as? String else { continue }
+                let efforts = (model["supported_reasoning_levels"] as? [Any] ?? []).compactMap { level -> String? in
+                    (level as? [String: Any])?["effort"] as? String ?? level as? String
+                }
+                codexModels.append(["id": slug, "name": model["display_name"] as? String ?? slug, "efforts": efforts])
+            }
+        }
+        var codexDefault: [String: String] = [:]
+        if let config = try? String(contentsOf: home.appendingPathComponent(".codex/config.toml"), encoding: .utf8) {
+            for line in config.split(separator: "\n") {
+                let parts = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+                guard parts.count == 2 else { continue }
+                let value = parts[1].trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+                if parts[0] == "model" { codexDefault["model"] = value }
+                if parts[0] == "model_reasoning_effort" { codexDefault["effort"] = value }
+                if line.hasPrefix("[") { break }
+            }
+        }
+        let claudeEfforts = ["low", "medium", "high", "xhigh", "max"]
+        let claudeModels: [[String: Any]] = [
+            ["id": "opus", "name": "Opus (le plus capable)", "efforts": claudeEfforts],
+            ["id": "fable", "name": "Fable", "efforts": claudeEfforts],
+            ["id": "sonnet", "name": "Sonnet (rapide)", "efforts": claudeEfforts],
+            ["id": "haiku", "name": "Haiku (très rapide)", "efforts": claudeEfforts],
+        ]
+        return [
+            "codex": ["models": codexModels, "default": codexDefault],
+            "claude": ["models": claudeModels, "default": [:] as [String: String]],
+        ]
+    }
+
     // MARK: - Tâches
 
     /// Lance une tâche. `images` contient des URL amphi://asset/… ; le texte reconnu (OCR) est ajouté au prompt par l'appelant.
@@ -91,6 +146,7 @@ final class AgentRunner {
     }
 
     func run(id: String, engine: Engine, system: String, prompt: String, images: [String], web: Bool = false,
+             model: String? = nil, effort: String? = nil,
              onProgress: ((Progress) -> Void)? = nil,
              completion: @escaping (Result<String, AgentError>) -> Void) {
         let files = images.compactMap { url -> String? in
@@ -111,6 +167,8 @@ final class AgentRunner {
             // stream-json : le texte arrive au fil de l'écriture.
             var arguments = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
                              "--no-session-persistence", "--strict-mcp-config", "--system-prompt", system]
+            if let model { arguments += ["--model", model] }
+            if let effort { arguments += ["--effort", effort] }
             if web {
                 arguments += ["--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch"]
             } else if files.isEmpty {
@@ -128,6 +186,8 @@ final class AgentRunner {
             // Sans les serveurs MCP ni les plugins de l'utilisateur : plus rapide, moins de jetons.
             var arguments = (web ? ["--search"] : []) + ["exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only",
                              "--color", "never", "--json", "-c", "mcp_servers={}", "-c", "features.plugins=false", "-o", file.path]
+            if let model { arguments += ["-m", model] }
+            if let effort { arguments += ["-c", "model_reasoning_effort=\"\(effort)\""] }
             for image in files { arguments += ["-i", image] }
             process.arguments = arguments + ["\(system)\n\n\(prompt)"]
         }

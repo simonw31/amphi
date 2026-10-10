@@ -730,6 +730,34 @@ scenario("Modules", { url: "/?demo" }, () => {
     assertEqual(model.suggest("Conc"), "urrentielle", "majuscule tapée conservée");
   });
 
+  test("agentEdits : un agent modifie une page, puis on annule", async () => {
+    const { call } = await import("/src/bridge.ts");
+    const E = await import("/src/agentEdits.ts");
+    const text = (t) => [{ type: "text", text: t, styles: {} }];
+    const content = [
+      { id: "aaaaaaaa-0000-4000-8000-000000000001", type: "paragraph", props: {}, content: text("Avant"), children: [] },
+      { id: "bbbbbbbb-0000-4000-8000-000000000002", type: "codeBlock", props: { language: "text" }, content: text("A --> ?? B"), children: [] },
+    ];
+    const page = await call("createPage", { parentId: null, title: "Test agent", icon: "", content: JSON.stringify(content) });
+    const pages = await call("listPages");
+    const src = await E.anchoredSource(pages.find((p) => p.id === page.id));
+    const pk = page.id.replace(/-/g, "").slice(0, 8);
+    assert(src.text.includes(`⟦${pk}:bbbbbb⟧\n\`\`\`text`), "repère devant le schéma");
+    assert(E.wantsEdit("Tu peux remplacer directement dans les fichiers concernés ?"), "demande de modification reconnue");
+    assert(!E.wantsEdit("Explique-moi la cessation des paiements"), "simple question non concernée");
+    const { summary, edits } = E.parseEdits(
+      `- Schéma refait.\n<<<EDIT page=${pk} bloc=bbbbbb action=replace>>>\n\`\`\`text\nA\n│\n▼\nB\n\`\`\`\n<<<FIN EDIT>>>\n<<<EDIT page=${pk} bloc=zzzzzz action=delete>>>\n<<<FIN EDIT>>>`,
+    );
+    assertEqual([summary, edits.length], ["- Schéma refait.", 2], "résumé et modifications séparés");
+    const edited = await E.applyEdits(edits, pages);
+    assertEqual([edited[0].applied, edited[0].missed], [1, 1], "bloc inconnu compté comme manqué");
+    const after = JSON.parse((await call("getPage", { id: page.id })).content);
+    assertEqual([after.length, after[0].id, after[1].type, after[1].props.language], [2, content[0].id, "codeBlock", "text"], "seul le schéma change");
+    await E.undoEdits(edited);
+    const back = JSON.parse((await call("getPage", { id: page.id })).content);
+    assertEqual(back[1].content[0].text, "A --> ?? B", "annulation : la page revient à l'identique");
+  });
+
   test("agentsCore : budget des sources partagé équitablement", async () => {
     const { allot, fitSources, shrink, BUDGET } = await import("/src/agentsCore.tsx");
     assertEqual(allot([10, 100, 1000], 300), [10, 100, 190], "petites sources entières, la grande prend le reste");

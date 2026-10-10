@@ -426,3 +426,14 @@
     border-top: 1px solid var(--border);
   }
 }
+
+/* Modèle et effort d'un agent : deux menus côte à côte */
+.sx-models {
+  display: flex;
+  gap: 6px;
+}
+
+.sx-models select.sx-field {
+  width: auto;
+  max-width: 190px;
+}

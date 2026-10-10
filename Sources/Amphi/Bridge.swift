@@ -162,8 +162,10 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
                     }
                 }
             }
+            let chosen = AgentRunner.chosenModel(for: engine)
             app.agents?.run(id: id, engine: engine, system: string("system") ?? "", prompt: prompt,
-                            images: attach ? images : [], web: params["web"] as? Bool ?? false, onProgress: progress) { [weak app] outcome in
+                            images: attach ? images : [], web: params["web"] as? Bool ?? false,
+                            model: chosen.model, effort: chosen.effort, onProgress: progress) { [weak app] outcome in
                 switch outcome {
                 case .success(let text):
                     app?.emit(["type": "agentDone", "id": id, "ok": true, "text": text])
@@ -172,6 +174,8 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
                 }
             }
             result = true
+        case "agentModels":
+            result = AgentRunner.catalog()
         case "cancelAgent":
             app.agents?.cancel(id: string("id") ?? "")
             result = true

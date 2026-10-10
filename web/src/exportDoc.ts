@@ -331,6 +331,11 @@ let mdParser: BlockNoteEditor<any, any, any> | null = null;
 
 /** Markdown portable : graphiques, schémas et formules en blocs ```chart, ```mermaid et ```math (réimportables). */
 export function buildMarkdown(pages: ExportPage[]): string {
+  return pages.map((page) => `${"#".repeat(Math.min(6, page.depth + 1))} ${page.icon ? `${page.icon} ` : ""}${page.title}\n\n${blocksMarkdown(page.blocks)}`).join("\n\n");
+}
+
+/** Markdown de quelques blocs (les blocs propres à Amphi deviennent des blocs de code étiquetés). */
+export function blocksMarkdown(blocks: any[]): string {
   mdParser ??= BlockNoteEditor.create({ schema });
   const portable = (blocks: any[]): any[] =>
     blocks.map((b) => {
@@ -342,7 +347,5 @@ export function buildMarkdown(pages: ExportPage[]): string {
       if (b.type === "callout") return { type: "quote", content: [{ type: "text", text: `${b.props.icon} `, styles: {} }, ...(b.content ?? [])], children };
       return { ...b, children };
     });
-  return pages
-    .map((page) => `${"#".repeat(Math.min(6, page.depth + 1))} ${page.icon ? `${page.icon} ` : ""}${page.title}\n\n${mdParser!.blocksToMarkdownLossy(portable(page.blocks))}`)
-    .join("\n\n");
+  return mdParser.blocksToMarkdownLossy(portable(blocks));
 }

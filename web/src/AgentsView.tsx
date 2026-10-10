@@ -7,7 +7,9 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  FilePen,
   FilePlus2,
+  Undo2,
   Globe,
   ListChecks,
   PanelLeft,
@@ -22,6 +24,7 @@ import { ENGINE_LABEL, setEngine, useAgentStatus, useEngine, useJobs, type Engin
 import { call, type FileMeta, type PageMeta, type SearchHit } from "./bridge";
 import { FileGlyph, hasText, PageGlyph } from "./icons";
 import { fileToBase64 } from "./PageEditor";
+import { undoEdits } from "./agentEdits";
 import {
   active,
   cancelRun,
@@ -379,6 +382,20 @@ function Answer({ run, scope, pages, onOpenPage, cascade }: { run: Run; scope: S
   const [copied, setCopied] = useState(false);
   const [creating, setCreating] = useState(false);
   const [note, setNote] = useState("");
+  const [undoing, setUndoing] = useState(false);
+  const edited = scope.edited ?? [];
+  const changes = edited.reduce((n, p) => n + p.applied, 0);
+  const undone = edited.length > 0 && edited.every((p) => !p.applied || p.undone);
+  const undo = async () => {
+    setUndoing(true);
+    try {
+      const next = await undoEdits(edited);
+      patchRun(run.id, { scope: JSON.stringify({ ...scope, edited: next }) });
+      persist(run.id);
+    } finally {
+      setUndoing(false);
+    }
+  };
   const other: Engine = run.engine === "claude" ? "codex" : "claude";
   const shown = M.output === "quiz" ? quizMarkdown(run.result) : run.result;
   const cited = useMemo(() => citedSources(run.result, scope, pages), [run.result, run.scope, pages]);
@@ -409,6 +426,32 @@ function Answer({ run, scope, pages, onOpenPage, cascade }: { run: Run; scope: S
           </span>
           <ArrowUpRight size={15} className="ax-card-go" aria-hidden />
         </button>
+      )}
+      {changes > 0 && (
+        <div className={`ax-edits${undone ? " undone" : ""}`}>
+          <div className="ax-edits-head">
+            <FilePen size={15} aria-hidden />
+            <span>
+              {undone
+                ? "Modifications annulées"
+                : `${changes} modification${changes > 1 ? "s" : ""} dans ${edited.filter((p) => p.applied).length} page${edited.filter((p) => p.applied).length > 1 ? "s" : ""}`}
+            </span>
+            {!undone && (
+              <button className="ax-tool-text" disabled={undoing} onClick={() => void undo()} title="Remettre les pages comme avant (la version modifiée reste dans l'historique)">
+                <Undo2 size={13} aria-hidden /> Annuler
+              </button>
+            )}
+          </div>
+          {edited
+            .filter((p) => p.applied)
+            .map((p) => (
+              <button key={p.pageId} className="ax-edits-row" onClick={() => onOpenPage(p.pageId)}>
+                <span className="ellipsis">{pages.find((x) => x.id === p.pageId)?.title || p.title}</span>
+                <span className="ax-time">{p.undone ? "annulé" : `${p.applied} changement${p.applied > 1 ? "s" : ""}`}</span>
+                <ArrowUpRight size={14} className="ax-card-go" aria-hidden />
+              </button>
+            ))}
+        </div>
       )}
       {M.output === "quiz" && scope.quiz && (
         <button className="ax-card" onClick={() => onOpenPage(scope.quiz!.pageId)}>
@@ -451,7 +494,7 @@ function Answer({ run, scope, pages, onOpenPage, cascade }: { run: Run; scope: S
             <Check size={14} />
           </span>
         </button>
-        {!created && M.output !== "quiz" && (
+        {!created && M.output !== "quiz" && M.output !== "edits" && (
           <button className="ax-tool-btn" title="Créer une page" aria-label="Créer une page" disabled={creating} onClick={() => void makePage()}>
             <FilePlus2 size={14} />
           </button>
