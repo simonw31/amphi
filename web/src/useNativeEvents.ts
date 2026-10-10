@@ -76,7 +76,7 @@ export function useBrowserShortcuts(commands: Record<string, () => void>, reques
       if (!e.metaKey) return;
       const key = e.key.toLowerCase();
       const map: Record<string, string> = e.shiftKey
-        ? { n: "newSubpage", f: "focusMode", j: "aiCustom", r: "review", t: "tasks", e: "transcribe", d: "toggleView", i: "importFiles", " ": "quickSearch", h: "home" }
+        ? { n: "newSubpage", f: "focusMode", m: "drawMath", j: "aiCustom", r: "review", t: "tasks", e: "transcribe", d: "toggleView", i: "importFiles", " ": "quickSearch", h: "home" }
         : e.altKey
           ? { n: "newFolder", e: "transcribeRaw", o: "openSide", w: "closeSide", t: "newTask", k: "fixPage", f: "formatPage", l: "toggleSheet" }
           : { n: "newPage", k: "palette", p: "palette", "[": "back", "]": "forward", j: "aiBlock" };

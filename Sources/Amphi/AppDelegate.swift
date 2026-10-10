@@ -303,6 +303,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         chooser.keyEquivalentModifierMask = [.command, .option]
         chooser.target = self
         insert.addItem(command("Enregistrer le cours", "record", key: "r", modifiers: [.command, .option]))
+        insert.addItem(command("Formule à la main…", "drawMath", key: "m", modifiers: [.command, .shift]))
         insert.addItem(.separator())
         // Le système remplit lui-même ce sous-menu avec les iPhone/iPad disponibles.
         let importItem = NSMenuItem(title: "Importer depuis l'iPhone", action: nil, keyEquivalent: "")

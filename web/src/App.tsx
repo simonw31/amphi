@@ -11,6 +11,7 @@ import { WELCOME_TITLE, welcomeBlocks } from "./welcome";
 import { finishWelcome, markStep, useOnboarding } from "./onboardingStore";
 import { Welcome } from "./Onboarding";
 import { AIPanel } from "./AIPanel";
+import { StreakBurst } from "./StreakUI";
 import { playSound } from "./sounds";
 import { useWorkingPages } from "./working";
 import { Sparkles } from "lucide-react";
@@ -504,6 +505,10 @@ export function App() {
       deletePage: () => currentRef.current && remove(currentRef.current.id),
       toggleSidebar: () => setSidebar((s) => !s),
       focusMode: () => setFocusMode((f) => !f),
+      drawMath: () => {
+        if (!editorRef.current) return flash("Ouvre une page pour y écrire une formule.");
+        editorRef.current.drawMath();
+      },
       toggleSheet: () => setSheetState((on) => {
         try {
           localStorage.setItem("amphi-sheet", on ? "0" : "1");
@@ -871,6 +876,7 @@ export function App() {
           ))}
         </div>
       </main>
+      <StreakBurst />
       <Safe>
       {palette && (
         <Palette

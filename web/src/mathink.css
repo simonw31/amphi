@@ -1,0 +1,142 @@
+/* Fenêtre d'écriture manuscrite des formules */
+
+.mink-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.35);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+}
+
+.mink-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 760px;
+  max-width: 92vw;
+  padding: 18px 20px 16px;
+  border-radius: var(--radius-lg, 14px);
+  background: var(--bg-elev);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  outline: none;
+  animation: mink-in 0.25s var(--spring, cubic-bezier(0.34, 1.56, 0.64, 1)) both;
+}
+
+@keyframes mink-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+}
+
+.mink-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.mink-head p {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  color: var(--text-soft);
+}
+
+/* Zone de dessin avec lignes de guidage (hors export) */
+.mink-board {
+  position: relative;
+  height: min(300px, 46vh);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 8px);
+  background-color: var(--bg);
+  background-image:
+    linear-gradient(var(--border), var(--border)),
+    linear-gradient(var(--border), var(--border)),
+    linear-gradient(var(--border), var(--border));
+  background-repeat: no-repeat;
+  background-size: calc(100% - 48px) 1px;
+  background-position:
+    center 30%,
+    center 62%,
+    center 85%;
+  overflow: hidden;
+}
+
+.mink-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.mink-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: var(--text-faint);
+  pointer-events: none;
+  user-select: none;
+}
+
+.mink-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mink-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mink-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  background: var(--hover);
+  color: var(--text-soft);
+  font-size: 12.5px;
+  transition:
+    background-color 0.15s var(--ease),
+    color 0.15s var(--ease),
+    transform 0.15s var(--ease);
+}
+
+.mink-btn:hover:not(:disabled) {
+  background: var(--active);
+  color: var(--text);
+}
+
+.mink-btn:active:not(:disabled),
+.mink-foot .primary:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.mink-foot .primary {
+  transition:
+    opacity 0.15s var(--ease),
+    transform 0.15s var(--ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mink-panel {
+    animation: none;
+  }
+  .mink-btn,
+  .mink-foot .primary {
+    transition: none;
+  }
+}

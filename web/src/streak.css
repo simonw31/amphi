@@ -1,0 +1,158 @@
+/* Série de jours (StreakUI.tsx) : une flamme orange, seule couleur vive de l'accueil, parce qu'elle se mérite. */
+:root {
+  --flame: #ff8a3d;
+  --flame-2: #ffc24b;
+}
+
+.streak-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  height: 34px;
+  padding: 0 12px 0 10px;
+  border-radius: 17px;
+  background: var(--bg-elev);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--text-soft);
+  font-size: 13px;
+  animation: streak-in 0.5s var(--spring) both;
+}
+
+.streak-flame {
+  display: grid;
+  place-items: center;
+  color: var(--text-faint);
+}
+
+.streak-chip.lit .streak-flame {
+  color: var(--flame);
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--flame) 45%, transparent));
+  animation: flame-pop 0.6s var(--spring) both, flame-flicker 2.8s ease-in-out 0.6s 6;
+}
+
+.streak-count strong {
+  color: var(--text);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.streak-week {
+  display: inline-flex;
+  gap: 3px;
+  margin-left: 2px;
+}
+
+.streak-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--border-strong);
+  animation: streak-in 0.4s var(--spring) both;
+}
+
+.streak-dot.done {
+  background: var(--flame);
+}
+
+.streak-dot.today:not(.done) {
+  box-shadow: inset 0 0 0 1.5px var(--flame);
+  background: transparent;
+}
+
+@keyframes streak-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+
+@keyframes flame-pop {
+  from {
+    transform: scale(0.4) rotate(-12deg);
+    opacity: 0;
+  }
+}
+
+@keyframes flame-flicker {
+  0%,
+  100% {
+    transform: scale(1) rotate(0);
+  }
+  30% {
+    transform: scale(1.08) rotate(-4deg);
+  }
+  60% {
+    transform: scale(0.97) rotate(3deg);
+  }
+}
+
+/* Célébration : monte du bas, rebondit, puis s'en va */
+.streak-burst {
+  position: fixed;
+  left: 50%;
+  bottom: 72px;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 18px 10px 12px;
+  border-radius: 24px;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--bg-elev-2);
+  box-shadow:
+    var(--shadow),
+    0 0 0 1px color-mix(in srgb, var(--flame) 35%, transparent),
+    0 10px 40px -10px color-mix(in srgb, var(--flame) 55%, transparent);
+  animation: burst-life 2.6s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  pointer-events: none;
+}
+
+.streak-burst strong {
+  font-weight: 650;
+}
+
+.streak-burst-flame {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: #fff;
+  background: radial-gradient(circle at 50% 70%, var(--flame-2), var(--flame) 70%);
+  animation: burst-flame 0.9s var(--spring) both;
+}
+
+@keyframes burst-life {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 24px) scale(0.9);
+  }
+  14% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1.03);
+  }
+  22%,
+  82% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -10px) scale(0.98);
+  }
+}
+
+@keyframes burst-flame {
+  0% {
+    transform: scale(0.3) rotate(-30deg);
+  }
+  60% {
+    transform: scale(1.18) rotate(6deg);
+  }
+}
+
+/* Accueil : la série se range à droite, à côté de « Personnaliser » */
+.home-head > :first-child {
+  margin-right: auto;
+}

@@ -27,6 +27,9 @@ import {
 } from "lucide-react";
 import { call, type PageMeta } from "./bridge";
 import { dueDate } from "./Tasks";
+import { StreakChip } from "./StreakUI";
+import { useDetections } from "./detectStore";
+import "./detections.css";
 
 type HomeProps = {
   pages: PageMeta[];
@@ -172,6 +175,7 @@ export function Home(props: HomeProps): JSX.Element {
           <h1 className="home-title">{greeting(now.getHours())}</h1>
           <p className="home-date">{today.charAt(0).toUpperCase() + today.slice(1)}</p>
         </div>
+        <StreakChip />
         {editing ? (
           <button className="primary" onClick={() => setEditing(false)}>
             Terminé
@@ -182,6 +186,7 @@ export function Home(props: HomeProps): JSX.Element {
           </button>
         )}
       </header>
+      <SmartStrip onOpenTasks={props.onOpenTasks} />
 
       {editing && <p className="home-hint">Glisse les widgets pour les réordonner, ou utilise les flèches sur la poignée.</p>}
 
@@ -798,6 +803,30 @@ function AgentsWidget({ running }: { running: number }) {
       <p className="home-muted">
         {running ? "Tu peux continuer à écrire, le résultat s'affichera dans la page." : "Lance un agent depuis le menu IA d'une page."}
       </p>
+    </div>
+  );
+}
+
+/** Ce que l'app a repéré seule dans tes notes : échéances à dater, points signalés pour l'examen. */
+function SmartStrip({ onOpenTasks }: { onOpenTasks(): void }) {
+  const { items, examPoints } = useDetections();
+  if (!items || (!items.length && !examPoints.length)) return null;
+  const undated = items.filter((d) => !d.date).length;
+  return (
+    <div className="home-smart">
+      {items.length > 0 && (
+        <button className="home-smart-chip" onClick={onOpenTasks}>
+          <CalendarClock size={14} aria-hidden />
+          <strong>{plural(items.length, "échéance")}</strong> repérée{items.length > 1 ? "s" : ""} dans tes cours
+          {undated > 0 && <span>· {undated} à dater</span>}
+        </button>
+      )}
+      {examPoints.length > 0 && (
+        <button className="home-smart-chip" onClick={onOpenTasks} style={{ animationDelay: "80ms" }}>
+          <Search size={14} aria-hidden />
+          <strong>{plural(examPoints.length, "point")}</strong> signalé{examPoints.length > 1 ? "s" : ""} pour l'examen
+        </button>
+      )}
     </div>
   );
 }

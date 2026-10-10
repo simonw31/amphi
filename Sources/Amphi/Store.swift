@@ -131,6 +131,10 @@ final class Store {
             """, [id, "\"pageId\":\"\(id)\""])
     }
 
+    func pageTexts() -> [[String: Any]] {
+        query("SELECT id, parent_id AS parentId, title, plain, updated_at AS updatedAt FROM pages WHERE deleted_at IS NULL")
+    }
+
     func getPage(id: String) -> [String: Any]? {
         query("""
             SELECT id, parent_id AS parentId, title, icon, content, updated_at AS updatedAt, view

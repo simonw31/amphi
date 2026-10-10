@@ -10,6 +10,7 @@ type Db = {
 };
 
 function fakeAgentReply(prompt: string): string {
+  if (prompt.includes("Transcris en LaTeX")) return "\\frac{\\partial f}{\\partial x} = \\sqrt{x^2 + 1}";
   // « Modifier mes pages » : remplace le premier schéma (bloc de code) trouvé, sinon ajoute après le premier bloc.
   if (prompt.includes("<<<EDIT page=")) {
     const anchors = [...prompt.matchAll(/⟦(\w+):(\w+)⟧\n(```)?/g)];
@@ -285,6 +286,10 @@ export async function mockCall(method: string, params: Record<string, any>): Pro
       return (db.files ?? []).filter((f) => f.pageId === params.pageId && !f.deleted);
     case "getFile":
       return (db.files ?? []).find((f) => f.id === params.id) ?? null;
+    case "pageTexts":
+      return db.pages
+        .filter((p) => !p.deleted)
+        .map((p: any) => ({ id: p.id, parentId: p.parentId, title: p.title, plain: p.plain ?? "", updatedAt: p.updatedAt ?? now }));
     case "restoreFile": {
       const file = (db.files ?? []).find((f: any) => f.id === params.id) as any;
       if (file) delete file.deleted;

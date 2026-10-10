@@ -3,6 +3,7 @@ import "./screens-study.css";
 import { useCallback, useEffect, useState } from "react";
 import { Check, FileText, Layers, Trash2 } from "lucide-react";
 import { call } from "./bridge";
+import { markActive } from "./streak";
 import { MiniMarkdown } from "./AIJobs";
 
 type Card = {
@@ -72,6 +73,7 @@ export function Review({ onDone, onOpenPage }: { onDone(): void; onOpenPage(id: 
       await call("updateCard", { id: card.id, due, interval: next.interval, ease: next.ease, reps: next.reps, lapses: next.lapses });
       setRevealed(false);
       setDone((n) => n + 1);
+      void markActive();
       // Une carte ratée revient en fin de séance.
       setQueue((q) => (q ? [...q.slice(1), ...(g === "again" ? [{ ...card, ...next, due }] : [])] : q));
     },

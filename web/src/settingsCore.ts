@@ -1,7 +1,7 @@
 import { call } from "./bridge";
 
 export type UiSettings = {
-  /** Version du format : la v2 passe l'accent par défaut au noir et blanc. */
+  /** Version du format : la v2 passe l'accent par défaut au noir et blanc, la v3 ouvre l'accueil au lancement. */
   v?: number;
   accent: string;
   font: "system" | "serif" | "rounded" | "mono";
@@ -11,7 +11,7 @@ export type UiSettings = {
   openHome: boolean;
 };
 
-export const DEFAULT_SETTINGS: UiSettings = { v: 2, accent: "mono", font: "system", size: 16, width: "normal", prediction: "amphi", openHome: false };
+export const DEFAULT_SETTINGS: UiSettings = { v: 3, accent: "mono", font: "system", size: 16, width: "normal", prediction: "amphi", openHome: true };
 
 export const ACCENTS: Record<string, { light: string; dark: string; label: string; ink?: { light: string; dark: string } }> = {
   mono: { light: "#111112", dark: "#f2f2f3", label: "Noir et blanc", ink: { light: "#ffffff", dark: "#0b0b0c" } },
@@ -54,7 +54,9 @@ export async function loadSettings(): Promise<UiSettings> {
     const stored = JSON.parse((await call<string | null>("getPref", { key: "ui.settings" })) ?? "{}");
     // Réglages d'avant la v2 : l'accent bleu n'était qu'un défaut, on passe au noir et blanc.
     if (!stored.v) delete stored.accent;
-    return { ...DEFAULT_SETTINGS, ...stored, v: 2 };
+    // v3 : l'accueil devient la page d'arrivée (une fois ; on peut toujours le décocher dans Réglages).
+    if ((stored.v ?? 0) < 3) stored.openHome = true;
+    return { ...DEFAULT_SETTINGS, ...stored, v: 3 };
   } catch {
     return DEFAULT_SETTINGS;
   }

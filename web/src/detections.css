@@ -1,0 +1,294 @@
+/* « Repéré dans tes cours » (Detections.tsx), en tête de l'écran Tâches */
+
+.dt {
+  margin: 22px 0 8px;
+  animation: dt-in 0.4s var(--ease) both;
+}
+
+.dt-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.dt-head span {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 9px;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  color: var(--accent-text);
+  background: var(--accent);
+}
+
+.dt-sub {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+  color: var(--text-faint);
+}
+
+.dt-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  margin-bottom: 6px;
+  border-radius: 10px;
+  background: var(--bg-elev);
+  box-shadow: inset 0 0 0 1px var(--border);
+  animation: dt-in 0.35s var(--spring) both;
+  transition:
+    opacity 0.26s var(--ease),
+    transform 0.26s var(--ease),
+    box-shadow 0.2s var(--ease);
+}
+
+.dt-row:hover {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.dt-row.leaving {
+  opacity: 0;
+  transform: translateX(14px) scale(0.98);
+}
+
+.dt-row.leaving.ignored {
+  transform: translateX(-14px) scale(0.98);
+}
+
+.dt-kind {
+  flex: none;
+  min-width: 70px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 22px;
+  text-align: center;
+  color: var(--text);
+  background: var(--active);
+}
+
+.dt-kind.k-examen,
+.dt-kind.k-partiel {
+  color: #fff;
+  background: color-mix(in srgb, #e5484d 82%, black);
+}
+
+.dt-kind.k-rendu {
+  color: #fff;
+  background: color-mix(in srgb, #3e63dd 82%, black);
+}
+
+.dt-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.dt-sentence {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.dt-page {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+
+.dt-page:hover {
+  color: var(--text-soft);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.dt-date {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--text-soft);
+  background: var(--hover);
+  cursor: pointer;
+}
+
+.dt-date.set {
+  color: var(--text);
+}
+
+.dt-todo {
+  color: var(--text-faint);
+  font-style: italic;
+}
+
+/* Le vrai sélecteur de date, invisible, couvre la pastille */
+.dt-date input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.dt-add {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--accent-text);
+  background: var(--accent);
+  transition: transform 0.18s var(--spring);
+}
+
+.dt-ignore {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  color: var(--text-faint);
+  transition:
+    background 0.15s var(--ease),
+    color 0.15s var(--ease),
+    transform 0.18s var(--spring);
+}
+
+.dt-ignore:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.dt-add:active,
+.dt-ignore:active {
+  transform: scale(0.94);
+}
+
+/* Points signalés pour l'examen */
+.dt-points {
+  margin-top: 12px;
+}
+
+.dt-points-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  color: var(--text-soft);
+  background: var(--hover);
+}
+
+.dt-points-toggle:hover {
+  color: var(--text);
+  background: var(--active);
+}
+
+.dt-points-more {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+
+.dt-points-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+
+.dt-points-list li button {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  text-align: left;
+  animation: dt-in 0.3s var(--ease) both;
+}
+
+.dt-points-list li button:hover {
+  background: var(--hover);
+}
+
+.dt-point-text {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+@keyframes dt-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+/* Accueil : le bandeau « échéances repérées » */
+.home-smart {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: -6px 0 18px;
+}
+
+.home-smart-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 16px;
+  font-size: 12.5px;
+  color: var(--text-soft);
+  background: var(--bg-elev);
+  box-shadow: inset 0 0 0 1px var(--border);
+  animation: dt-in 0.45s var(--spring) both;
+  transition:
+    background 0.15s var(--ease),
+    color 0.15s var(--ease),
+    transform 0.18s var(--spring);
+}
+
+.home-smart-chip strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.home-smart-chip:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.home-smart-chip:active {
+  transform: scale(0.96);
+}

@@ -24,6 +24,9 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             result = store.listPages()
         case "backlinks":
             result = store.backlinks(id: string("id") ?? "")
+        case "pageTexts":
+            // Texte brut de toutes les pages, pour les détections (échéances, points d'examen).
+            result = store.pageTexts()
         case "getPage":
             result = store.getPage(id: string("id") ?? "") ?? NSNull()
         case "createPage":

@@ -503,7 +503,8 @@ scenario("Édition", { url: "/?demo" }, () => {
     await booted();
     // Page neuve : le scénario ne dépend pas de la page de démo ouverte.
     document.activeElement?.blur?.();
-    await waitFor(() => $(".page-title"), { message: "une page ouverte" });
+    // L'app s'ouvre sur l'accueil : ⌘N crée la page depuis n'importe quel écran.
+    await sleep(300);
     key("n", { metaKey: true }, document.body);
     await waitFor(() => $(".page-title")?.value === "" && $$(".scroll .bn-editor .bn-block-content").length === 1, { message: "page neuve ouverte" });
     editorDom().focus();
@@ -588,6 +589,7 @@ scenario("Édition", { url: "/?demo" }, () => {
   });
 
   test("frappe : chaque touche est traitée en moins de 16 ms (une image d'écran)", async () => {
+    if (!$(".page-title")) await openSidebarPage("Stratégie — séance 4");
     await newBlock();
     const times = [];
     for (const ch of "Le besoin en fonds de roulement finance le cycle d'exploitation") {
@@ -612,6 +614,8 @@ scenario("Mise en page", { url: "/?demo" }, () => {
 
   test("la vue « Mise en page » affiche des feuilles A4", async () => {
     await booted();
+    // L'app s'ouvre sur l'accueil : on ouvre d'abord la page de démo.
+    await openSidebarPage("Stratégie — séance 4");
     const button = await waitForSelector('[title^="Mise en page"]', { message: "bouton Mise en page" });
     click(button);
     const page = await waitForSelector(".page.sheet-mode", { message: "page en feuilles" });
@@ -728,6 +732,52 @@ scenario("Modules", { url: "/?demo" }, () => {
     assertEqual(model.suggest("La stratégie "), "concurrentielle", "mot suivant d'après les deux précédents");
     assertEqual(model.suggest("Le besoin en fonds de ro"), null, "moins de 3 lettres : rien");
     assertEqual(model.suggest("Conc"), "urrentielle", "majuscule tapée conservée");
+  });
+
+  test("Échéances : repérées dans les notes, sans confondre avec le vocabulaire du cours ni les dates historiques", async () => {
+    const { detectDeadlines, detectExamPoints } = await import("/src/deadlines.ts");
+    const today = new Date(2026, 9, 10);
+    const plain = [
+      "Pour le partiel un truc du genre QCM.",
+      "Contrôle le 12/11 sur les chapitres 1 à 3.",
+      "Dossier à rendre pour le 3 novembre.",
+      "Objectif examen (Janvier) : 10 points de cours + 10 points de cas pratique.",
+      "Le contrôle au fond vérifie la viabilité de l'entreprise.",
+      "Règle stricte d'examen : jamais de plan de cession global en sauvegarde.",
+      "Jugement rendu en audience publique.",
+      "La loi du 26 juillet 2005 a créé la sauvegarde.",
+      "Porter (1980) distingue cinq forces.",
+      "Sociétés d'économie mixte : capital public partiel.",
+      "T – Temporellement défini : assorti d'une échéance (deadline) ferme.",
+      "À l'examen, ne jamais confondre l'AJ et le MJ.",
+    ].join("\n");
+    const found = detectDeadlines([{ id: "p", parentId: null, title: "Cours 3 28/09", plain }], today);
+    assertEqual(
+      found.map((d) => `${d.label}:${d.date ?? d.hint ?? "à dater"}`),
+      ["Rendu:2026-11-03", "Contrôle:2026-11-12", "Partiel:à dater", "Examen:janvier"],
+      "seules les vraies échéances, avec leur date ou un indice",
+    );
+    const inFolder = detectDeadlines(
+      [
+        { id: "f", parentId: null, title: "À rendre", plain: "" },
+        { id: "g", parentId: "f", title: "Travaux de groupe", plain: "Analyse du cas Airbnb" },
+      ],
+      today,
+    );
+    assertEqual(inFolder.map((d) => `${d.label}:${d.sentence}`), ["Rendu:Travaux de groupe"], "une page rangée dans « À rendre » est un rendu");
+    assertEqual(detectExamPoints([{ id: "p", parentId: null, title: "x", plain }]).length, 2, "points signalés pour l'examen");
+  });
+
+  test("Auteurs : repérés pendant la prise de notes, sans prendre un prénom ou une entreprise pour un auteur", async () => {
+    const { findAuthors } = await import("/src/authors.ts");
+    const names = (t) => findAuthors(t).map((h) => h.name);
+    assertEqual(names("Selon Mintzberg (1987), la stratégie émerge."), ["Mintzberg"], "année entre parenthèses");
+    assertEqual(names("Cyert et March (1963) parlent de coalitions."), ["Cyert et March"], "paire d'auteurs");
+    assertEqual(names("Le modèle de Porter (Porter, 1980)."), ["Porter", "Porter"], "contexte et citation");
+    assertEqual(names("Herbert Simon (1947) et la rationalité limitée."), ["Herbert Simon"], "prénom et nom");
+    assertEqual(names("Airbnb (2008) a disrupté l'hôtellerie."), [], "une entreprise n'est pas un auteur");
+    assertEqual(names("Simon m'a prêté ses notes. Rendez-vous chez Paul."), [], "un prénom seul n'est pas un auteur");
+    assertEqual(names("Article L. 631-1 du Code de commerce (2005)."), [], "un texte de loi n'est pas un auteur");
   });
 
   test("IA sur une sélection : une question reçoit une explication, pas une modification", async () => {

@@ -31,6 +31,7 @@ import {
   Pencil,
   Play,
   ScanText,
+  PenLine,
   Sigma,
   Sparkles,
   TableProperties,
@@ -49,6 +50,9 @@ import { PAGE_W } from "./pageGeometry";
 import { clock, markBlock, type RecordingMeta, type Segment } from "./recordingStore";
 import { schema } from "./schema";
 import { playSound } from "./sounds";
+import { markActive } from "./streak";
+import { markAuthors } from "./authors";
+import { MathInk } from "./MathInk";
 import { glowBlocks } from "./glow";
 import { enrichBlocks } from "./richMarkdown";
 import { useGhost } from "./Ghost";
@@ -128,6 +132,8 @@ export type EditorHandle = {
   element(): HTMLElement | null;
   /** Panneau Assistant : applique un résultat, relance une demande sur des blocs, montre les blocs concernés. */
   applyJob(job: Job, how: "replace" | "insert" | "answer"): void;
+  /** Ouvre la zone de dessin : une formule écrite à la main devient un bloc LaTeX. */
+  drawMath(): void;
   askAI(custom: string, blockIds?: string[]): boolean;
   revealBlocks(blockIds: string[]): void;
   /** Ajoute sous la page ce que le cours enregistré contient et que les notes n'ont pas. */
@@ -351,6 +357,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
   const [icon, setIcon] = useState(page.icon);
   const [picking, setPicking] = useState(false);
   const [aiTarget, setAiTarget] = useState<AIMenuTarget | null>(null);
+  const [inking, setInking] = useState(false);
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const [recentImage, setRecentImage] = useState<string | null>(null);
   const [blockMenu, setBlockMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
@@ -425,6 +432,8 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
       .then(() => {
         failures.current = 0;
         if (!dirty.current) onSaving("saved");
+        // Écrire dans ses notes compte pour la série du jour.
+        void markActive();
       })
       .catch(() => {
         // Échec : on garde la page « à enregistrer » et on réessaie bientôt.
@@ -440,13 +449,31 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     saving.current = null;
   };
 
+  // Auteurs cités : repérés quelques secondes après la dernière frappe, sur les blocs qu'on vient d'écrire.
+  const touched = useRef(new Set<string>());
+  const authorsDone = useRef(new Set<string>());
+  const authorsTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(authorsTimer.current), []);
+
   const schedule = () => {
     // Pendant l'enregistrement du cours, le bloc où l'on écrit reçoit l'instant du cours.
     try {
-      markBlock(page.id, editor.getTextCursorPosition().block.id);
+      const id = editor.getTextCursorPosition().block.id;
+      markBlock(page.id, id);
+      touched.current.add(id);
     } catch {
       // Pas de curseur (changement venu d'ailleurs) : rien à marquer.
     }
+    window.clearTimeout(authorsTimer.current);
+    authorsTimer.current = window.setTimeout(() => {
+      const blocks = touched.current;
+      touched.current = new Set();
+      try {
+        markAuthors(editor, blocks, authorsDone.current);
+      } catch {
+        // Une passe ratée ne doit jamais gêner la frappe.
+      }
+    }, 2500);
     dirty.current = true;
     onSaving("saving");
     window.clearTimeout(timer.current);
@@ -926,6 +953,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     markdown: () => editor.blocksToMarkdownLossy(editor.document),
     imageUrls: () => allBlocks(editor.document).filter((b) => b.type === "image" && b.props?.url).map((b) => b.props.url),
     openAI: (customOnly?: boolean) => openAI({ customOnly }),
+    drawMath: () => setInking(true),
     slidesToNotes: () => {
       const images = allBlocks(editor.document).filter((b) => b.type === "image" && b.props?.url);
       images.forEach((b) => runAI([b.id], SLIDE_ACTION, ""));
@@ -975,10 +1003,60 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     },
   }));
 
-  const insertAfterCursor = (blocks: any[]) => {
+  const insertAfterCursor = (blocks: any[]): any[] => {
     const current = editor.getTextCursorPosition().block as any;
-    if (isEmptyBlock(current)) editor.replaceBlocks([current], blocks);
-    else editor.insertBlocks(blocks, current, "after");
+    if (isEmptyBlock(current)) return ((editor.replaceBlocks([current], blocks) as any).insertedBlocks ?? []) as any[];
+    return (editor.insertBlocks(blocks, current, "after") as any[]) ?? [];
+  };
+
+  /**
+   * Formule dessinée : un bloc « Formule » apparaît tout de suite à l'endroit du curseur, l'agent lit le dessin,
+   * et le LaTeX remplace l'attente. En cas d'échec, le dessin reste dans la page en image : rien n'est perdu.
+   */
+  const convertDrawing = async (png: string) => {
+    setInking(false);
+    const url = await call<string>("uploadImage", { pageId: page.id, data: png });
+    const [placeholder] = insertAfterCursor([{ type: "math", props: { latex: "\\text{Lecture de ta formule…}" } }]);
+    if (!placeholder) return;
+    onToast("Conversion de ta formule en LaTeX…");
+    const job = startJob({
+      pageId: page.id,
+      kind: "page",
+      blockIds: [placeholder.id],
+      mode: "replace",
+      action: { id: "custom", label: "Formule manuscrite", icon: "∑", instruction: "" },
+      custom: "",
+      label: "Formule manuscrite",
+      engine: currentEngine(),
+      request: {
+        system:
+          "Tu lis une formule mathématique écrite à la main (photo d'un dessin) et tu la transcris en LaTeX valide pour KaTeX. " +
+          "Réponds UNIQUEMENT avec le code LaTeX : pas de $, pas de \\[ \\], pas de bloc de code, pas de texte autour. " +
+          "Plusieurs lignes : utilise \\begin{aligned} … \\end{aligned}. Si un symbole est illisible, choisis le plus probable dans le contexte.",
+        prompt: `Page : « ${latest.current.title || "Sans titre"} ». Transcris en LaTeX la formule de l'image.`,
+        images: [url],
+        attachImages: true,
+      },
+    });
+    try {
+      const raw = await job.done;
+      const latex = cleanMarkdown(raw)
+        .replace(/^```(?:latex|tex)?\s*|```\s*$/g, "")
+        .replace(/^\$+|\$+$/g, "")
+        .replace(/^\\\[|\\\]$/g, "")
+        .trim();
+      const block = editor.getBlock(placeholder.id);
+      if (!block || !latex) throw new Error("vide");
+      editor.updateBlock(block, { props: { latex } } as any);
+      playSound("apply");
+      glowBlocks([placeholder.id]);
+    } catch {
+      const block = editor.getBlock(placeholder.id);
+      if (block) editor.replaceBlocks([block], [{ type: "image", props: { url } } as any]);
+      onToast("Formule non convertie : ton dessin est gardé en image. Réessaie ou écris-la en LaTeX.");
+    } finally {
+      removeJob(job.id);
+    }
   };
 
   return (
@@ -1124,6 +1202,14 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
                   onItemClick: () => insertAfterCursor([{ type: "math" }]),
                 },
                 {
+                  title: "Formule à la main",
+                  subtext: "Dessine-la au trackpad ou à l'Apple Pencil, elle devient du LaTeX (⇧⌘M)",
+                  aliases: ["dessin", "manuscrit", "ecrire", "math", "latex", "formule", "pad", "stylet", "main"],
+                  group: "Outils de cours",
+                  icon: <PenLine size={18} />,
+                  onItemClick: () => setInking(true),
+                },
+                {
                   title: "Code Python",
                   subtext: "Coloré et exécutable (⌘↵)",
                   aliases: ["python", "py", "code"],
@@ -1200,6 +1286,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
       {blockMenu && <ContextMenu {...blockMenu} onClose={() => setBlockMenu(null)} />}
       <ImageActions container={container} recent={recentImage} onTranscribe={transcribe} onRaw={(id) => void transcribeRaw(id)} />
       <AIJobsLayer pageId={page.id} container={container} onApply={applyJob} onApplyAll={() => acceptAll()} cards={!aiPanel} />
+      {inking && <MathInk onClose={() => setInking(false)} onConvert={(png) => void convertDrawing(png)} />}
       {aiTarget && (
         <AIMenu
           target={aiTarget}

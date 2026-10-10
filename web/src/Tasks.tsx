@@ -3,6 +3,8 @@ import "./screens-tasks.css";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ArrowUp, CalendarDays, FileText, Inbox, ListChecks } from "lucide-react";
 import { call, type PageMeta } from "./bridge";
+import { Detections } from "./Detections";
+import "./detections.css";
 
 type Task = {
   pageId: string;
@@ -189,6 +191,8 @@ export function Tasks({ onOpenPage, pages = [], onChanged }: { onOpenPage(id: st
         <p className="tk-hint">
           Une date dans le texte planifie la tâche : « 12/10 », « demain », « vendredi », « le 3 novembre ». Dans une page, tape « [] » pour créer une case.
         </p>
+
+        <Detections onOpenPage={onOpenPage} onAdded={() => void reload().then(() => onChanged?.())} />
 
         {tasks && groups.length === 0 && (
           <div className="sx-empty">

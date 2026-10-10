@@ -24,6 +24,7 @@ type Context = {
 export function paletteActions(commands: Commands, ctx: Context): PaletteAction[] {
   return [
     { id: "quick", label: "Recherche rapide (web et notes)", hint: "⇧⌘Espace", run: commands.quickSearch },
+    { id: "drawMath", label: "Écrire une formule à la main (devient du LaTeX)", hint: "⇧⌘M", run: commands.drawMath },
     { id: "sheet", label: "Mise en page : afficher en feuilles A4 (comme à l'export)", hint: "⌥⌘L", run: commands.toggleSheet },
     { id: "onenote", label: "Importer mes cours depuis OneNote (tous les blocs-notes)", run: commands.importOneNote },
     { id: "importpage", label: "Importer comme page (PDF, Word, OneNote, Pages…)", hint: "⇧⌘O", run: commands.importAsPage },
