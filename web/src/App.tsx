@@ -11,6 +11,7 @@ import { WELCOME_TITLE, welcomeBlocks } from "./welcome";
 import { finishWelcome, markStep, useOnboarding } from "./onboardingStore";
 import { Welcome } from "./Onboarding";
 import { AIPanel } from "./AIPanel";
+import { playSound } from "./sounds";
 import { useWorkingPages } from "./working";
 import { Sparkles } from "lucide-react";
 import { currentEngine, ENGINE_LABEL, getAutoTranscribe, setAutoTranscribe, setEngine, useJobs } from "./ai";
@@ -250,6 +251,46 @@ export function App() {
       }
     },
     [pages, refresh, open],
+  );
+
+  // Glisser vers la corbeille : pas de question (comme dans le Finder), mais « Annuler » pendant quelques secondes.
+  const trashDrop = useCallback(
+    async (ids: string[]) => {
+      const all = pagesRef.current;
+      const pageIds = ids.filter((id) => all.some((p) => p.id === id));
+      // Une sous-page dont le dossier part aussi suit son dossier.
+      const inside = (id: string): boolean => {
+        const parent = all.find((p) => p.id === id)?.parentId;
+        return Boolean(parent && (pageIds.includes(parent) || inside(parent)));
+      };
+      const topPages = pageIds.filter((id) => !inside(id));
+      const fileIds = ids.filter((id) => !pageIds.includes(id));
+      const files = (await Promise.all(fileIds.map((id) => call<FileMeta | null>("getFile", { id }).catch(() => null)))).filter((f): f is FileMeta => Boolean(f));
+      if (!topPages.length && !files.length) return;
+      for (const id of topPages) await call("deletePage", { id });
+      for (const f of files) await call("deleteFile", { id: f.id });
+      playSound("apply");
+      const list = await refresh();
+      await refreshFiles();
+      if (currentRef.current && !list.some((p) => p.id === currentRef.current!.id)) {
+        const gone = all.find((p) => p.id === currentRef.current!.id);
+        const fallback = list.find((p) => p.id === gone?.parentId) ?? list[0];
+        if (fallback) await open(fallback.id, true);
+        else setCurrent(null);
+      }
+      const names = [...topPages.map((id) => all.find((p) => p.id === id)?.title || "Sans titre"), ...files.map((f) => f.name)];
+      flash(names.length === 1 ? `« ${names[0]} » mis à la corbeille` : `${names.length} éléments mis à la corbeille`, {
+        label: "Annuler",
+        run: async () => {
+          for (const id of topPages) await call("restorePage", { id });
+          for (const f of files) await call("restoreFile", { id: f.id });
+          await refresh();
+          await refreshFiles();
+          flash(names.length === 1 ? `« ${names[0]} » est revenu` : `${names.length} éléments sont revenus`);
+        },
+      });
+    },
+    [refresh, refreshFiles, open, flash],
   );
 
   const move = useCallback(
@@ -645,6 +686,7 @@ export function App() {
           onOpen={(id) => void open(id)}
           onCreate={(parentId, folder) => void create(parentId, folder)}
           onDelete={(id) => void remove(id)}
+          onTrashDrop={(ids) => void trashDrop(ids)}
           onRename={(id) => setRenaming(pages.find((p) => p.id === id) ?? null)}
           onMove={(id, parentId) => void move(id, parentId)}
           onMoveItems={(ids, parentId) => void moveItems(ids, parentId)}

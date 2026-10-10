@@ -65,6 +65,9 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
                 return replyHandler(nil, "Fichier illisible")
             }
             result = app.importFileData(data, name: string("name") ?? "Fichier", pageId: string("pageId")) ?? NSNull()
+        case "restoreFile":
+            store.restoreFile(id: string("id") ?? "")
+            result = true
         case "renameFile":
             store.renameFile(id: string("id") ?? "", name: string("name") ?? "")
             result = true

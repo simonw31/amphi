@@ -3211,6 +3211,48 @@ svg {
   color: var(--text-soft);
 }
 
+/* Glisser vers la corbeille : elle s'allume et s'agrandit un peu, puis « avale » ce qu'on dépose. */
+.trash-link {
+  transition:
+    background-color 0.15s var(--ease),
+    color 0.15s var(--ease),
+    transform 0.25s var(--spring),
+    box-shadow 0.15s var(--ease);
+}
+
+.trash-link.drop-over {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 35%, transparent);
+  transform: scale(1.04);
+}
+
+.trash-link.drop-over svg {
+  animation: trash-wiggle 0.5s var(--ease) infinite alternate;
+}
+
+.trash-link.gulp svg {
+  animation: trash-gulp 0.5s var(--spring);
+}
+
+@keyframes trash-wiggle {
+  from {
+    transform: rotate(-8deg);
+  }
+  to {
+    transform: rotate(8deg);
+  }
+}
+
+@keyframes trash-gulp {
+  35% {
+    transform: scale(1.35) translateY(-1px);
+  }
+  70% {
+    transform: scale(0.9);
+  }
+}
+
 .sidebar-nav .mini-ring {
   margin-right: 2px;
 }

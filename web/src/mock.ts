@@ -285,6 +285,12 @@ export async function mockCall(method: string, params: Record<string, any>): Pro
       return (db.files ?? []).filter((f) => f.pageId === params.pageId && !f.deleted);
     case "getFile":
       return (db.files ?? []).find((f) => f.id === params.id) ?? null;
+    case "restoreFile": {
+      const file = (db.files ?? []).find((f: any) => f.id === params.id) as any;
+      if (file) delete file.deleted;
+      save(db);
+      return true;
+    }
     case "importFileData": {
       const ext = String(params.name).split(".").pop()?.toLowerCase() ?? "";
       const file = { id: crypto.randomUUID(), pageId: params.pageId, name: params.name, ext, size: Math.round(String(params.data).length * 0.75), createdAt: now };

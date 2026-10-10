@@ -51,6 +51,8 @@ type Props = {
   onPlanning(): void;
   onAgents(): void;
   onTrash(): void;
+  /** Pages ou fichiers glissés sur « Corbeille ». */
+  onTrashDrop(ids: string[]): void;
   onOpenSide(id: string): void;
   onSettings(): void;
 };
@@ -82,6 +84,9 @@ export function Sidebar(props: Props) {
     marker.style.opacity = "1";
     placed.current = true;
   });
+  // Corbeille : elle s'ouvre au survol d'un glisser, et « avale » ce qu'on y dépose.
+  const [trashOver, setTrashOver] = useState(false);
+  const [trashGulp, setTrashGulp] = useState(false);
   // Une page dont l'agent vient de finir s'illumine un instant.
   const [finished, setFinished] = useState<Set<string>>(new Set());
   const previousBusy = useRef<Set<string>>(new Set());
@@ -275,8 +280,34 @@ export function Sidebar(props: Props) {
           </div>
         )}
         <Checklist />
-        <button className={`trash-link${props.view === "trash" ? " active" : ""}`} onClick={props.onTrash}>
-          <TrashIcon size={14} /> Corbeille
+        <button
+          className={`trash-link${props.view === "trash" ? " active" : ""}${trashOver ? " drop-over" : ""}${trashGulp ? " gulp" : ""}`}
+          onClick={props.onTrash}
+          onDragOver={(e) => {
+            if (!e.dataTransfer.types.includes("text/amphi-items") && !e.dataTransfer.types.includes("text/amphi-page")) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "move";
+            if (!trashOver) setTrashOver(true);
+          }}
+          onDragLeave={() => setTrashOver(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setTrashOver(false);
+            let ids: string[] = [];
+            try {
+              ids = JSON.parse(e.dataTransfer.getData("text/amphi-items") || "[]");
+            } catch {
+              ids = [];
+            }
+            const single = e.dataTransfer.getData("text/amphi-page");
+            if (!ids.length && single) ids = [single];
+            if (!ids.length) return;
+            setTrashGulp(true);
+            window.setTimeout(() => setTrashGulp(false), 600);
+            props.onTrashDrop(ids);
+          }}
+        >
+          <TrashIcon size={14} /> {trashOver ? "Mettre à la corbeille" : "Corbeille"}
         </button>
         <div className="sidebar-foot-row">
           <EngineSwitch />

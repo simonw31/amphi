@@ -51,6 +51,11 @@ extension Store {
         run("DELETE FROM file_search WHERE file_id = ?", [id])
     }
 
+    /// Remet un fichier supprimé à sa place (glisser vers la corbeille puis « Annuler »).
+    func restoreFile(id: String) {
+        run("UPDATE files SET deleted_at = NULL WHERE id = ?", [id])
+    }
+
     func indexFile(id: String, text: String) {
         let name = getFile(id: id)?["name"] as? String ?? ""
         run("DELETE FROM file_search WHERE file_id = ?", [id])
