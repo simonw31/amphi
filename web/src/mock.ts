@@ -432,8 +432,15 @@ export async function mockCall(method: string, params: Record<string, any>): Pro
     case "listTrash":
       return db.pages.filter((p) => p.deleted).map((p) => ({ id: p.id, parentId: p.parentId, title: p.title, icon: p.icon, deletedAt: now }));
     case "restorePage": {
-      const page = db.pages.find((p) => p.id === params.id);
-      if (page) page.deleted = false;
+      // Comme l'app : la page revient avec ses sous-pages et ses fichiers.
+      const back = new Set([params.id as string]);
+      let grew = true;
+      while (grew) {
+        grew = false;
+        for (const p of db.pages) if (p.parentId && back.has(p.parentId) && !back.has(p.id)) (back.add(p.id), (grew = true));
+      }
+      db.pages.forEach((p) => back.has(p.id) && (p.deleted = false));
+      (db.files ?? []).forEach((f: any) => f.pageId && back.has(f.pageId) && delete f.deleted);
       save(db);
       return true;
     }

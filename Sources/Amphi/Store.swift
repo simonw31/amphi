@@ -195,7 +195,7 @@ final class Store {
             run("UPDATE pages SET deleted_at = ? WHERE id = ?", [now, pageId])
             run("DELETE FROM search WHERE page_id = ?", [pageId])
             removeMarkdown(id: pageId)
-            for file in query("SELECT id FROM files WHERE page_id = ?", [pageId]) {
+            for file in query("SELECT id FROM files WHERE page_id = ? AND deleted_at IS NULL", [pageId]) {
                 if let fileId = file["id"] as? String { deleteFile(id: fileId) }
             }
         }

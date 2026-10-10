@@ -138,6 +138,8 @@ extension Store {
             """, [id]).compactMap { $0["id"] as? String }
         for pageId in ids {
             run("UPDATE pages SET deleted_at = NULL WHERE id = ? AND abs(deleted_at - ?) < 2", [pageId, deletedAt])
+            // Les fichiers rangés sur la page sont partis avec elle : ils reviennent avec elle.
+            run("UPDATE files SET deleted_at = NULL WHERE page_id = ? AND abs(deleted_at - ?) < 2", [pageId, deletedAt])
             reindexPublic(pageId: pageId)
         }
         if let parent = row["parent_id"] as? String,
