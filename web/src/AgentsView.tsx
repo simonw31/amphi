@@ -211,11 +211,23 @@ function Start(props: {
           <div className="ax-recents">
             <div className="ax-label">Récents</div>
             {recents.map((t) => (
-              <button key={t[0].thread} className="ax-hrow" onClick={() => props.onPick(t[0].thread)}>
-                <StatusDot run={t[t.length - 1]} jobs={props.jobs} />
-                <span className="ellipsis">{t[0].title || MISSION[t[0].kind].label}</span>
-                <span className="ax-time">{since(t[t.length - 1].createdAt, props.now)}</span>
-              </button>
+              <div
+                key={t[0].thread}
+                className="ax-hitem"
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  void deleteThread(t[0].thread);
+                }}
+              >
+                <button className="ax-hrow" onClick={() => props.onPick(t[0].thread)}>
+                  <StatusDot run={t[t.length - 1]} jobs={props.jobs} />
+                  <span className="ellipsis">{t[0].title || MISSION[t[0].kind].label}</span>
+                  <span className="ax-time">{since(t[t.length - 1].createdAt, props.now)}</span>
+                </button>
+                <button className="ax-hdel" title="Supprimer la conversation" aria-label="Supprimer la conversation" onClick={() => void deleteThread(t[0].thread)}>
+                  <Trash2 size={13} />
+                </button>
+              </div>
             ))}
           </div>
         )}
@@ -1117,6 +1129,9 @@ function HistoryList(props: {
   onClose(): void;
 }) {
   const [query, setQuery] = useState("");
+  const remove = async (thread: string) => {
+    if ((await deleteThread(thread)) && thread === props.selected) props.onPick(null);
+  };
   const groups = useMemo(() => {
     const q = normalize(query.trim());
     const list = q ? props.threads.filter((t) => t.some((r) => normalize(`${r.title} ${r.prompt}`).includes(q))) : props.threads;
@@ -1167,11 +1182,23 @@ function HistoryList(props: {
             {g.items.map((t) => {
               const last = t[t.length - 1];
               return (
-                <button key={t[0].thread} className={`ax-hrow${t[0].thread === props.selected ? " on" : ""}`} onClick={() => props.onPick(t[0].thread)}>
-                  <StatusDot run={last} jobs={props.jobs} />
-                  <span className="ellipsis">{t[0].title || MISSION[t[0].kind].label}</span>
-                  <span className="ax-time">{since(last.createdAt, props.now)}</span>
-                </button>
+                <div
+                  key={t[0].thread}
+                  className="ax-hitem"
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    void remove(t[0].thread);
+                  }}
+                >
+                  <button className={`ax-hrow${t[0].thread === props.selected ? " on" : ""}`} onClick={() => props.onPick(t[0].thread)}>
+                    <StatusDot run={last} jobs={props.jobs} />
+                    <span className="ellipsis">{t[0].title || MISSION[t[0].kind].label}</span>
+                    <span className="ax-time">{since(last.createdAt, props.now)}</span>
+                  </button>
+                  <button className="ax-hdel" title="Supprimer la conversation" aria-label="Supprimer la conversation" onClick={() => void remove(t[0].thread)}>
+                    <Trash2 size={13} />
+                  </button>
+                </div>
               );
             })}
           </div>

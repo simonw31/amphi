@@ -653,7 +653,8 @@ export async function deleteThread(thread: string) {
     action: "Supprimer",
   });
   if (!ok) return false;
-  runs.filter((r) => r.thread === thread && r.status === "queued").forEach((r) => cancelRun(r.id));
+  // Une mission encore en cours est arrêtée : sinon sa réponse la ferait revenir dans l'historique.
+  runs.filter((r) => r.thread === thread && (r.status === "queued" || r.status === "running")).forEach((r) => cancelRun(r.id));
   emit(runs.filter((r) => r.thread !== thread));
   await call("deleteRun", { id: thread }).catch(() => undefined);
   return true;

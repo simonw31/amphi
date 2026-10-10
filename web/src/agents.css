@@ -241,6 +241,46 @@
   opacity: 1;
 }
 
+/* Supprimer une conversation : une corbeille au survol, à la place de l'heure */
+.ax-hitem {
+  position: relative;
+}
+
+.ax-hdel {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--text-faint);
+  opacity: 0;
+  transition:
+    opacity 0.15s var(--ease),
+    color 0.15s var(--ease),
+    background 0.15s var(--ease);
+}
+
+.ax-hitem:hover .ax-hdel,
+.ax-hdel:focus-visible {
+  opacity: 1;
+}
+
+.ax-hdel:hover {
+  color: var(--text);
+  background: var(--active);
+}
+
+.ax-hitem:hover .ax-hrow .ax-time {
+  opacity: 0;
+}
+
+.ax-hitem .ax-hrow {
+  padding-right: 32px;
+}
+
 .ax-history-empty {
   margin: 14px 10px;
   font-size: 13px;
