@@ -13,6 +13,7 @@
     "@blocknote/core": "0.55.0",
     "@blocknote/mantine": "0.55.0",
     "@blocknote/react": "0.55.0",
+    "@excalidraw/excalidraw": "^0.18.1",
     "@mantine/core": "9.7.1",
     "@mantine/hooks": "9.7.1",
     "docx": "^9.9.0",

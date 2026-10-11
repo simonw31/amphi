@@ -1,4 +1,4 @@
-import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Guard, Safe } from "./Guard";
 import { setLinkPages } from "./pageLinks";
 import { RecorderBar, TranscriptPanel } from "./Recorder";
@@ -11,6 +11,7 @@ import { WELCOME_TITLE, welcomeBlocks } from "./welcome";
 import { finishWelcome, markStep, useOnboarding } from "./onboardingStore";
 import { Welcome } from "./Onboarding";
 import { AIPanel } from "./AIPanel";
+import { NewPagePicker, templatePage, type PickerChoice } from "./NewPagePicker";
 import { StreakBurst } from "./StreakUI";
 import { playSound } from "./sounds";
 import { useWorkingPages } from "./working";
@@ -38,6 +39,7 @@ const QuizPlayer = lazy(() => import("./Quiz").then((m) => ({ default: m.QuizPla
 const Review = lazy(() => import("./Review").then((m) => ({ default: m.Review })));
 const Tasks = lazy(() => import("./Tasks").then((m) => ({ default: m.Tasks })));
 const Explorer = lazy(() => import("./Explorer").then((m) => ({ default: m.Explorer })));
+const BoardView = lazy(() => import("./BoardView").then((m) => ({ default: m.BoardView })));
 const FileView = lazy(() => import("./FileView").then((m) => ({ default: m.FileView })));
 const Home = lazy(() => import("./Home").then((m) => ({ default: m.Home })));
 const QuickSearch = lazy(() => import("./QuickSearch").then((m) => ({ default: m.QuickSearch })));
@@ -231,6 +233,37 @@ export function App() {
       if (folder) setRenaming({ ...page, title: "Nouveau dossier" });
     },
     [open, refresh],
+  );
+
+  // « Nouvelle page » : le sélecteur (notes, tableau blanc, feuilles, dossier, modèles, import).
+  const [picker, setPicker] = useState<{ parentId: string | null } | null>(null);
+  const askCreate = useCallback((parentId: string | null) => setPicker({ parentId }), []);
+  const createFrom = useCallback(
+    async (parentId: string | null, choice: PickerChoice) => {
+      setPicker(null);
+      if (choice.kind === "folder") return create(parentId, true);
+      if (choice.kind === "import") return setImporting(true);
+      const template = choice.kind === "template" ? templatePage(choice.template) : null;
+      const page = await call<Page>("createPage", {
+        parentId,
+        title: template?.title ?? "",
+        icon: template?.icon ?? "",
+        content: template ? JSON.stringify(template.blocks) : "",
+        view: choice.kind === "board" ? "board" : "doc",
+      });
+      if (choice.kind === "sheet" || choice.kind === "doc") {
+        setSheetState(choice.kind === "sheet");
+        try {
+          localStorage.setItem("amphi-sheet", choice.kind === "sheet" ? "1" : "0");
+        } catch {
+          // Stockage indisponible.
+        }
+      }
+      if (parentId) setExpanded((set) => new Set(set).add(parentId));
+      await refresh();
+      await open(page.id);
+    },
+    [create, open, refresh],
   );
 
   const remove = useCallback(
@@ -497,8 +530,8 @@ export function App() {
 
   const commands = useMemo<Record<string, () => void>>(
     () => ({
-      newPage: () => create(null),
-      newSubpage: () => create(currentRef.current?.id ?? null),
+      newPage: () => askCreate(null),
+      newSubpage: () => askCreate(currentRef.current?.id ?? null),
       newFolder: () => create(currentRef.current?.view === "folder" ? currentRef.current.id : currentRef.current?.parentId ?? null, true),
       importFiles: () => void importFiles(),
       palette: () => setPalette((o) => !o),
@@ -517,7 +550,8 @@ export function App() {
         }
         return !on;
       }),
-      toggleView: () => currentRef.current && setPageView(currentRef.current.id, currentRef.current.view === "folder" ? "doc" : "folder"),
+      toggleView: () =>
+        currentRef.current && currentRef.current.view !== "board" && setPageView(currentRef.current.id, currentRef.current.view === "folder" ? "doc" : "folder"),
       back: goBack,
       forward: goForward,
       aiBlock: () => editorRef.current?.openAI(),
@@ -689,7 +723,7 @@ export function App() {
             })
           }
           onOpen={(id) => void open(id)}
-          onCreate={(parentId, folder) => void create(parentId, folder)}
+          onCreate={(parentId, folder) => (folder ? void create(parentId, true) : askCreate(parentId))}
           onDelete={(id) => void remove(id)}
           onTrashDrop={(ids) => void trashDrop(ids)}
           onRename={(id) => setRenaming(pages.find((p) => p.id === id) ?? null)}
@@ -771,7 +805,7 @@ export function App() {
                 onOpenTasks={() => setView("tasks")}
                 onOpenReview={() => setView("review")}
                 onQuickSearch={() => setQuickSearch({})}
-                onNewPage={() => void create(null)}
+                onNewPage={() => askCreate(null)}
               />
             )}
             {view === "agents" && (
@@ -813,7 +847,7 @@ export function App() {
                     files={files}
                     onOpenPage={(id) => void open(id)}
                     onOpenFile={(f) => void showFile(f)}
-                    onCreate={(kind) => void create(current.id, kind === "folder")}
+                    onCreate={(kind) => (kind === "folder" ? void create(current.id, true) : askCreate(current.id))}
                     onImport={() => void importFiles()}
                     onDropFiles={(list) => void dropFiles(list)}
                     onRename={(item, name) => void renameItem(item, name)}
@@ -826,13 +860,17 @@ export function App() {
                     onConvert={(f) => void convertFile(f)}
                   />
                 </div>
+              ) : current.view === "board" ? (
+                <Suspense fallback={<div className="board" />}>
+                  <BoardView key={`board-${current.id}:${editorRev}`} page={current} dark={dark} onSaving={setSaving} onMetaChange={onMetaChange} />
+                </Suspense>
               ) : (
                 editor
               ))}
             {view === "page" && !current && ready && (
               <div className="empty">
                 <p>Aucune page.</p>
-                <button className="primary" onClick={() => void create(null)}>
+                <button className="primary" onClick={() => askCreate(null)}>
                   Créer une page
                 </button>
               </div>
@@ -858,7 +896,7 @@ export function App() {
               onToast={flash}
             />
           )}
-          {view === "page" && current && !isFolderView && (aiOpen ? (
+          {view === "page" && current && !isFolderView && current.view !== "board" && (aiOpen ? (
             <AIPanel
               pageId={current.id}
               onApply={(job, how) => editorRef.current?.applyJob(job, how)}
@@ -877,6 +915,13 @@ export function App() {
         </div>
       </main>
       <StreakBurst />
+      {picker && (
+        <NewPagePicker
+          where={picker.parentId ? pages.find((p) => p.id === picker.parentId)?.title || "Sans titre" : null}
+          onPick={(choice) => void createFrom(picker.parentId, choice)}
+          onClose={() => setPicker(null)}
+        />
+      )}
       <Safe>
       {palette && (
         <Palette

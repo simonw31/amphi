@@ -1,0 +1,260 @@
+/* « Nouvelle page » (NewPagePicker.tsx) */
+
+.np-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.32);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  animation: np-fade 0.2s var(--ease) both;
+}
+
+.np-panel {
+  width: min(680px, 100%);
+  max-height: 100%;
+  overflow: auto;
+  padding: 22px 22px 14px;
+  border-radius: 18px;
+  background: var(--bg-elev);
+  box-shadow:
+    0 0 0 1px var(--border),
+    0 30px 80px -20px rgba(0, 0, 0, 0.55);
+  outline: 0;
+  animation: np-in 0.34s var(--spring) both;
+}
+
+.np-head h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.np-head p {
+  margin: 3px 0 16px;
+  font-size: 12.5px;
+  color: var(--text-faint);
+}
+
+/* Les quatre types : de grandes cartes */
+.np-main {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+
+@media (max-width: 620px) {
+  .np-main {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.np-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-height: 132px;
+  padding: 14px 14px 12px;
+  border-radius: 14px;
+  text-align: left;
+  background: var(--bg-elev-2);
+  box-shadow: inset 0 0 0 1px var(--border);
+  outline: 0;
+  animation: np-card-in 0.42s var(--spring) both;
+  transition:
+    transform 0.22s var(--spring),
+    box-shadow 0.18s var(--ease),
+    background 0.18s var(--ease);
+}
+
+.np-card.on {
+  transform: translateY(-3px);
+  background: var(--bg-elev);
+  box-shadow:
+    inset 0 0 0 1.5px var(--text-soft),
+    0 12px 28px -14px rgba(0, 0, 0, 0.5);
+}
+
+.np-card:active {
+  transform: translateY(-1px) scale(0.97);
+}
+
+.np-icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  margin-bottom: auto;
+  border-radius: 12px;
+  color: var(--np-ink);
+  background: color-mix(in srgb, var(--np-ink) 13%, transparent);
+  transition: transform 0.3s var(--spring);
+}
+
+.np-card.on .np-icon {
+  transform: scale(1.08) rotate(-4deg);
+}
+
+.np-card .np-title {
+  margin-top: 12px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.np-hint {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--text-faint);
+}
+
+.np-key {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 5px;
+  font: 500 11px/18px var(--mono, ui-monospace, monospace);
+  text-align: center;
+  color: var(--text-faint);
+  background: var(--hover);
+  opacity: 0;
+  transition: opacity 0.15s var(--ease);
+}
+
+.np-card.on .np-key,
+.np-row.on .np-key {
+  opacity: 1;
+}
+
+.tone-ink {
+  --np-ink: var(--text);
+}
+
+.tone-violet {
+  --np-ink: #8b6cff;
+}
+
+.tone-blue {
+  --np-ink: #3e8bff;
+}
+
+.tone-amber {
+  --np-ink: #e8a33a;
+}
+
+/* Modèles : des lignes */
+.np-label {
+  margin: 18px 2px 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.np-templates {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px 8px;
+}
+
+.np-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  text-align: left;
+  outline: 0;
+  animation: np-card-in 0.4s var(--spring) both;
+  transition:
+    background 0.15s var(--ease),
+    transform 0.2s var(--spring);
+}
+
+.np-row.on {
+  background: var(--hover);
+}
+
+.np-row:active {
+  transform: scale(0.98);
+}
+
+.np-row .np-key {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.np-row-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  color: var(--text-soft);
+  background: var(--bg-elev-2);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.np-row-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.np-row .np-title {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text);
+}
+
+.np-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 14px;
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+
+.np-foot kbd {
+  margin-right: 3px;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-family: inherit;
+  background: var(--hover);
+}
+
+@keyframes np-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes np-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+}
+
+@keyframes np-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}

@@ -175,6 +175,7 @@ export function TopBar(props: {
                 title={saving === "saving" ? "Enregistrement…" : saving === "error" ? "Échec d'enregistrement, nouvelle tentative en cours" : "Enregistré"}
               />
             )}
+            {current.view !== "board" && (
             <div className="segmented icons" role="radiogroup" aria-label="Affichage">
               <button
                 className={!isFolderView && !props.sheet ? "on" : ""}
@@ -200,12 +201,13 @@ export function TopBar(props: {
                 <LayoutGrid size={15} />
               </button>
             </div>
+            )}
             {quizzes.length > 0 && (
               <button className="topbar-button" onClick={props.onOpenQuiz} title="Lancer le dernier quiz de la page">
                 <Target size={15} /> Quiz{quizzes[0].best != null ? ` · ${Math.round(quizzes[0].best * 100)} %` : ""}
               </button>
             )}
-            {!isFolderView && (
+            {!isFolderView && current.view !== "board" && (
               <div className="topbar-menu">
                 <button className="topbar-button ai" onClick={() => props.onPageMenu((m) => !m)} aria-expanded={props.pageMenu}>
                   <Sparkles size={15} /> Produire

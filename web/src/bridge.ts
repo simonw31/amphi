@@ -8,7 +8,8 @@ export type PageMeta = {
   sort: number;
   updatedAt: number;
   createdAt?: number;
-  view?: "doc" | "folder";
+  /** doc : notes ; folder : dossier ; board : tableau blanc (scène Excalidraw dans `content`). */
+  view?: "doc" | "folder" | "board";
   fileCount?: number;
 };
 

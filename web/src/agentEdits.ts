@@ -2,6 +2,7 @@
 // devant chaque bloc, décrit ses changements dans un format simple, et c'est Amphi qui les applique, après avoir gardé
 // une version de chaque page (annulable d'un clic).
 import { call, type PageMeta } from "./bridge";
+import { boardText, parseBoard } from "./boardData";
 import { blocksMarkdown } from "./exportDoc";
 import { resultToBlocks } from "./importer";
 import { blocksToText } from "./PageEditor";
@@ -60,6 +61,9 @@ const parse = (content: string): any[] => {
 /** Texte d'une page avec un repère ⟦page:bloc⟧ devant chaque bloc de premier niveau. */
 export async function anchoredSource(page: PageMeta) {
   const row = await call<{ content: string } | null>("getPage", { id: page.id });
+  // Un tableau blanc se lit mais ne se modifie pas par ce moyen.
+  const board = parseBoard(row?.content);
+  if (board) return { title: `${page.title || "Sans titre"} (tableau blanc, lecture seule)`, text: boardText(board) || "(tableau sans texte)" };
   const blocks = parse(row?.content ?? "");
   const pk = pageKey(page.id);
   const text = blocks
@@ -135,6 +139,10 @@ export async function applyEdits(edits: Edit[], pages: PageMeta[]): Promise<Edit
     }
     const row = await call<{ title: string; icon: string; content: string } | null>("getPage", { id: meta.id });
     if (!row) continue;
+    if (parseBoard(row.content)) {
+      out.push({ pageId: meta.id, title: row.title || "Sans titre", applied: 0, missed: list.length, versionId: null });
+      continue;
+    }
     let blocks = parse(row.content);
     let applied = 0;
     let missed = 0;

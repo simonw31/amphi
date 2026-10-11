@@ -65,6 +65,12 @@ import { useRelayout } from "./relayout";
 const flushers = new Set<() => Promise<void>>();
 (window as any).amphiFlush = () => Promise.all([...flushers].map((flush) => flush().catch(() => undefined))).then(() => true);
 
+/** Pour les autres vues qui enregistrent (tableau blanc) : leur dernier état part aussi avant de quitter. */
+export function registerFlusher(flush: () => Promise<void>) {
+  flushers.add(flush);
+  return () => void flushers.delete(flush);
+}
+
 /** Instantané de la page avant une modification par l'IA (au plus une fois par minute). */
 const lastSnapshot = new Map<string, number>();
 function snapshotBeforeAI(pageId: string) {

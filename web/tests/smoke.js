@@ -506,6 +506,9 @@ scenario("Édition", { url: "/?demo" }, () => {
     // L'app s'ouvre sur l'accueil : ⌘N crée la page depuis n'importe quel écran.
     await sleep(300);
     key("n", { metaKey: true }, document.body);
+    // ⌘N ouvre le sélecteur « Nouvelle page » : ↵ choisit « Notes ».
+    const pickerPanel = await waitForSelector(".np-panel", { message: "sélecteur de nouvelle page" });
+    key("Enter", {}, pickerPanel);
     await waitFor(() => $(".page-title")?.value === "" && $$(".scroll .bn-editor .bn-block-content").length === 1, { message: "page neuve ouverte" });
     editorDom().focus();
     await caretIn($(".scroll .bn-editor .bn-inline-content"));
@@ -666,6 +669,38 @@ scenario("Mise en page", { url: "/?demo" }, () => {
   });
 
   noNewErrors();
+});
+
+scenario("Nouvelle page", { url: "/?demo" }, () => {
+  test("le sélecteur crée un tableau blanc (Excalidraw) et le garde", async () => {
+    await booted();
+    await sleep(300);
+    key("n", { metaKey: true }, document.body);
+    const panel = await waitForSelector(".np-panel", { message: "sélecteur" });
+    assertEqual($$(".np-card").map((c) => c.querySelector(".np-title").textContent), ["Notes", "Tableau blanc", "Feuilles A4", "Dossier"], "les quatre types");
+    key("2", {}, panel);
+    await waitForSelector(".board .excalidraw", { timeout: 15000, message: "Excalidraw chargé" });
+    await waitFor(() => $(".tree-row.active .board-glyph"), { message: "icône de tableau dans la barre latérale" });
+    assert(!$(".np-panel"), "le sélecteur se ferme");
+  });
+
+  test("un modèle crée une page déjà structurée", async () => {
+    key("n", { metaKey: true }, document.body);
+    const panel = await waitForSelector(".np-panel", { message: "sélecteur" });
+    key("5", {}, panel); // Cours magistral
+    await waitFor(() => /^CM \d\d\/\d\d$/.test($(".page-title")?.value ?? ""), { message: "page « CM jj/mm » ouverte" });
+    await waitFor(() => $$(".scroll .bn-editor h2").length >= 4, { message: "les titres du modèle" });
+    assertEqual($$(".scroll .bn-editor h2")[0].textContent, "Plan du cours", "premier titre");
+  });
+
+  test("Échap ferme le sélecteur sans rien créer", async () => {
+    const before = $$(".tree-row").length;
+    key("n", { metaKey: true }, document.body);
+    const panel = await waitForSelector(".np-panel", { message: "sélecteur" });
+    key("Escape", {}, panel);
+    await waitFor(() => !$(".np-panel"), { message: "sélecteur fermé" });
+    assertEqual($$(".tree-row").length, before, "aucune page créée");
+  });
 });
 
 scenario("Modules", { url: "/?demo" }, () => {

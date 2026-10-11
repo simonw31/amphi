@@ -5,6 +5,7 @@ import { BODY_W } from "./pageGeometry";
 import { createElement } from "react";
 import katex from "katex";
 import { BlockNoteEditor } from "@blocknote/core";
+import { boardAsBlocks, parseBoard } from "./boardData";
 import { call, type PageMeta } from "./bridge";
 import { ChartView, parseChartData, type ChartKind } from "./Chart";
 import { renderMermaidSVG } from "./extraBlocks";
@@ -45,7 +46,9 @@ export async function collectPages(rootId: string, withChildren: boolean, pages:
     else {
       const page = await call<{ content: string } | null>("getPage", { id });
       try {
-        blocks = JSON.parse(page?.content || "[]");
+        const parsed = JSON.parse(page?.content || "[]");
+        // Un tableau blanc devient son texte (titres, étiquettes) pour l'export et les agents.
+        blocks = Array.isArray(parsed) ? parsed : boardAsBlocks(parseBoard(page?.content));
       } catch {
         blocks = [];
       }

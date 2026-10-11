@@ -4,6 +4,7 @@ import "./screens-base.css";
 import "./screens-safety.css";
 import { ArchiveRestore, Check, FileText, FolderOpen, History, RotateCcw, Save, Trash2, X } from "lucide-react";
 import { call, type PageMeta } from "./bridge";
+import { boardText, parseBoard } from "./boardData";
 import { MiniMarkdown } from "./AIJobs";
 import { schema } from "./schema";
 import { blocksToText } from "./PageEditor";
@@ -13,6 +14,8 @@ type Version = { id: number; title: string; createdAt: number; size: number };
 let reader: BlockNoteEditor<any, any, any> | null = null;
 function toMarkdown(content: string) {
   try {
+    const board = parseBoard(content);
+    if (board) return `*Tableau blanc*\n\n${boardText(board)}`;
     reader ??= BlockNoteEditor.create({ schema });
     return reader.blocksToMarkdownLossy(JSON.parse(content));
   } catch {
@@ -64,7 +67,8 @@ export function PageHistory({ page, onRestored, onClose }: { page: PageMeta; onR
     await call("snapshot", { pageId: page.id });
     let plain = "";
     try {
-      plain = blocksToText(JSON.parse(content.content));
+      const board = parseBoard(content.content);
+      plain = board ? boardText(board) : blocksToText(JSON.parse(content.content));
     } catch {
       plain = "";
     }

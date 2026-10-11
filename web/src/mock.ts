@@ -9,7 +9,8 @@ type Db = {
   cards?: any[];
 };
 
-function fakeAgentReply(prompt: string): string {
+function fakeAgentReply(prompt: string, system = ""): string {
+  if (system.includes("Mermaid")) return 'flowchart LR\n  A["Diagnostic"] --> B["Choix stratégique"] --> C["Mise en œuvre"]\n  C --> D["Contrôle"]';
   if (prompt.includes("Transcris en LaTeX")) return "\\frac{\\partial f}{\\partial x} = \\sqrt{x^2 + 1}";
   // « Modifier mes pages » : remplace le premier schéma (bloc de code) trouvé, sinon ajoute après le premier bloc.
   if (prompt.includes("<<<EDIT page=")) {
@@ -347,7 +348,7 @@ export async function mockCall(method: string, params: Record<string, any>): Pro
       return { claude: { installed: true, loggedIn: true }, codex: { installed: true, loggedIn: true } };
     case "runAgent": {
       // Comme Claude : une étape, puis le texte mot à mot, puis la fin.
-      const text = fakeAgentReply(String(params.prompt));
+      const text = fakeAgentReply(String(params.prompt), String(params.system ?? ""));
       const words = text.split(/(?<=\s)/);
       window.setTimeout(() => emitNative({ type: "agentProgress", id: params.id, step: "think" } as any), 600);
       words.forEach((_, i) =>

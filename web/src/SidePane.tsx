@@ -1,8 +1,10 @@
-import { lazy, type Ref } from "react";
+import { lazy, Suspense, type Ref } from "react";
 import { X } from "lucide-react";
 import type { FileMeta, Page, PageMeta } from "./bridge";
 import { Safe } from "./Guard";
 import { PageEditor, type EditorHandle } from "./PageEditor";
+
+const BoardView = lazy(() => import("./BoardView").then((m) => ({ default: m.BoardView })));
 import type { PageTask } from "./ai";
 
 // Écran divisé : poignée de redimensionnement et volet de droite (une page ou un document).
@@ -84,6 +86,11 @@ export function SidePane(props: {
                 </div>
               </div>
               <div className="side-scroll">
+                {side.page.view === "board" ? (
+                  <Suspense fallback={null}>
+                    <BoardView key={`side-${side.page.id}`} page={side.page} dark={props.dark} onSaving={() => undefined} onMetaChange={props.onMetaChange} />
+                  </Suspense>
+                ) : (
                 <PageEditor
                   key={`side-${side.page.id}`}
                   ref={props.editorRef}
@@ -95,6 +102,7 @@ export function SidePane(props: {
                   courseRootId={pages.find((p) => p.id === side.page.id)?.parentId ?? side.page.id}
                   prediction={props.prediction}
                 />
+                )}
               </div>
             </>
           )}

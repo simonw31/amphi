@@ -1,4 +1,4 @@
-import { File, FileArchive, FileImage, FileSpreadsheet, FileText, FileType2, Folder, Presentation } from "lucide-react";
+import { File, FileArchive, FileImage, FileSpreadsheet, FileText, FileType2, Folder, Presentation, Shapes } from "lucide-react";
 import type { PageMeta } from "./bridge";
 
 const KINDS: Record<string, { label: string; color: string; Icon: typeof File }> = {
@@ -37,8 +37,9 @@ export function FileGlyph({ ext, size = 18 }: { ext: string; size?: number }) {
 }
 
 /** Icône d'une page : son émoji, sinon un dossier ou une feuille. */
-export function PageGlyph({ page, folder, size = 18 }: { page: Pick<PageMeta, "icon">; folder: boolean; size?: number }) {
+export function PageGlyph({ page, folder, size = 18 }: { page: Pick<PageMeta, "icon"> & { view?: string }; folder: boolean; size?: number }) {
   if (page.icon) return <span className="emoji-glyph" style={{ fontSize: size * 0.95, width: size, height: size }}>{page.icon}</span>;
+  if (page.view === "board") return <Shapes size={size} strokeWidth={1.75} className="page-glyph board-glyph" aria-hidden />;
   return folder ? (
     <Folder size={size} strokeWidth={1.75} className="folder-glyph" aria-hidden />
   ) : (
