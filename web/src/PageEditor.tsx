@@ -1036,6 +1036,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
         prompt: `Page : « ${latest.current.title || "Sans titre"} ». Transcris en LaTeX la formule de l'image.`,
         images: [url],
         attachImages: true,
+        effort: "low",
       },
     });
     try {

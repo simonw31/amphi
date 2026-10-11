@@ -281,7 +281,8 @@ export type Job = {
   step?: string;
   error?: string;
   code?: string;
-  request: { system: string; prompt: string; images: string[]; attachImages: boolean };
+  /** effort : pour une tâche courte, plus rapide que l'effort choisi dans les réglages. */
+  request: { system: string; prompt: string; images: string[]; attachImages: boolean; effort?: "low" | "medium" | "high" };
 };
 
 let jobs: Job[] = [];

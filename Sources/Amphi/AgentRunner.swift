@@ -189,7 +189,9 @@ final class AgentRunner {
             if let model { arguments += ["-m", model] }
             if let effort { arguments += ["-c", "model_reasoning_effort=\"\(effort)\""] }
             for image in files { arguments += ["-i", image] }
-            process.arguments = arguments + ["\(system)\n\n\(prompt)"]
+            // « -i » accepte plusieurs fichiers d'affilée : sans « -- », la consigne serait prise pour une image
+            // et Codex attendrait sa consigne sur l'entrée standard.
+            process.arguments = arguments + ["--", "\(system)\n\n\(prompt)"]
         }
         process.currentDirectoryURL = workDirectory
         process.environment = environment
@@ -314,6 +316,11 @@ final class AgentRunner {
                         || log.localizedCaseInsensitiveContains("not logged in") {
                 result = .failure(.notLoggedIn(engine))
             } else {
+                // Réponse déjà rendue (Codex arrêté après son message) : ce n'est pas un échec.
+                answerLock.lock()
+                let alreadyAnswered = answered
+                answerLock.unlock()
+                if alreadyAnswered { return }
                 Log.info("Agent \(engine.rawValue) en échec (\(process.terminationStatus)) : \(log.suffix(800))")
                 result = .failure(.failed(String(log.trimmingCharacters(in: .whitespacesAndNewlines).suffix(300))))
             }

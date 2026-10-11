@@ -168,7 +168,9 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
                     }
                 }
             }
-            let chosen = AgentRunner.chosenModel(for: engine)
+            var chosen = AgentRunner.chosenModel(for: engine)
+            // Une tâche courte (formule dessinée…) peut demander un effort précis, plus rapide que le réglage général.
+            if let effort = string("effort"), ["low", "medium", "high"].contains(effort) { chosen.effort = effort }
             app.agents?.run(id: id, engine: engine, system: string("system") ?? "", prompt: prompt,
                             images: attach ? images : [], web: params["web"] as? Bool ?? false,
                             model: chosen.model, effort: chosen.effort, onProgress: progress) { [weak app] outcome in
