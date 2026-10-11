@@ -11,6 +11,14 @@ type Db = {
 
 function fakeAgentReply(prompt: string, system = ""): string {
   if (system.includes("Mermaid")) return 'flowchart LR\n  A["Diagnostic"] --> B["Choix stratégique"] --> C["Mise en œuvre"]\n  C --> D["Contrôle"]';
+  if (system.includes("tuteur"))
+    return (
+      "**La stratégie émergente** est celle qui se dessine au fil des actions, sans avoir été planifiée à l'avance.\n\n" +
+      "- Pour **Mintzberg**, la stratégie réalisée mélange la stratégie *délibérée* (le plan) et la stratégie *émergente* (ce qui naît des décisions du terrain).\n" +
+      "- Elle s'oppose à l'école de la **planification** (Ansoff), où tout est pensé avant d'agir.\n" +
+      "- Exemple : une entreprise qui découvre un nouveau marché grâce à un produit vendu par hasard à l'étranger.\n\n" +
+      "> À l'examen, cite la distinction *délibérée / émergente* et donne un exemple."
+    );
   if (prompt.includes("Transcris en LaTeX")) return "\\frac{\\partial f}{\\partial x} = \\sqrt{x^2 + 1}";
   // « Modifier mes pages » : remplace le premier schéma (bloc de code) trouvé, sinon ajoute après le premier bloc.
   if (prompt.includes("<<<EDIT page=")) {
@@ -34,7 +42,16 @@ function fakeAgentReply(prompt: string, system = ""): string {
     });
   if (prompt.includes('"cards"'))
     return JSON.stringify({ cards: [{ front: "Que mesure le **BFR** ?", back: "Le besoin de financement du cycle d'exploitation." }, { front: "Citer les 5 forces de Porter", back: "Rivalité, nouveaux entrants, substituts, pouvoir des clients, pouvoir des fournisseurs." }] });
-  if (prompt.includes("fiche de révision")) return "## L'essentiel\n- Le **BFR** finance le cycle d'exploitation.\n## Notions clés\n- **BFR** : stocks + créances clients − dettes fournisseurs.";
+  if (prompt.includes("fiche de révision"))
+    return (
+      "## L'essentiel\n- Le **BFR** mesure l'argent immobilisé par le cycle d'exploitation *(Source : Finance d'entreprise)*.\n" +
+      "- La **VAN** dit si un investissement crée de la valeur : positive = on investit.\n\n" +
+      "## Notions clés\n| Notion | Formule | À retenir |\n|---|---|---|\n" +
+      "| BFR | Stocks + créances − dettes fournisseurs | Un BFR qui gonfle pèse sur la trésorerie |\n" +
+      "| VAN | Σ flux actualisés − investissement | Sensible au taux d'actualisation |\n\n" +
+      "## Pièges à éviter\n> [!attention] Ne pas confondre **BFR** et **trésorerie** : un BFR élevé n'est pas une dette.\n\n" +
+      "## Questions pour s'entraîner\n1. Que se passe-t-il si les délais clients s'allongent ? — Le BFR augmente.\n2. Une VAN nulle signifie quoi ? — Le projet rapporte exactement le taux exigé."
+    );
   const text = prompt.match(/<<<\n([\s\S]*?)\n>>>/)?.[1] ?? "Texte écrit par l'agent de démonstration.";
   return `**Version retravaillée.** ${text.replace(/\*\*/g, "")}`;
 }

@@ -8,11 +8,12 @@ final class RemoteBackup {
     private var running = false
     private var timer: Timer?
 
+    /// Destination rsync (« utilisateur@machine:/dossier/ »), propre à chaque Mac : rien n'est envoyé tant qu'elle n'est pas réglée.
     private var destination: String { UserDefaults.standard.string(forKey: "backup.remote.destination") ?? "" }
     private var port: String { UserDefaults.standard.string(forKey: "backup.remote.port") ?? "2222" }
     private var key: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ssh/amphi_backup") }
 
-    var isConfigured: Bool { FileManager.default.fileExists(atPath: key.path) }
+    var isConfigured: Bool { !destination.isEmpty && FileManager.default.fileExists(atPath: key.path) }
 
     var status: [String: Any] {
         [

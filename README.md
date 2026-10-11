@@ -1,91 +1,171 @@
-# Amphi
+<p align="center">
+  <img src="docs/icon.png" width="96" height="96" alt="Icône d'Amphi">
+</p>
 
-App Mac perso de prise de notes de cours, façon Notion. Prototype v0.1.
+<h1 align="center">Amphi</h1>
 
-- Pages et sous-pages (dossiers de cours), glisser-déposer dans la barre latérale.
-- Éditeur à blocs [BlockNote](https://www.blocknotejs.org) : `/` pour insérer titre, liste, tableau, citation, code, image…
-- **Photo de la diapo depuis l'iPhone** (Continuity Camera) insérée au curseur, redressée, texte lu (OCR) et cherchable.
-- Palette de commandes et recherche plein texte (notes + texte des diapos).
-- **Agents IA sur les blocs** (Claude Code ou Codex installés sur le Mac) : améliorer, reformuler, simplifier, développer, corriger, résumer, en liste, en tableau, traduire, prompt personnalisé, diapo → notes. Plusieurs agents en parallèle, halo et cercle animés pendant le travail, résultat à accepter ou non.
-- **Produire** à partir d'une page : fiche de révision (sous-page), quiz QCM jouable au clavier, flashcards avec répétition espacée.
-- **Tâches** : toutes les cases à cocher de toutes les pages, triées par échéance (« 12/10 », « demain », « vendredi »…).
-- **Export Markdown** automatique de chaque page (lisible par Claude Code, Codex, Obsidian).
-- **Correcteur de macOS** (orthographe, grammaire, correction automatique, comme Pages) + **Corriger toute la page** avec l'IA (⌥⌘K).
-- **Prédiction du mot suivant** qui apprend le vocabulaire de chaque cours (Tab pour accepter), ou celle de macOS (Réglages).
-- **Mettre en forme** (⌥⌘F) : l'IA restructure des notes prises vite avec titres, tableaux, encadrés, formules, code, schémas.
-- **Code** Python, R, SQL… coloré ; Python et R s'exécutent (⌘↵), graphiques compris.
-- **Schémas** Mermaid (logigramme, carte mentale, Gantt, frise, matrice 2×2, UML), **formules** LaTeX, **graphiques** (13 types), encadrés, SWOT, PESTEL. Clic droit › Demander à l'IA pour les modifier en une phrase.
-- **Écran divisé** : une page ou un PDF à côté (⌥⌘O, ⌥ clic dans la barre latérale).
-- **Recherche rapide** (⇧⌘Espace, ou ⌃⌥Espace depuis n'importe quelle app) : tes notes et une réponse IA avec le web, à insérer dans la page.
-- **Export et partage** (bouton Partager, ⌥⌘S) d'une page ou d'un cours entier (sous-pages comprises) : Word construit bloc par bloc (encadrés colorés, tableaux, listes, code, images ; graphiques, schémas et formules en images nettes), PDF A4, Word dans OneDrive, page web, Markdown réimportable, **Google Docs créé directement dans le Drive** (dossier « Amphi », mis à jour au même lien, lien de partage en option) après une connexion unique dans Réglages › Google Docs ; sans connexion, copier-coller mis en forme dans un document vide.
-- **Accueil** à widgets (tâches du jour, révisions, examens, minuteur, note rapide…) et **Réglages** (⌘,) : couleur, police, taille, largeur.
-- **Tâches** : création depuis la vue Tâches, l'accueil ou la palette (« Créer la tâche … »).
-- **Collage enrichi** depuis OneNote, Pages, Word, Google Docs, Safari… : titres, gras, italique, listes (y compris celles de Word), tableaux, liens et toutes les images sont gardés. Pages pleines de photos de diapos : un toast propose d'ajouter le texte de chaque image.
-- **Importer comme page** (⇧⌘O) : PDF (diapos → une image + son texte par page ; polycopiés → texte ; scans → OCR), Word, RTF, ODT, HTML, Markdown. Clic droit sur un PDF rangé › Convertir en page Amphi.
-- Agents IA limités à 3 en parallèle (les autres attendent leur tour).
-- Sauvegarde automatique, historique (instantané toutes les 10 min), suppression douce.
-- Mode clair/sombre selon macOS, mode amphi plein cadre.
+<p align="center">
+  <strong>Tes cours, au clavier.</strong><br>
+  Une app de prise de notes pour Mac, pensée pour l'amphi : rapide, locale, avec l'IA de ton choix.
+</p>
 
-## Installer / mettre à jour
+<p align="center">
+  <img alt="macOS" src="https://img.shields.io/badge/macOS-13%2B-111?logo=apple&logoColor=white">
+  <img alt="Swift" src="https://img.shields.io/badge/Swift-AppKit-F05138?logo=swift&logoColor=white">
+  <img alt="React" src="https://img.shields.io/badge/React-19-149ECA?logo=react&logoColor=white">
+  <img alt="BlockNote" src="https://img.shields.io/badge/éditeur-BlockNote-6b5cff">
+  <img alt="Excalidraw" src="https://img.shields.io/badge/tableau%20blanc-Excalidraw-6965db">
+  <img alt="SQLite" src="https://img.shields.io/badge/données-SQLite%20local-0f80cc?logo=sqlite&logoColor=white">
+</p>
 
-```bash
-./scripts/build.sh
-```
+<p align="center">
+  <img src="docs/shots/editor.png" alt="Une page de cours avec le panneau Assistant ouvert à droite" width="100%">
+</p>
 
-Construit `build/Amphi.app` puis l'installe dans `~/Applications` (Spotlight la trouve : « Amphi »).
+---
+
+## En bref
+
+- **Tout au clavier** : `/` pour les blocs, `⌘J` pour l'IA, `⌘K` pour tout retrouver, `⌘N` pour créer.
+- **Pensée pour l'amphi** : photo de la diapo depuis l'iPhone en un raccourci, enregistrement du cours avec transcription locale, formules dessinées à la main.
+- **L'IA que tu as déjà** : Claude Code ou Codex, installés sur ton Mac. Pas de clé d'API, pas d'abonnement en plus.
+- **Tes données restent chez toi** : une base SQLite locale, des sauvegardes quotidiennes, l'historique de chaque page et une corbeille.
+
+## Fonctionnalités
+
+### Prendre ses notes
+
+<img src="docs/shots/sheet.png" alt="Vue Mise en page : la page présentée en feuilles A4" width="100%">
+
+- Éditeur par blocs (titres, listes, cases à cocher, tableaux, code coloré et **exécutable** en Python et en R).
+- Blocs de cours : encadrés (définition, attention, à retenir), **graphiques**, **schémas Mermaid**, **formules LaTeX**, matrices SWOT et PESTEL.
+- **Mise en page** : la même page en feuilles A4, comme à l'export, avec des sauts de page qui tombent juste.
+- **Liens entre pages** avec `@` et une section « Citée dans » en bas de page.
+- Les **auteurs cités** (« Mintzberg (1987) », « selon Weick ») sont repérés pendant que tu écris et mis en forme tout seuls.
+- Collage propre depuis Word, Google Docs, Pages ou OneNote (titres, listes, tableaux et images gardés).
+- **Prédiction du mot suivant** qui apprend le vocabulaire de chaque cours (`⇥` pour accepter), et le correcteur de macOS.
+- **Corriger** (`⌥⌘K`) ou **mettre en forme** (`⌥⌘F`) toute une page avec l'IA, section par section.
+- **Recherche rapide** depuis n'importe quelle app (`⌃⌥Espace`) : tes notes et une réponse IA avec le web.
+- Chaque page est aussi exportée en **Markdown**, lisible par d'autres outils.
+
+### L'assistant, à droite de la page
+
+Sélectionne un passage, `⌘J` : la réponse arrive dans un panneau à droite.
+
+- **Améliorer, reformuler, simplifier, résumer, mettre en tableau, traduire**… avec les boutons Remplacer ou Insérer dessous.
+- **Une question** (« explique-moi… », « c'est quoi… ? ») reçoit une explication, sans toucher à tes notes.
+- Plusieurs réponses restent côte à côte pour comparer ; chacune s'annule en un geste.
+
+### Les agents, sur plusieurs cours à la fois
+
+<img src="docs/shots/agents.png" alt="Écran Agents : une fiche de révision rédigée à partir d'une page de cours" width="100%">
+
+- Poser une question à plusieurs pages et PDF, **comparer** des notes avec le cours du prof, **vérifier** (fautes, manques, contradictions), **synthétiser**, **réorganiser**, produire une **fiche** ou un **quiz**.
+- Mission **« Modifier mes pages »** : l'agent propose ses changements, Amphi les applique bloc par bloc, avec un bouton Annuler.
+- Glisser-déposer une page ou un fichier pour l'ajouter aux sources ; le modèle et l'effort se règlent pour chaque agent.
+
+### Tableau blanc
+
+<img src="docs/shots/board.png" alt="Tableau blanc Excalidraw : une carte mentale de la démarche stratégique" width="100%">
+
+Le vrai moteur d'**Excalidraw** dans une page : formes, flèches, texte, dessin libre, cadres, images, bibliothèque, export PNG et SVG. **« Texte vers diagramme »** fait dessiner un schéma par ton agent à partir d'une phrase. Le texte du tableau est cherchable et lisible par les agents.
+
+### Formules à la main
+
+<img src="docs/shots/ink.png" alt="Zone de dessin : une formule écrite à la main avant sa conversion en LaTeX" width="100%">
+
+`⇧⌘M` ouvre une zone de dessin (trackpad, souris ou Apple Pencil). L'agent lit ton écriture et la formule devient un bloc LaTeX propre. Si la conversion échoue, le dessin reste dans la page.
+
+### Échéances repérées toutes seules
+
+<img src="docs/shots/tasks.png" alt="Écran Tâches : contrôles, rendus et examens repérés dans les notes" width="100%">
+
+Amphi lit tes notes et repère les **contrôles, partiels, rendus, oraux et QCM**, avec leur date quand elle est écrite, ou « à dater » sinon. Le vocabulaire du cours (« contrôle au fond », « règle d'examen », « jugement rendu ») et les dates historiques sont ignorés. Il relève aussi ce que le prof signale **pour l'examen**.
+
+### Accueil et série
+
+<img src="docs/shots/home.png" alt="Accueil : série de jours, échéances repérées, examens à venir, pages récentes" width="100%">
+
+L'accueil s'ouvre au lancement : tâches du jour, cartes à réviser, compte à rebours des examens, minuteur de concentration, et une **série** de jours de travail d'affilée.
+
+### Créer une page
+
+<img src="docs/shots/picker.png" alt="Sélecteur « Nouvelle page » : notes, tableau blanc, feuilles A4, dossier et modèles" width="100%">
+
+`⌘N` : notes, tableau blanc, feuilles A4 ou dossier, et des modèles prêts à remplir (cours magistral, TD et cas pratique, fiche de révision, exposé). `⌘N` puis `↵` crée toujours une page de notes.
+
+### Et aussi
+
+| | |
+|---|---|
+| **En amphi** | Photo de la diapo (iPhone via Continuity Camera ou AirDrop), insérée au curseur et transcrite. Enregistrement du cours avec transcription locale (macOS 26) et repères « réécouter ce moment ». |
+| **Réviser** | Flashcards à répétition espacée, quiz QCM, fiches générées depuis une page. |
+| **Importer** | OneNote (tous les blocs-notes), PDF (avec OCR des scans), Word, Pages. |
+| **Exporter** | PDF, Word, Markdown, Google Docs (le même document mis à jour). |
+| **Organiser** | Dossiers avec fichiers (PDF, Word…), aperçu natif, écran divisé, planning, glisser vers la corbeille. |
+| **Sécurité** | Enregistrement continu, sauvegarde quotidienne, historique de chaque page, corbeille, copie distante par rsync (facultative). |
+| **Ressenti** | Écran de lancement, petits sons discrets, animations courtes, pagination et défilement fluides. |
 
 ## Raccourcis
 
-| Touche | Action |
+| Raccourci | Action |
 |---|---|
-| ⌘⇧P | Photo de la diapo avec l'iPhone |
-| ⌥⌘P | Choisir l'appareil, scanner un document, croquis |
-| ⌘K ou ⌘P | Palette : tout est faisable d'ici (pages, contenu, PDF, commandes, créer une page ou une tâche) |
-| ⇧⌘Espace / ⌃⌥Espace | Recherche rapide (web et notes) |
-| ⌥⌘K / ⌥⌘F | Corriger / mettre en forme la page avec l'IA ; ⇧⌘↵ tout accepter |
-| ⌥⌘O / ⌥⌘W | Ouvrir à côté / fermer le volet de droite |
-| ⌥⌘T | Nouvelle tâche |
-| ⇧⌘H | Accueil |
-| ⌃⌘E | Exporter en PDF |
-| ⌘J | Agent IA sur le bloc ou la sélection (⇥ pour passer de Claude à Codex) |
-| ⌘⇧J | Prompt personnalisé sur le bloc |
-| ⌘↵ | Accepter le dernier résultat d'agent |
-| `/` puis « IA » | Faire écrire l'agent à l'endroit du curseur |
-| ⌘⇧R | Réviser les flashcards |
-| ⌘⇧T | Tâches |
-| ⌘N / ⌘⇧N | Nouvelle page / sous-page |
-| ⌃⌘S | Barre latérale |
-| ⌘⇧F | Mode amphi |
-| ⌘[ / ⌘] | Page précédente / suivante |
-| ⌘+ / ⌘- / ⌘0 | Taille du texte |
+| `⌘N` | Nouvelle page (sélecteur) |
+| `⌘K` | Palette : pages, mots, diapos, commandes |
+| `⌘J` | IA sur la sélection |
+| `⇧⌘A` | Agents |
+| `⇧⌘P` | Photo de la diapo (iPhone) |
+| `⌥⌘R` | Enregistrer le cours |
+| `⇧⌘M` | Formule à la main |
+| `⌥⌘L` | Mise en page (feuilles A4) |
+| `⇧⌘D` | Document ou dossier |
+| `⌥⌘O` | Ouvrir à côté (écran divisé) |
+| `⇧⌘F` | Mode amphi (plein cadre) |
+| `⇧⌘T` | Tâches |
+| `⇧⌘R` | Réviser |
+| `⌥⌘K` / `⌥⌘F` | Corriger / mettre en forme la page avec l'IA |
+| `⌘↵` / `⇧⌘↵` | Appliquer le dernier résultat / tout appliquer |
+| `⇧⌘N` | Nouvelle sous-page |
+| `⌥⌘T` | Nouvelle tâche |
+| `⇧⌘H` | Accueil |
+| `⇧⌘Espace` · `⌃⌥Espace` | Recherche rapide (dans l'app · depuis n'importe où) |
+| `⌃⌘E` | Exporter en PDF |
+| `⌃⌘S` | Barre latérale |
+| `⌘[` / `⌘]` | Page précédente / suivante |
+| `⌘+` / `⌘-` / `⌘0` | Taille du texte |
 
-Le menu **Insertion › Importer depuis l'iPhone** (rempli par macOS) et le clic droit dans l'éditeur donnent aussi accès à l'appareil photo.
+## Sous le capot
 
-## Photo depuis l'iPhone : prérequis
+```
+Sources/Amphi/        App macOS en Swift (AppKit) : fenêtre, menus, base SQLite (FTS5),
+                      agents (Claude Code, Codex), enregistrement, OCR, export, sauvegardes
+web/                  Interface en React 19 + TypeScript (Vite), éditeur BlockNote,
+                      tableau blanc Excalidraw, servie à la WKWebView par le schéma amphi://
+scripts/              Construction et signature, tests, captures d'écran
+```
 
-Même compte Apple sur le Mac et l'iPhone, Wi-Fi et Bluetooth activés sur les deux, Handoff activé
-(Réglages Système › Général › AirDrop et Handoff). Pas besoin d'être sur le même réseau.
+- L'interface parle à l'app par un pont JavaScript (`call(méthode, paramètres)`) ; dans un navigateur, un faux pont (`web/src/mock.ts`) permet de tout développer sans l'app.
+- Les agents tournent avec les outils en ligne de commande déjà connectés sur le Mac (`claude`, `codex`). Rien n'est envoyé ailleurs.
+- Les données vivent dans `~/Library/Application Support/Amphi` (hors iCloud).
 
-## Agents : prérequis
+## Construire et lancer
 
-- **Codex** : fourni avec l'app ChatGPT ; être connecté dans ChatGPT › Codex.
-- **Claude Code** : `claude` dans le Terminal, puis `/login`. Menu IA › Revérifier Claude et Codex après connexion.
+Il faut Xcode (ou les Command Line Tools) et Node.js.
 
-Les agents tournent en local via leur ligne de commande (`claude -p`, `codex exec`), sans outils sauf la lecture d'images
-pour les diapos, dans `~/Library/Application Support/Amphi/agent/`. Test : `open --env AMPHI_DEBUG_AGENT=codex ~/Applications/Amphi.app`.
+```bash
+cd web && npm install && cd ..
+./scripts/build.sh      # construit, signe et installe ~/Applications/Amphi.app
+./scripts/test.sh       # tests de bout en bout dans le moteur WebKit de l'app
+```
 
-## Où sont les données
+Pour travailler sur l'interface seule, avec des données de démo :
 
-`~/Library/Application Support/Amphi/` (menu Amphi › Ouvrir le dossier des données) :
-`amphi.sqlite` (pages, index de recherche, historique, quiz, flashcards), `assets/` (photos ; `*-original.jpg` = photo avant redressement)
-et `markdown/` (une copie .md de chaque page, menu Amphi › Ouvrir les notes en Markdown).
+```bash
+cd web && npm run dev   # puis http://localhost:5173/?demo
+```
 
-Journal de diagnostic : `~/Library/Logs/Amphi.log`.
+Les captures de cette page se refont avec `scripts/shots/make.sh` (moteur WebKit, données de démo).
 
-## Développer
+## Crédits
 
-- Interface : `web/` (React + BlockNote + Vite). `npm --prefix web run dev` l'ouvre dans un navigateur avec des données de démonstration (une photo de diapo factice remplace l'iPhone).
-- App : `Sources/Amphi/` (Swift, AppKit + WKWebView, SQLite, Vision). `swift build`.
-- Interface en direct dans l'app : `AMPHI_DEV_URL=http://localhost:5173 .build/debug/Amphi`.
-- Autotests natifs : `open --env AMPHI_SELFTEST=<dossier> ~/Applications/Amphi.app` (Python, R, PDF, Word), `AMPHI_SELFTEST_EXPORT=<dossier>` (export de tous les types de blocs en Word, PDF, HTML, Markdown) et `AMPHI_SELFTEST_PASTE=1` (collage façon Pages, sur une page temporaire, presse-papiers restauré). Le journal indique les types du presse-papiers à chaque collage enrichi.
-- Diagnostic du menu iPhone : `open --env AMPHI_DEBUG_PHOTO_MENU=1 ~/Applications/Amphi.app`, puis lire le journal.
+Amphi s'appuie sur [BlockNote](https://www.blocknotejs.org) (éditeur, MPL-2.0), [Excalidraw](https://excalidraw.com) (tableau blanc, MIT), [Mermaid](https://mermaid.js.org), [KaTeX](https://katex.org) et [Lucide](https://lucide.dev) (icônes).

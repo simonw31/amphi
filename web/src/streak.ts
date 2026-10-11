@@ -85,6 +85,12 @@ export async function markActive(): Promise<number | null> {
   return snapshot.current;
 }
 
+/** Relit la série depuis les préférences (après une importation ou une restauration). */
+export function reloadStreak() {
+  loading = null;
+  return load();
+}
+
 export function useStreak() {
   void load();
   return useSyncExternalStore(

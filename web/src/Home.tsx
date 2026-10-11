@@ -18,6 +18,7 @@ import {
   RotateCcw,
   Search,
   SkipForward,
+  Shapes,
   SlidersHorizontal,
   StickyNote,
   Timer,
@@ -469,7 +470,7 @@ function RecentWidget({ pages, onOpenPage }: { pages: PageMeta[]; onOpenPage(id:
         <li key={page.id}>
           <button className="home-row" onClick={() => onOpenPage(page.id)}>
             <span className="home-row-icon">
-              {page.icon || (page.view === "folder" ? <Folder size={15} /> : <FileText size={15} />)}
+              {page.icon || (page.view === "folder" ? <Folder size={15} /> : page.view === "board" ? <Shapes size={15} /> : <FileText size={15} />)}
             </span>
             <span className="home-row-title">{page.title || "Sans titre"}</span>
             <span className="home-row-meta">{ago(page.updatedAt)}</span>
