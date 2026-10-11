@@ -1,6 +1,6 @@
 import Foundation
 
-/// Copie des notes sur le serveur de sauvegarde (conteneur « amphi-backup », SSH par clé).
+/// Copie des notes sur un serveur de sauvegarde (rsync par SSH, avec une clé dédiée).
 /// Envoie un instantané cohérent de la base, les sauvegardes du jour, les images, les fichiers et le Markdown.
 /// Rien n'est jamais effacé côté serveur.
 final class RemoteBackup {

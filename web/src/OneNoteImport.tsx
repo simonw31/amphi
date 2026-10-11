@@ -66,10 +66,10 @@ export function OneNoteImport({ pages, onClose, onDone }: { pages: PageMeta[]; o
     try {
       const list = await call<GNotebook[]>("onenoteTree", { token: token.trim() });
       setTree(list ?? []);
-      // Présélection : le groupe « M1 » s'il existe, sinon tout.
+      // Présélection : les groupes qui désignent une année ou un semestre (« M1 », « L3 », « S1 », « Semestre 1 »…), sinon tout.
       const flat = (list ?? []).flatMap((nb) => allSections(nb, [nb.name]));
-      const m1 = flat.filter(({ path }) => path.some((p) => /\bm1\b/i.test(p)));
-      setChosen(new Set((m1.length ? m1 : flat).map(({ section }) => section.id)));
+      const term = flat.filter(({ path }) => path.slice(1).some((p) => /\b(?:[lm][1-5]|s[1-9]|semestre\s*\d|\d(?:e|er|ème)\s+ann[ée]e)\b/i.test(p)));
+      setChosen(new Set((term.length ? term : flat).map(({ section }) => section.id)));
       setStep("choose");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));

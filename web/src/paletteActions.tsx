@@ -46,11 +46,11 @@ export function paletteActions(commands: Commands, ctx: Context): PaletteAction[
       id: "remote-backup",
       label: "Copier mes notes sur le serveur de sauvegarde maintenant",
       run: async () => {
-        ctx.flash("Copie distante…");
+        ctx.flash("Copie en cours…");
         type Reply = { ok: boolean; status?: { error?: string } } | null;
         const r = await call<Reply>("remoteBackupNow").catch((): Reply => null);
         const error = r?.status?.error;
-        ctx.flash(r?.ok ? "Notes copiées sur le serveur." : `Copie distante impossible${error ? ` : ${error.slice(0, 120)}` : "."}`);
+        ctx.flash(r?.ok ? "Notes copiées sur le serveur." : `Copie impossible${error ? ` : ${error.slice(0, 120)}` : "."}`);
       },
     },
     { id: "planning", label: "Planning (emploi du temps, examens, révisions)", hint: "⇧⌘L", run: commands.planning },
