@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Camera, ChevronLeft, ChevronRight, FileText, LayoutGrid, RectangleVertical, Mic, MoreHorizontal, PanelLeft, Share2, Sparkles, Target, X } from "lucide-react";
+import { Camera, ChevronLeft, ChevronRight, Columns2, FileText, LayoutGrid, RectangleVertical, Mic, MoreHorizontal, PanelLeft, Share2, Sparkles, Target, X } from "lucide-react";
 import type { FileMeta, Page, PageMeta } from "./bridge";
 import { cancelJob, ENGINE_LABEL, type Job, type PageTask } from "./ai";
 import { EngineSwitch } from "./AIMenu";
@@ -104,6 +104,8 @@ export function TopBar(props: {
   /** Vue « Mise en page » (feuilles A4). */
   sheet: boolean;
   onSheet(on: boolean): void;
+  /** Ouvrir un document ou une page à côté (écran divisé). */
+  onSplit(): void;
   onOpenQuiz(): void;
   onPageMenu(open: boolean | ((open: boolean) => boolean)): void;
   onRework(kind: "fix" | "format"): void;
@@ -201,6 +203,11 @@ export function TopBar(props: {
                 <LayoutGrid size={15} />
               </button>
             </div>
+            )}
+            {!isFolderView && (
+              <button className="icon-button split-button" onClick={props.onSplit} title="Ouvrir un PDF ou une page à côté (⌥⌘O)" aria-label="Ouvrir à côté">
+                <Columns2 size={16} />
+              </button>
             )}
             {quizzes.length > 0 && (
               <button className="topbar-button" onClick={props.onOpenQuiz} title="Lancer le dernier quiz de la page">

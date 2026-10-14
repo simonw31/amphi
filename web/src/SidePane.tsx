@@ -11,7 +11,8 @@ import type { PageTask } from "./ai";
 
 const FileView = lazy(() => import("./FileView").then((m) => ({ default: m.FileView })));
 
-export type Side = { kind: "file"; file: FileMeta } | { kind: "page"; page: Page };
+/** `page` : page du PDF à montrer ; `at` change à chaque clic sur un lien, pour y retourner même si c'est la même. */
+export type Side = { kind: "file"; file: FileMeta; page?: number; at?: number } | { kind: "page"; page: Page };
 
 export function readSideWidth() {
   try {
@@ -34,6 +35,8 @@ export function SidePane(props: {
   onFileTask(file: FileMeta, task: PageTask | "notes"): void;
   onMetaChange(id: string, title: string, icon: string): void;
   onToast(message: string): void;
+  /** Citer le passage du document dans la page de gauche. */
+  onCite?(file: FileMeta): void;
 }) {
   const { side, pages, onResize } = props;
   return (
@@ -68,7 +71,16 @@ export function SidePane(props: {
       <div className="side-pane">
         <Safe>
           {side.kind === "file" ? (
-            <FileView file={side.file} covered={props.covered} side onClose={props.onClose} onTask={(task) => props.onFileTask(side.file, task)} />
+            <FileView
+              file={side.file}
+              covered={props.covered}
+              side
+              page={side.page}
+              pageKey={side.at}
+              onClose={props.onClose}
+              onTask={(task) => props.onFileTask(side.file, task)}
+              onCite={props.onCite ? () => props.onCite!(side.file) : undefined}
+            />
           ) : (
             <>
               <div className="file-bar">

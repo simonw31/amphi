@@ -183,6 +183,23 @@ final class PreviewOverlay {
         quickLook?.isHidden = true
     }
 
+    /// Va à une page du PDF (numérotée à partir de 1), en haut de la page.
+    func goTo(page number: Int) {
+        guard let document = pdfView.document, number >= 1, let page = document.page(at: min(number, document.pageCount) - 1) else { return }
+        pdfView.go(to: page)
+    }
+
+    /// Ce qu'on regarde : la page de la sélection (sinon la page affichée) et le texte sélectionné.
+    func anchor() -> [String: Any] {
+        guard let document = pdfView.document else { return [:] }
+        let selection = pdfView.currentSelection
+        let page = selection?.pages.first ?? pdfView.currentPage
+        let index = page.map { document.index(for: $0) } ?? 0
+        let text = (selection?.string ?? "").replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return ["page": index + 1, "pages": document.pageCount, "selection": String(text.prefix(1200))]
+    }
+
     var annotationCount: Int {
         guard let document = pdfView.document else { return 0 }
         return (0..<document.pageCount).reduce(0) { total, index in

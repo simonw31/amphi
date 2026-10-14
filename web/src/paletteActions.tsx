@@ -99,7 +99,7 @@ export function moreMenuItems(commands: Commands, ctx: Pick<Context, "folder" | 
     { label: "Importer depuis OneNote…", icon: <FileUp size={15} />, run: commands.importOneNote },
     "separator",
     { label: ctx.folder ? "Afficher en document" : "Afficher en dossier", icon: ctx.folder ? <FileText size={15} /> : <LayoutGrid size={15} />, hint: "⇧⌘D", run: commands.toggleView },
-    { label: "Ouvrir une page à côté…", icon: <Columns2 size={15} />, hint: "⌥⌘O", run: commands.openSide },
+    { label: "Ouvrir une page ou un PDF à côté…", icon: <Columns2 size={15} />, hint: "⌥⌘O", run: commands.openSide },
     { label: ctx.focusMode ? "Quitter le mode amphi" : "Mode amphi (plein cadre)", icon: <Maximize2 size={15} />, hint: "⇧⌘F", run: commands.focusMode },
     "separator",
     { label: "Supprimer la page", icon: <Trash2 size={15} />, danger: true, run: commands.deletePage },

@@ -11,6 +11,7 @@ import { WELCOME_TITLE, welcomeBlocks } from "./welcome";
 import { finishWelcome, markStep, useOnboarding } from "./onboardingStore";
 import { Welcome } from "./Onboarding";
 import { AIPanel } from "./AIPanel";
+import { SidePicker } from "./SidePicker";
 import { NewPagePicker, templatePage, type PickerChoice } from "./NewPagePicker";
 import { StreakBurst } from "./StreakUI";
 import { playSound } from "./sounds";
@@ -237,6 +238,7 @@ export function App() {
 
   // « Nouvelle page » : le sélecteur (notes, tableau blanc, feuilles, dossier, modèles, import).
   const [picker, setPicker] = useState<{ parentId: string | null } | null>(null);
+  const [sidePicker, setSidePicker] = useState(false);
   const askCreate = useCallback((parentId: string | null) => setPicker({ parentId }), []);
   const createFrom = useCallback(
     async (parentId: string | null, choice: PickerChoice) => {
@@ -457,10 +459,12 @@ export function App() {
   const isFolderView = current?.view === "folder";
   const blockJobs = jobs.filter((j) => j.kind === "block" && j.pageId === current?.id).length;
 
-  const openSide = useCallback(async (target: { pageId?: string; fileId?: string }) => {
+  const openSide = useCallback(async (target: { pageId?: string; fileId?: string; page?: number }) => {
     if (target.fileId) {
       const file = await call<FileMeta | null>("getFile", { id: target.fileId });
-      if (file) setSide({ kind: "file", file });
+      // `at` change à chaque fois : recliquer sur « p. 12 » ramène à la page 12 même si le PDF est déjà ouvert.
+      if (file) setSide({ kind: "file", file, page: target.page, at: Date.now() });
+      else flash("Ce document n'est plus rangé dans Amphi.");
       return;
     }
     if (!target.pageId) return;
@@ -469,6 +473,31 @@ export function App() {
     const page = await call<Page | null>("getPage", { id: target.pageId });
     if (page) setSide({ kind: "page", page });
   }, [flash]);
+
+  // Liens « 📄 document · p. 12 » des notes : ouvrir le document à côté, à la bonne page.
+  const openSideRef = useRef(openSide);
+  openSideRef.current = openSide;
+  useEffect(() => {
+    const onOpenFile = (e: Event) => {
+      const { fileId, page } = (e as CustomEvent<{ fileId: string; page?: number }>).detail;
+      void openSideRef.current({ fileId, page });
+    };
+    window.addEventListener("amphi-open-file", onOpenFile);
+    return () => window.removeEventListener("amphi-open-file", onOpenFile);
+  }, []);
+
+  /** « Citer dans mes notes » : le passage sélectionné dans le document de droite (ou sa page) arrive au curseur, à gauche. */
+  const citeFile = useCallback(
+    async (file: FileMeta) => {
+      if (!editorRef.current || view !== "page") return flash("Ouvre une page de notes à gauche pour y citer ce document.");
+      const anchor = await call<{ page?: number; selection?: string } | null>("pdfAnchor").catch(() => null);
+      const page = file.ext.toLowerCase() === "pdf" ? anchor?.page ?? 0 : 0;
+      editorRef.current.insertFileRef({ fileId: file.id, name: file.name, page, quote: anchor?.selection });
+      playSound("apply");
+      flash(anchor?.selection ? `Passage cité${page ? `, page ${page}` : ""}` : `Lien vers ${file.name}${page ? `, page ${page}` : ""} ajouté`);
+    },
+    [view, flash],
+  );
 
   const doExport = useCallback(
     async (format: ExportFormat) => {
@@ -593,10 +622,7 @@ export function App() {
         if (!n) flash("Aucune image dans cette page.");
       },
       newTask: () => setView("tasks"),
-      openSide: () => {
-        setPaletteMode("side");
-        setPalette(true);
-      },
+      openSide: () => setSidePicker(true),
       closeSide: () => setSide(null),
       home: () => setView((v) => (v === "home" ? "page" : "home")),
       settings: () => setSettingsOpen(true),
@@ -673,7 +699,8 @@ export function App() {
     files,
     folder: isFolderView,
     onRecording: setTranscriptId,
-    onFile: (f) => void showFile(f),
+    // Un PDF rangé sur la page s'ouvre à côté des notes ; les autres fichiers en grand.
+    onFile: (f) => (f.ext.toLowerCase() === "pdf" && !isFolderView ? void openSide({ fileId: f.id }) : void showFile(f)),
     onShowAll: () => current && setPageView(current.id, "folder"),
   });
 
@@ -766,6 +793,7 @@ export function App() {
           onSetPageView={setPageView}
           sheet={sheet}
           onSheet={setSheet}
+          onSplit={() => setSidePicker(true)}
           onOpenQuiz={openLatestQuiz}
           onPageMenu={setPageMenu}
           onRework={rework}
@@ -894,6 +922,7 @@ export function App() {
               onFileTask={(file, task) => void runFileTask(file, task)}
               onMetaChange={onMetaChange}
               onToast={flash}
+              onCite={(file) => void citeFile(file)}
             />
           )}
           {view === "page" && current && !isFolderView && current.view !== "board" && (aiOpen ? (
@@ -915,6 +944,21 @@ export function App() {
         </div>
       </main>
       <StreakBurst />
+      {sidePicker && (
+        <SidePicker
+          pages={pages}
+          currentId={current?.id ?? null}
+          onClose={() => setSidePicker(false)}
+          onPickFile={(f) => {
+            setSidePicker(false);
+            void openSide({ fileId: f.id });
+          }}
+          onPickPage={(p) => {
+            setSidePicker(false);
+            void openSide({ pageId: p.id });
+          }}
+        />
+      )}
       {picker && (
         <NewPagePicker
           where={picker.parentId ? pages.find((p) => p.id === picker.parentId)?.title || "Sans titre" : null}

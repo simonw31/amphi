@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Columns2, Eye, ExternalLink, Highlighter, ListPlus, MessageSquarePlus, Search, Sparkles, Underline, X } from "lucide-react";
+import { Columns2, Eye, ExternalLink, Quote, Highlighter, ListPlus, MessageSquarePlus, Search, Sparkles, Underline, X } from "lucide-react";
 import { call, fileUrl, isNative, onNative, thumbUrl, type FileMeta } from "./bridge";
 import { resultToBlocks } from "./importer";
 import { openPage } from "./pageLinks";
@@ -10,8 +10,30 @@ import type { PageTask } from "./ai";
  * Zone où l'app Mac pose son aperçu natif (PDF : PDFKit ; Word, PowerPoint, Excel, Pages… : Quick Look).
  * Masqué quand un menu ou une fenêtre passe par-dessus. Repositionné seulement quand sa taille ou la fenêtre change.
  */
-export function PreviewSurface({ fileId, path, covered, fallback }: { fileId?: string; path?: string; covered: boolean; fallback?: React.ReactNode }) {
+export function PreviewSurface({
+  fileId,
+  path,
+  covered,
+  fallback,
+  page,
+  pageKey,
+}: {
+  fileId?: string;
+  path?: string;
+  covered: boolean;
+  fallback?: React.ReactNode;
+  /** Page du PDF à afficher (lien « p. 12 » cliqué dans une note). */
+  page?: number;
+  pageKey?: number;
+}) {
   const ref = useRef<HTMLDivElement>(null);
+
+  // Aller à la page demandée, une fois le document posé (et à chaque nouveau clic sur un lien).
+  useEffect(() => {
+    if (!isNative || !page || covered) return;
+    const t = window.setTimeout(() => void call("pdfGoTo", { page }), 80);
+    return () => window.clearTimeout(t);
+  }, [fileId, page, pageKey, covered]);
 
   useEffect(() => {
     const el = ref.current;
@@ -53,10 +75,10 @@ export function PreviewSurface({ fileId, path, covered, fallback }: { fileId?: s
   );
 }
 
-function FileBody({ file, covered }: { file: FileMeta; covered: boolean }) {
+function FileBody({ file, covered, page, pageKey }: { file: FileMeta; covered: boolean; page?: number; pageKey?: number }) {
   const ext = file.ext.toLowerCase();
   if (["pdf", "doc", "docx", "rtf", "odt", "pages", "ppt", "pptx", "key", "xls", "xlsx", "numbers", "csv", "txt", "md"].includes(ext)) {
-    return <PreviewSurface fileId={file.id} covered={covered} />;
+    return <PreviewSurface fileId={file.id} covered={covered} page={page} pageKey={pageKey} />;
   }
   if (["png", "jpg", "jpeg", "gif", "webp", "heic"].includes(ext))
     return (
@@ -188,6 +210,9 @@ export function FileView({
   onClose,
   onSide,
   onTask,
+  onCite,
+  page,
+  pageKey,
 }: {
   file: FileMeta;
   covered: boolean;
@@ -196,6 +221,10 @@ export function FileView({
   onClose(): void;
   onSide?(): void;
   onTask(task: PageTask | "notes"): void;
+  /** À côté des notes : citer le passage sélectionné (ou la page affichée) dans la page de gauche. */
+  onCite?(): void;
+  page?: number;
+  pageKey?: number;
 }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -216,18 +245,24 @@ export function FileView({
           <span className="ellipsis">{file.name}</span>
         </span>
         <div className="file-bar-actions">
+          {onCite && (
+            <button className="icon-text cite" onClick={onCite} title="Ajoute le passage sélectionné (ou la page affichée) dans tes notes, avec un lien vers cette page du document">
+              <Quote size={15} /> Citer dans mes notes
+            </button>
+          )}
           {isNative && file.ext.toLowerCase() === "pdf" && <PdfTools file={file} />}
           {hasText(file.ext) && (
             <button className="icon-text ai" onClick={() => onTask("notes")} title="Créer une page de notes structurées depuis ce document">
-              <Sparkles size={15} /> Notes
+              <Sparkles size={15} />
+              {!side && " Notes"}
             </button>
           )}
-          {hasText(file.ext) && (
+          {!side && hasText(file.ext) && (
             <button className="icon-text ai" onClick={() => onTask("sheet")} title="Fiche de révision">
               Fiche
             </button>
           )}
-          {hasText(file.ext) && (
+          {!side && hasText(file.ext) && (
             <button className="icon-text ai" onClick={() => onTask("quiz")} title="Quiz">
               Quiz
             </button>
@@ -237,21 +272,25 @@ export function FileView({
               <Columns2 size={16} />
             </button>
           )}
-          <button className="icon-button" onClick={() => call("quickLook", { ids: [file.id] })} title="Aperçu Quick Look (Espace)">
-            <Eye size={16} />
-          </button>
-          <button className="icon-button" onClick={() => call("openFile", { id: file.id })} title="Ouvrir avec l'app par défaut">
-            <ExternalLink size={16} />
-          </button>
-          <button className="icon-button" onClick={() => call("revealFile", { id: file.id })} title="Afficher dans le Finder">
-            <Search size={16} />
-          </button>
+          {!side && (
+            <>
+              <button className="icon-button" onClick={() => call("quickLook", { ids: [file.id] })} title="Aperçu Quick Look (Espace)">
+                <Eye size={16} />
+              </button>
+              <button className="icon-button" onClick={() => call("openFile", { id: file.id })} title="Ouvrir avec l'app par défaut">
+                <ExternalLink size={16} />
+              </button>
+              <button className="icon-button" onClick={() => call("revealFile", { id: file.id })} title="Afficher dans le Finder">
+                <Search size={16} />
+              </button>
+            </>
+          )}
           <button className="icon-button" onClick={onClose} title="Fermer">
             <X size={16} />
           </button>
         </div>
       </div>
-      <FileBody file={file} covered={covered} />
+      <FileBody file={file} covered={covered} page={page} pageKey={pageKey} />
     </div>
   );
 }

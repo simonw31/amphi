@@ -351,12 +351,11 @@ scenario("Démo", { url: "/?demo" }, () => {
     click($(".topbar .icon-button[title=\"Plus d'options\"]"));
     const menu = await waitForSelector(".context-menu", { message: "menu Plus d'options" });
     assertIncludes(menu.textContent, "Historique de la page");
-    click(byText(".context-menu .menu-item", "Ouvrir une page à côté"));
-    const input = await waitForSelector(".palette-input input", { message: "palette en mode « à côté »" });
-    assertIncludes(input.placeholder, "Ouvrir à côté");
+    click(byText(".context-menu .menu-item", "Ouvrir une page ou un PDF à côté"));
+    const input = await waitForSelector(".sp-search input", { message: "sélecteur « Ouvrir à côté »" });
     fill(input, "Stratégie");
-    await waitForSelector(".palette-item", { text: "Stratégie — séance 4" });
-    key("Enter", {}, input);
+    // Les documents passent avant les pages : on choisit la page elle-même.
+    click(await waitForSelector(".sp-row", { text: "Stratégie — séance 4" }));
     await waitForSelector(".side-pane .file-bar-name", { text: "Stratégie — séance 4", message: "volet de droite" });
     assert($(".content.split"), "écran divisé");
     assertEqual(title(), "Finance d'entreprise", "la page principale ne change pas");
@@ -700,6 +699,27 @@ scenario("Nouvelle page", { url: "/?demo" }, () => {
     key("Escape", {}, panel);
     await waitFor(() => !$(".np-panel"), { message: "sélecteur fermé" });
     assertEqual($$(".tree-row").length, before, "aucune page créée");
+  });
+});
+
+scenario("Écran divisé", { url: "/?demo" }, () => {
+  test("un PDF du cours s'ouvre à côté, et un passage cité renvoie à sa page", async () => {
+    await booted();
+    await openSidebarPage("Stratégie — séance 4");
+    click(await waitForSelector(".split-button", { message: "bouton « Ouvrir à côté »" }));
+    const panel = await waitForSelector(".sp-panel", { message: "sélecteur « Ouvrir à côté »" });
+    await waitFor(() => $$(".sp-row").length > 0, { message: "documents proposés" });
+    assertEqual($(".sp-panel .np-label").textContent, "Documents de ce cours", "les documents du cours d'abord");
+    assert($(".sp-row .np-title").textContent.endsWith(".pdf"), "un PDF en premier");
+    key("Enter", {}, panel);
+    const cite = await waitForSelector(".side-pane .cite", { message: "PDF à côté, avec « Citer dans mes notes »" });
+    window.__pdfPage = 7;
+    window.__pdfSelection = "La chaîne de valeur décompose l'entreprise en activités.";
+    click(cite);
+    const quote = await waitFor(() => $$(".scroll .bn-editor [data-content-type=quote]").find((q) => q.textContent.includes("chaîne de valeur")), { message: "passage cité dans la note" });
+    assertEqual(quote.querySelector(".file-ref-page")?.textContent, "p. 7", "lien vers la page du PDF");
+    // Le titre ne garde pas une hauteur démesurée quand la page rétrécit.
+    assert($(".content > .scroll .page-title").getBoundingClientRect().height < 200, "titre à sa taille en écran divisé");
   });
 });
 

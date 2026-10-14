@@ -43,6 +43,7 @@ import { EmojiPicker } from "./EmojiPicker";
 import { AIMenu, type AIMenuTarget } from "./AIMenu";
 import { AIJobsLayer } from "./AIJobs";
 import { Backlinks, pageLinkItems } from "./pageLinks";
+import { fileRefItems, loadFiles } from "./fileRefs";
 import { markStep } from "./onboardingStore";
 import { BlockTimes } from "./Recorder";
 import { Sheets } from "./SheetView";
@@ -140,6 +141,8 @@ export type EditorHandle = {
   applyJob(job: Job, how: "replace" | "insert" | "answer"): void;
   /** Ouvre la zone de dessin : une formule écrite à la main devient un bloc LaTeX. */
   drawMath(): void;
+  /** Cite un document au curseur (« 📄 CM4.pdf · p. 12 »), avec le passage sélectionné en citation s'il y en a un. */
+  insertFileRef(ref: { fileId: string; name: string; page: number; quote?: string }): void;
   askAI(custom: string, blockIds?: string[]): boolean;
   revealBlocks(blockIds: string[]): void;
   /** Ajoute sous la page ce que le cours enregistré contient et que les notes n'ont pas. */
@@ -176,7 +179,19 @@ type Props = {
 export function blocksToText(blocks: any[]): string {
   const out: string[] = [];
   const inline = (content: any[]): string =>
-    content.map((c) => (c.type === "text" ? c.text : c.type === "pageLink" ? (c.props?.title ?? "") : Array.isArray(c.content) ? inline(c.content) : "")).join("");
+    content
+      .map((c) =>
+        c.type === "text"
+          ? c.text
+          : c.type === "pageLink"
+            ? (c.props?.title ?? "")
+            : c.type === "fileRef"
+              ? `${c.props?.name ?? ""}${c.props?.page ? ` p. ${c.props.page}` : ""}`
+              : Array.isArray(c.content)
+                ? inline(c.content)
+                : "",
+      )
+      .join("");
   const walk = (list: any[]) => {
     for (const block of list) {
       if (Array.isArray(block.content)) out.push(inline(block.content));
@@ -514,11 +529,24 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page.id]);
 
+  // Le titre s'ajuste à son texte, et aussi à la largeur : en écran divisé, la page rétrécit d'un coup
+  // (sans ce recalcul, le titre gardait la hauteur prise au moment le plus étroit).
   useEffect(() => {
     const el = titleRef.current;
     if (!el) return;
-    el.style.height = "0px";
-    el.style.height = `${el.scrollHeight}px`;
+    let width = 0;
+    const fit = () => {
+      el.style.height = "0px";
+      el.style.height = `${el.scrollHeight}px`;
+    };
+    fit();
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      fit();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [title]);
 
   const updateMeta = (next: { title?: string; icon?: string }) => {
@@ -960,6 +988,19 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     imageUrls: () => allBlocks(editor.document).filter((b) => b.type === "image" && b.props?.url).map((b) => b.props.url),
     openAI: (customOnly?: boolean) => openAI({ customOnly }),
     drawMath: () => setInking(true),
+    insertFileRef: ({ fileId, name, page: at, quote }) => {
+      const chip = { type: "fileRef", props: { fileId, name, page: at } };
+      const blocks: any[] = quote?.trim()
+        ? [{ type: "quote", content: [{ type: "text", text: `${quote.trim()} `, styles: {} }, chip] }]
+        : [{ type: "paragraph", content: [chip, { type: "text", text: " ", styles: {} }] }];
+      const inserted = insertAfterCursor(blocks);
+      const last = inserted[inserted.length - 1];
+      if (last) {
+        editor.setTextCursorPosition(last, "end");
+        glowBlocks(inserted.map((b: any) => b.id));
+      }
+      editor.focus();
+    },
     slidesToNotes: () => {
       const images = allBlocks(editor.document).filter((b) => b.type === "image" && b.props?.url);
       images.forEach((b) => runAI([b.id], SLIDE_ACTION, ""));
@@ -1170,7 +1211,16 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
             />
           )}
         />
-        <SuggestionMenuController triggerCharacter="@" getItems={async (query) => pageLinkItems(editor, query, page.id)} />
+        <SuggestionMenuController
+          triggerCharacter="@"
+          getItems={async (query) => {
+            await loadFiles();
+            // Pages d'abord, puis les documents (PDF…) : « Créer la page » reste en dernier.
+            const pages = pageLinkItems(editor, query, page.id);
+            const create = pages.filter((i) => i.group === "Nouvelle page");
+            return [...pages.filter((i) => i.group !== "Nouvelle page"), ...fileRefItems(editor, query), ...create];
+          }}
+        />
         <SuggestionMenuController
           triggerCharacter="/"
           getItems={async (query) =>

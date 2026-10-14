@@ -673,6 +673,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         return true
     }
     func closePDF() { preview.close() }
+    func pdfGoTo(page: Int) { preview.goTo(page: page) }
+    func pdfAnchor() -> [String: Any] { preview.anchor() }
 
     func ocrImage(url: String, completion: @escaping (String) -> Void) {
         guard let store, let name = URL(string: url)?.lastPathComponent else { return completion("") }

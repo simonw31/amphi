@@ -12,6 +12,11 @@ extension Store {
               [pageId])
     }
 
+    /// Tous les fichiers rangés (pour les citer dans une note ou les ouvrir à côté), les plus récents d'abord.
+    func allFiles() -> [[String: Any]] {
+        query("SELECT \(Self.fileColumns) FROM files WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 2000")
+    }
+
     func getFile(id: String) -> [String: Any]? {
         query("SELECT \(Self.fileColumns), file FROM files WHERE id = ? AND deleted_at IS NULL", [id]).first
     }

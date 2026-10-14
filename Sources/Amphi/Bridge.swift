@@ -106,6 +106,13 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
         case "hidePDF":
             app.hidePDF()
             result = true
+        case "pdfGoTo":
+            app.pdfGoTo(page: params["page"] as? Int ?? 1)
+            result = true
+        case "pdfAnchor":
+            result = app.pdfAnchor()
+        case "allFiles":
+            result = store.allFiles()
         case "closePDF":
             app.closePDF()
             result = true

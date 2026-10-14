@@ -304,6 +304,13 @@ export async function mockCall(method: string, params: Record<string, any>): Pro
       return (db.files ?? []).filter((f) => f.pageId === params.pageId && !f.deleted);
     case "getFile":
       return (db.files ?? []).find((f) => f.id === params.id) ?? null;
+    case "allFiles":
+      return (db.files ?? []).filter((f: any) => !f.deleted);
+    case "pdfGoTo":
+      (window as any).__pdfPage = params.page;
+      return true;
+    case "pdfAnchor":
+      return { page: (window as any).__pdfPage ?? 1, pages: 12, selection: (window as any).__pdfSelection ?? "" };
     case "pageTexts":
       return db.pages
         .filter((p) => !p.deleted)
