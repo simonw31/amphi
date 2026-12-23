@@ -880,7 +880,8 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
   // Clic droit sur un bloc spécial : menu avec l'IA. Le texte garde le menu de macOS (suggestions d'orthographe).
   const onContextMenu = (e: React.MouseEvent) => {
     const outer = (e.target as Element).closest?.(".bn-block-outer");
-    const content = outer?.querySelector(":scope > .bn-block > .bn-block-content");
+    // Le premier contenu trouvé est celui du bloc (graphique, schéma et formule ont un conteneur de plus).
+    const content = outer?.querySelector(".bn-block-content");
     const type = content?.getAttribute("data-content-type") ?? "";
     if (!outer || !["chart", "diagram", "math", "image", "codeBlock"].includes(type)) return;
     e.preventDefault();
@@ -1446,7 +1447,10 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
       {recordings && recordings.length > 0 && onPlayRecording && <BlockTimes container={container} recordings={recordings} onPlay={onPlayRecording} />}
       <CodeRunner container={container} editor={editor} onInsertOutput={(id, result) => void insertRunOutput(id, result)} />
       {ghost.element}
-      {blockMenu && <ContextMenu {...blockMenu} onClose={() => setBlockMenu(null)} />}
+      {blockMenu && <ContextMenu {...blockMenu} onClose={() => {
+            setBlockMenu(null);
+            backToPage(editor);
+          }} />}
       <ImageActions container={container} recent={recentImage} onTranscribe={transcribe} onRaw={(id) => void transcribeRaw(id)} />
       <AIJobsLayer pageId={page.id} container={container} onApply={applyJob} onApplyAll={() => acceptAll()} cards={!aiPanel} />
       {inking && <MathInk onClose={() => setInking(false)} onConvert={(png) => void convertDrawing(png)} />}
