@@ -71,13 +71,20 @@ enum CodeRunner {
             }
             let timer = DispatchWorkItem { if process.isRunning { process.terminate() } }
             DispatchQueue.global().asyncAfter(deadline: .now() + 60, execute: timer)
+            // Les deux sorties en même temps : un tampon d'erreurs plein (64 Ko) bloquerait le programme.
+            var stderrData = Data()
+            let errorsRead = DispatchGroup()
+            DispatchQueue.global(qos: .userInitiated).async(group: errorsRead) {
+                stderrData = err.fileHandleForReading.readDataToEndOfFile()
+            }
             let stdoutData = out.fileHandleForReading.readDataToEndOfFile()
-            let stderrData = err.fileHandleForReading.readDataToEndOfFile()
+            errorsRead.wait()
             process.waitUntilExit()
             timer.cancel()
 
-            result.stdout = String(data: stdoutData.prefix(200_000), encoding: .utf8) ?? ""
-            result.stderr = String(data: stderrData.prefix(50_000), encoding: .utf8) ?? ""
+            // Coupée au milieu d'un accent, la sortie resterait lisible (`String(data:)` renverrait nil, donc rien).
+            result.stdout = String(decoding: stdoutData.prefix(200_000), as: UTF8.self)
+            result.stderr = String(decoding: stderrData.prefix(50_000), as: UTF8.self)
             result.status = process.terminationStatus
             result.seconds = Date().timeIntervalSince(start)
             if process.terminationReason == .uncaughtSignal { result.stderr += "\nArrêté après 60 secondes." }

@@ -275,8 +275,9 @@ final class AgentRunner {
             }
         }
         output.fileHandleForReading.readabilityHandler = { handle in
-            let chunk = handle.availableData
+            // Lu sous le verrou : la fin du processus ne peut pas passer devant un morceau déjà pris.
             outputLock.lock()
+            let chunk = handle.availableData
             stdout.append(chunk)
             lineBuffer.append(chunk)
             while let newline = lineBuffer.firstIndex(of: 0x0A) {
@@ -295,11 +296,14 @@ final class AgentRunner {
             output.fileHandleForReading.readabilityHandler = nil
             errors.fileHandleForReading.readabilityHandler = nil
             outputLock.lock()
-            stdout.append(output.fileHandleForReading.readDataToEndOfFile())
+            let rest = output.fileHandleForReading.readDataToEndOfFile()
+            stdout.append(rest)
+            lineBuffer.append(rest)
             stderr.append(errors.fileHandleForReading.readDataToEndOfFile())
             outputLock.unlock()
             let cancelled = self?.finish(id) ?? false
-            if !lineBuffer.isEmpty { parse(lineBuffer) }
+            // Les dernières lignes (dont la réponse complète) arrivent souvent avec la fin du processus.
+            for line in lineBuffer.split(separator: 0x0A) { parse(Data(line)) }
             var text = finalText ?? (streamed.isEmpty ? (String(data: stdout, encoding: .utf8) ?? "") : streamed)
             if let outputFile, let fromFile = try? String(contentsOf: outputFile, encoding: .utf8) {
                 text = fromFile
@@ -375,10 +379,12 @@ final class AgentRunner {
         process.standardOutput = pipe
         process.standardError = pipe
         do { try process.run() } catch { return nil }
-        let deadline = Date().addingTimeInterval(timeout)
+        // Le délai court pendant la lecture : elle ne rend la main qu'une fois le processus fini.
+        let stop = DispatchWorkItem { if process.isRunning { process.terminate() } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: stop)
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        while process.isRunning && Date() < deadline { usleep(20_000) }
-        if process.isRunning { process.terminate() }
+        process.waitUntilExit()
+        stop.cancel()
         return String(data: data, encoding: .utf8)
     }
 }

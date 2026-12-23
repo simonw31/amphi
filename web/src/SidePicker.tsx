@@ -4,14 +4,10 @@ import { Columns2, Search } from "lucide-react";
 import type { FileMeta, PageMeta } from "./bridge";
 import { FileGlyph, PageGlyph } from "./icons";
 import { knownFiles, loadFiles } from "./fileRefs";
+import { fold as normalize } from "./dates";
+import { composing, useRealHover } from "./keys";
 
 type Item = { key: string; kind: "file"; file: FileMeta; where: string } | { key: string; kind: "page"; page: PageMeta; where: string };
-
-const normalize = (s: string) =>
-  s
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "");
 
 /**
  * « Ouvrir à côté » : les documents du cours en premier (le PDF du prof à côté de ses notes),
@@ -35,13 +31,18 @@ export function SidePicker({
   const [index, setIndex] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const hovered = useRealHover();
 
   useEffect(() => {
     input.current?.focus();
-    void loadFiles(true).then(setFiles);
+    let alive = true;
+    void loadFiles(true).then((list) => alive && setFiles(list));
+    return () => {
+      alive = false;
+    };
   }, []);
 
-  const titleOf = (id: string | null) => pages.find((p) => p.id === id)?.title || "Sans titre";
+  const titleOf = (id: string | null) => (id ? pages.find((p) => p.id === id)?.title || "Sans titre" : "Mes cours");
 
   const groups = useMemo(() => {
     // Le cours : la page ouverte, son dossier et le dossier au-dessus.
@@ -85,12 +86,13 @@ export function SidePicker({
         aria-modal="true"
         aria-label="Ouvrir à côté"
         onKeyDown={(e) => {
+          if (composing(e)) return;
           if (e.key === "Escape") {
             e.preventDefault();
             onClose();
           } else if (e.key === "ArrowDown") {
             e.preventDefault();
-            setIndex((n) => Math.min(n + 1, flat.length - 1));
+            setIndex((n) => Math.max(0, Math.min(n + 1, flat.length - 1)));
           } else if (e.key === "ArrowUp") {
             e.preventDefault();
             setIndex((n) => Math.max(n - 1, 0));
@@ -121,7 +123,7 @@ export function SidePicker({
                 i += 1;
                 const n = i;
                 return (
-                  <button key={item.key} data-i={n} className={`np-row sp-row${index === n ? " on" : ""}`} onMouseEnter={() => setIndex(n)} onClick={() => pick(item)}>
+                  <button key={item.key} data-i={n} className={`np-row sp-row${index === n ? " on" : ""}`} onMouseMove={(e) => hovered(e) && setIndex(n)} onClick={() => pick(item)}>
                     <span className="np-row-icon">{item.kind === "file" ? <FileGlyph ext={item.file.ext} size={17} /> : <PageGlyph page={item.page} folder={false} size={17} />}</span>
                     <span className="np-row-text">
                       <span className="np-title">{item.kind === "file" ? item.file.name : item.page.title || "Sans titre"}</span>

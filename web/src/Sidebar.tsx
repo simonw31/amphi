@@ -41,7 +41,7 @@ type Props = {
   onDelete(id: string): void;
   onRename(id: string): void;
   onMove(id: string, parentId: string | null): void;
-  onMoveItems(ids: string[], parentId: string): void;
+  onMoveItems(ids: string[], parentId: string | null): void;
   onSetView(id: string, view: "doc" | "folder"): void;
   onSearch(): void;
   onPhoto(): void;
@@ -96,8 +96,8 @@ export function Sidebar(props: Props) {
     previousBusy.current = new Set(props.busyPages);
     if (!done.length) return;
     setFinished((prev) => new Set([...prev, ...done]));
-    const timer = window.setTimeout(() => setFinished((prev) => new Set([...prev].filter((id) => !done.includes(id)))), 1400);
-    return () => window.clearTimeout(timer);
+    // Sans annuler : si un autre agent finit entre-temps, chaque page s'éteint quand même à son tour.
+    window.setTimeout(() => setFinished((prev) => new Set([...prev].filter((id) => !done.includes(id)))), 1400);
   }, [busyKey]);
   const children = (parentId: string | null) =>
     pages.filter((p) => p.parentId === parentId).sort((a, b) => a.sort - b.sort);
@@ -117,9 +117,11 @@ export function Sidebar(props: Props) {
     e.preventDefault();
     setDropTarget(null);
     const items = e.dataTransfer.getData("text/amphi-items");
-    if (items && parentId) {
-      const ids = (JSON.parse(items) as string[]).filter((id) => id !== parentId && !isDescendant(parentId, id));
-      if (ids.length) props.onMoveItems(ids, parentId);
+    if (items) {
+      const ids = (JSON.parse(items) as string[]).filter((id) => id !== parentId && !(parentId && isDescendant(parentId, id)));
+      // Sur « Mes cours », toutes les pages choisies remontent (un fichier, lui, reste dans son dossier).
+      const movable = parentId ? ids : ids.filter((id) => pages.some((p) => p.id === id));
+      if (movable.length) props.onMoveItems(movable, parentId);
       return;
     }
     const id = e.dataTransfer.getData("text/amphi-page");

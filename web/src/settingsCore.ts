@@ -47,6 +47,8 @@ export function applySettings(s: UiSettings) {
   root.style.setProperty("--editor-font", FONTS[s.font].css);
   root.style.setProperty("--editor-size", `${s.size}px`);
   root.style.setProperty("--page-width", WIDTHS[s.width].px);
+  // Une seule prédiction à la fois : celle de macOS (choisie au lancement de l'app) se tait dès qu'on prend celle d'Amphi ou aucune.
+  root.setAttribute("writingsuggestions", String(s.prediction === "macos"));
 }
 
 export async function loadSettings(): Promise<UiSettings> {

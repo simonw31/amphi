@@ -122,7 +122,8 @@ extension Store {
         var text = ""
         for row in rows {
             text += (row["title"] as? String ?? "") + ".\n" + (row["plain"] as? String ?? "") + "\n"
-            if text.count > limit { break }
+            // `utf8.count` est immédiat ; `count` relirait tout le texte à chaque page.
+            if text.utf8.count > limit { break }
         }
         return text
     }
@@ -179,16 +180,15 @@ extension Store {
         update(&blocks)
         guard found, let json = try? JSONSerialization.data(withJSONObject: blocks),
               let string = String(data: json, encoding: .utf8) else { return false }
-        savePage(id: pageId, title: page["title"] as? String ?? "", icon: page["icon"] as? String ?? "",
-                 content: string, plain: page["plain"] as? String ?? "")
-        return true
+        return savePage(id: pageId, title: page["title"] as? String ?? "", icon: page["icon"] as? String ?? "",
+                        content: string, plain: page["plain"] as? String ?? "")
     }
 
     /// Ajoute une case à cocher à la fin d'une page (ou de la page « Tâches », créée au besoin).
     func addTask(pageId: String?, text: String) -> [String: Any] {
         var targetId = pageId
         if targetId == nil {
-            targetId = query("SELECT id FROM pages WHERE title = 'Tâches' AND parent_id IS NULL AND deleted_at IS NULL LIMIT 1")
+            targetId = query("SELECT id FROM pages WHERE title = 'Tâches' AND parent_id IS NULL AND deleted_at IS NULL AND view != 'board' LIMIT 1")
                 .first?["id"] as? String
             if targetId == nil {
                 targetId = createPage(parentId: nil, title: "Tâches", icon: "✅", content: "")["id"] as? String
@@ -198,7 +198,10 @@ extension Store {
             return [:]
         }
         let content = page["content"] as? String ?? ""
-        var blocks = (content.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [[String: Any]]) ?? []
+        let parsed = content.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [[String: Any]]
+        // Tableau blanc (ou contenu illisible) : pas une liste de blocs, on n'y touche surtout pas.
+        guard parsed != nil || content.isEmpty else { return [:] }
+        var blocks = parsed ?? []
         // On retire le paragraphe vide final que l'éditeur ajoute toujours.
         if let last = blocks.last, last["type"] as? String == "paragraph", Self.inlineText(last["content"]).isEmpty {
             blocks.removeLast()
@@ -212,7 +215,8 @@ extension Store {
             return [:]
         }
         let plain = (page["plain"] as? String ?? "") + "\n" + text
-        savePage(id: id, title: page["title"] as? String ?? "", icon: page["icon"] as? String ?? "", content: string, plain: plain)
+        guard savePage(id: id, title: page["title"] as? String ?? "", icon: page["icon"] as? String ?? "",
+                       content: string, plain: plain) else { return [:] }
         return ["pageId": id, "blockId": blockId]
     }
 
@@ -228,6 +232,8 @@ extension Store {
 
     func exportMarkdown(id: String, title: String, markdown: String) {
         removeMarkdown(id: id)
+        // Page à la corbeille (dernier enregistrement de l'éditeur qui se ferme) : sa copie ne doit pas revenir.
+        guard !query("SELECT 1 AS ok FROM pages WHERE id = ? AND deleted_at IS NULL", [id]).isEmpty else { return }
         let cleaned = title
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")

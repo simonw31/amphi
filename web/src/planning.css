@@ -153,6 +153,12 @@
   }
 }
 
+@container plan (max-width: 460px) {
+  .plan-tools {
+    flex-wrap: wrap;
+  }
+}
+
 /* --- Semaine ----------------------------------------------------------------- */
 
 .plan-week {

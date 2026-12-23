@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDownAZ,
   Eye,
@@ -18,6 +18,8 @@ import { thumbUrl, type FileMeta, type PageMeta } from "./bridge";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { FileGlyph, fileKind, formatDate, formatSize, hasText, PageGlyph } from "./icons";
 import type { PageTask } from "./ai";
+import { fold } from "./dates";
+import { composing } from "./keys";
 
 export type Item = { kind: "page"; page: PageMeta; folder: boolean } | { kind: "file"; file: FileMeta };
 
@@ -89,6 +91,8 @@ export function Explorer({
   const [sort, setSort] = useState<Sort>(() => readPref("amphi-explorer-sort", "name"));
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [anchor, setAnchor] = useState<string | null>(null);
+  // Dernier élément atteint : avec ⇧, les flèches étendent la sélection depuis l'ancre jusqu'à lui.
+  const cursor = useRef<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [dropping, setDropping] = useState(false);
@@ -103,8 +107,8 @@ export function Explorer({
       ...children.map((page) => ({ kind: "page" as const, page, folder: isFolder(page) })),
       ...files.map((file) => ({ kind: "file" as const, file })),
     ];
-    const q = filter.trim().toLowerCase();
-    const shown = q ? list.filter((i) => itemName(i).toLowerCase().includes(q)) : list;
+    const q = fold(filter.trim());
+    const shown = q ? list.filter((i) => fold(itemName(i)).includes(q)) : list;
     const rank = (i: Item) => (i.kind === "page" ? (i.folder ? 0 : 1) : 2);
     const date = (i: Item) => (i.kind === "page" ? i.page.updatedAt : i.file.createdAt);
     const type = (i: Item) => (i.kind === "page" ? (i.folder ? "0" : "1") : `2${i.file.ext}`);
@@ -115,8 +119,11 @@ export function Explorer({
     });
   }, [pages, files, folder.id, sort, filter]);
 
-  useEffect(() => {
+  // Avant l'affichage : un clic fait dès l'ouverture du dossier garde sa sélection.
+  useLayoutEffect(() => {
     setSelected(new Set());
+    setAnchor(null);
+    setFilter("");
     setRenaming(null);
   }, [folder.id]);
 
@@ -126,7 +133,8 @@ export function Explorer({
 
   const select = (item: Item, e: { metaKey: boolean; shiftKey: boolean }) => {
     const id = itemId(item);
-    if (e.shiftKey && anchor) {
+    cursor.current = id;
+    if (e.shiftKey && anchor && items.some((i) => itemId(i) === anchor)) {
       const a = items.findIndex((i) => itemId(i) === anchor);
       const b = items.findIndex((i) => itemId(i) === id);
       setSelected(new Set(items.slice(Math.min(a, b), Math.max(a, b) + 1).map(itemId)));
@@ -185,7 +193,8 @@ export function Explorer({
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (renaming || menu) return;
-    const index = items.findIndex((i) => selected.has(itemId(i)));
+    const at = items.findIndex((i) => itemId(i) === cursor.current && selected.has(itemId(i)));
+    const index = at >= 0 ? at : items.findIndex((i) => selected.has(itemId(i)));
     const move = (delta: number) => {
       e.preventDefault();
       const next = items[Math.max(0, Math.min(items.length - 1, index < 0 ? 0 : index + delta))];
@@ -218,31 +227,37 @@ export function Explorer({
     }
   };
 
+  // ↵ et Échap ferment le champ, qui perd alors le focus : ce départ-là ne doit pas renommer une seconde fois
+  // (ni renommer du tout après Échap).
+  const settled = useRef(false);
+  const rename = (item: Item, value: string) => {
+    if (settled.current) return;
+    settled.current = true;
+    setRenaming(null);
+    const name = value.trim();
+    if (name && name !== itemName(item)) onRename(item, name);
+  };
+
   const renameInput = (item: Item) => (
     <input
       className="rename-input"
       autoFocus
       defaultValue={itemName(item)}
       onFocus={(e) => {
+        settled.current = false;
         const dot = item.kind === "file" ? e.target.value.lastIndexOf(".") : -1;
         e.target.setSelectionRange(0, dot > 0 ? dot : e.target.value.length);
       }}
       onClick={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
         e.stopPropagation();
-        if (e.key === "Enter") {
-          onRename(item, (e.target as HTMLInputElement).value.trim() || itemName(item));
-          setRenaming(null);
-          gridRef.current?.focus();
-        } else if (e.key === "Escape") {
-          setRenaming(null);
-          gridRef.current?.focus();
-        }
+        if (composing(e)) return;
+        if (e.key === "Enter") rename(item, (e.target as HTMLInputElement).value);
+        else if (e.key === "Escape") rename(item, "");
+        else return;
+        gridRef.current?.focus();
       }}
-      onBlur={(e) => {
-        onRename(item, e.target.value.trim() || itemName(item));
-        setRenaming(null);
-      }}
+      onBlur={(e) => rename(item, e.target.value)}
     />
   );
 

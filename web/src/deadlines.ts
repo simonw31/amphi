@@ -2,6 +2,7 @@
 // signale pour l'examen. Tout est local et instantané : des règles prudentes, calées sur de vraies notes de cours,
 // où « contrôle au fond », « règle d'examen » ou « jugement rendu » ne sont PAS des échéances, et où une année
 // seule (« Porter, 1980 ») n'est jamais une date à venir.
+import { addDays, DAY, fold, MONTHS, nearestDay, validDay, WEEKDAYS } from "./dates";
 
 export type DeadlineKind = "examen" | "partiel" | "controle" | "qcm" | "rendu" | "oral" | "preparer";
 
@@ -35,17 +36,6 @@ const LABEL: Record<DeadlineKind, string> = {
   oral: "Oral",
   preparer: "À préparer",
 };
-
-const MONTHS = ["janvier", "fevrier", "mars", "avril", "mai", "juin", "juillet", "aout", "septembre", "octobre", "novembre", "decembre"];
-const WEEKDAYS = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
-const DAY = 86400000;
-
-export const fold = (s: string) =>
-  s
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .replace(/[’`]/g, "'");
 
 // ---------------------------------------------------------------------------
 // Ce qui désigne une épreuve ou un rendu (et pas un mot du cours)
@@ -103,11 +93,8 @@ function titleDate(title: string, today: Date): Date | null {
 
 /** Jour et mois sans année : l'occurrence la plus plausible autour d'aujourd'hui (année scolaire en cours). */
 function resolveDay(day: number, month: number, year: number | null, today: Date): Date | null {
-  if (month < 0 || month > 11 || day < 1 || day > 31) return null;
-  if (year) return new Date(year, month, day);
-  const candidates = [today.getFullYear() - 1, today.getFullYear(), today.getFullYear() + 1].map((y) => new Date(y, month, day));
   // Fenêtre : de 5 mois en arrière à 10 mois en avant.
-  return candidates.find((d) => d.getTime() >= today.getTime() - 150 * DAY && d.getTime() <= today.getTime() + 300 * DAY) ?? null;
+  return year ? validDay(year, month, day) : nearestDay(day, month, today, 150, 300);
 }
 
 function findWhen(text: string, anchor: Date | null, today: Date): When {
@@ -127,7 +114,7 @@ function findWhen(text: string, anchor: Date | null, today: Date): When {
   }
   // Relatif : on part de la date du cours (titre) si on l'a, sinon on garde l'indice.
   const base = anchor ?? null;
-  const rel = (days: number, hint: string): When => (base ? { date: new Date(base.getTime() + days * DAY), hint: null, historical: false } : { date: null, hint, historical: false });
+  const rel = (days: number, hint: string): When => (base ? { date: addDays(base, days), hint: null, historical: false } : { date: null, hint, historical: false });
   if (/\bapres-demain\b/.test(t)) return rel(2, "après-demain");
   if (/\bdemain\b/.test(t)) return rel(1, "demain");
   if (/\b(?:la\s+)?semaine\s+prochaine\b/.test(t)) return rel(7, "la semaine prochaine");
@@ -141,7 +128,7 @@ function findWhen(text: string, anchor: Date | null, today: Date): When {
   if (weekday) {
     if (!base) return { date: null, hint: weekday[1], historical: false };
     const diff = (WEEKDAYS.indexOf(weekday[1]) - base.getDay() + 7) % 7 || 7;
-    return { date: new Date(base.getTime() + diff * DAY), hint: null, historical: false };
+    return { date: addDays(base, diff), hint: null, historical: false };
   }
   const month = t.match(new RegExp(`\\b(?:en|fin|debut|mi-|courant|\\()\\s*(${MONTHS.join("|")})\\b`)) ?? t.match(new RegExp(`\\((${MONTHS.join("|")})\\)`));
   if (month) return { date: null, hint: month[1] === "aout" ? "août" : month[1] === "fevrier" ? "février" : month[1] === "decembre" ? "décembre" : month[1], historical: false };

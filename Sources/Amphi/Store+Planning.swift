@@ -146,6 +146,5 @@ extension Store {
            query("SELECT 1 AS ok FROM pages WHERE id = ? AND deleted_at IS NULL", [parent]).isEmpty {
             run("UPDATE pages SET parent_id = NULL WHERE id = ?", [id])
         }
-        run("UPDATE files SET deleted_at = NULL WHERE page_id IN (\(ids.map { _ in "?" }.joined(separator: ",")))", ids)
     }
 }

@@ -140,6 +140,8 @@ final class PreviewOverlay {
     private(set) var key: String?
     private(set) var url: URL?
     private var saveWork: DispatchWorkItem?
+    /// L'éditeur (la WebView), à qui rendre le clavier.
+    private weak var editor: NSView?
     /// Annotations modifiées : l'interface met à jour son compteur.
     var onAnnotationsChanged: ((Int) -> Void)?
 
@@ -155,6 +157,7 @@ final class PreviewOverlay {
 
     func show(url: URL, key: String, frame: NSRect, in container: NSView, above sibling: NSView) {
         let isPDF = url.pathExtension.lowercased() == "pdf"
+        editor = sibling
         if self.key != key {
             close()
             self.key = key
@@ -178,7 +181,15 @@ final class PreviewOverlay {
         view.isHidden = false
     }
 
+    /// Si l'aperçu a le clavier (clic dans le PDF), le rend à l'éditeur : sinon la frappe ne va plus nulle part.
+    private func releaseKeyboard() {
+        guard let editor, let window = editor.window, let focused = window.firstResponder as? NSView else { return }
+        let inPreview = focused.isDescendant(of: pdfView) || (quickLook.map { focused.isDescendant(of: $0) } ?? false)
+        if inPreview { window.makeFirstResponder(editor) }
+    }
+
     func hide() {
+        releaseKeyboard()
         pdfView.isHidden = true
         quickLook?.isHidden = true
     }
@@ -225,6 +236,7 @@ final class PreviewOverlay {
 
     func close() {
         if saveWork != nil { saveNow() }
+        releaseKeyboard()
         pdfView.tool = .none
         url = nil
         pdfView.removeFromSuperview()

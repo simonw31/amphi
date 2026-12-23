@@ -36,6 +36,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var quickSearchHotKey: HotKey?
     private let exporter = Exporter()
     let google = GoogleDrive()
+    /// Fichiers créés par l'interface (export du tableau blanc) en cours d'écriture : copie temporaire et nom proposé.
+    private var downloads: [WKDownload: (file: URL, name: String)] = [:]
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Correcteur de macOS (comme Pages) actif par défaut : orthographe, grammaire, correction automatique.
@@ -65,8 +67,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         buildMenu()
         buildWindow()
         detectAgents()
-        // Sauvegarde du jour de la base (une copie par jour, 21 jours gardés), un peu après le lancement.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in self?.store?.backup() }
+        // Sauvegarde du jour de la base (une copie par jour, 21 jours gardés), un peu après le lancement,
+        // hors du fil principal : sur une grosse base, elle figerait la frappe.
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 20) { [store] in _ = store?.backup() }
         // Copie sur le serveur de sauvegarde : peu après le lancement, puis toutes les deux heures.
         remoteBackup = RemoteBackup(store: store!)
         remoteBackup?.start()
@@ -123,6 +126,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let finish = { [weak self] in
             guard !answered else { return }
             answered = true
+            // Annotations d'un PDF encore en attente d'écriture (une seconde après la dernière).
+            self?.preview.close()
             self?.store?.backup()
             self?.store?.checkpoint()
             self?.remoteBackup?.sync(detached: true)
@@ -173,6 +178,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 820),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
+        // Swift garde déjà la fenêtre : sans ça, la fermer la libérerait une fois de trop (plantage avant l'enregistrement).
+        window.isReleasedWhenClosed = false
         window.title = "Amphi"
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
@@ -436,6 +443,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     /// Envoie un événement à l'interface : `window.amphiNative(objet)`.
     func emit(_ event: [String: Any]) {
+        // L'enregistreur de cours change d'état hors du fil principal ; la WebView n'accepte que celui-ci.
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.emit(event) }
+            return
+        }
         let json = Bridge.json(event)
         webView.evaluateJavaScript("window.amphiNative && window.amphiNative(\(json).v)")
     }
@@ -918,12 +930,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         panel.canCreateDirectories = true
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return completion(nil) }
-            try? FileManager.default.removeItem(at: url)
+            // Copie d'abord, remplace ensuite : si la copie échoue (disque plein…), l'ancien fichier est toujours là.
+            let temp = url.deletingLastPathComponent().appendingPathComponent(".amphi-\(UUID().uuidString).tmp")
             do {
-                try FileManager.default.copyItem(at: source, to: url)
+                try FileManager.default.copyItem(at: source, to: temp)
+                try? FileManager.default.removeItem(at: url)
+                try FileManager.default.moveItem(at: temp, to: url)
                 NSWorkspace.shared.activateFileViewerSelecting([url])
                 completion(url.path)
             } catch {
+                try? FileManager.default.removeItem(at: temp)
+                Log.info("Enregistrement impossible : \(error)")
+                let alert = NSAlert()
+                alert.messageText = "« \(url.lastPathComponent) » n'a pas pu être enregistré"
+                alert.informativeText = error.localizedDescription
+                alert.runModal()
                 completion(nil)
             }
         }
@@ -956,6 +977,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             NSWorkspace.shared.open(url)
             return decisionHandler(.cancel)
         }
+        // Lien « télécharger » (export du tableau blanc) : le fichier s'enregistre, il ne s'ouvre pas dans la fenêtre.
+        if action.shouldPerformDownload || (action.targetFrame?.isMainFrame == true && action.request.url?.scheme == "blob") {
+            return decisionHandler(.download)
+        }
+        // Fichier ou lien déposé hors d'une zone prévue : WebKit le chargerait à la place de toute l'interface.
+        if action.targetFrame?.isMainFrame == true, let url = action.request.url,
+           url.scheme != SchemeHandler.scheme || url.host != "app",
+           ProcessInfo.processInfo.environment["AMPHI_DEV_URL"] == nil {
+            Log.info("Navigation refusée : \(url.scheme ?? "?")")
+            return decisionHandler(.cancel)
+        }
         decisionHandler(.allow)
     }
 
@@ -978,6 +1010,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         Log.info("Processus web arrêté, rechargement")
+        // L'interface repart de zéro : l'aperçu resterait posé dessus, sans bouton pour le fermer.
+        preview.close()
         webView.reload()
     }
 
@@ -998,6 +1032,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
         completionHandler(confirm(title: message, message: "", action: "OK"))
+    }
+
+    /// Boutons « choisir un fichier » de l'interface (bloc image, vidéo, fichier) : sans cette méthode, ils ne font rien.
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.beginSheetModal(for: window) { response in
+            completionHandler(response == .OK ? panel.urls : nil)
+        }
+    }
+}
+
+/// Fichiers créés par l'interface : écrits d'abord dans un fichier temporaire, puis rangés là où l'utilisateur le choisit.
+/// (L'interface libère le contenu après 30 s : attendre la réponse du panneau pour l'écrire serait risqué.)
+extension AppDelegate: WKDownloadDelegate {
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        downloads[download] = (FileManager.default.temporaryDirectory.appendingPathComponent("amphi-\(UUID().uuidString)"), "Export")
+        download.delegate = self
+    }
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
+                  completionHandler: @escaping (URL?) -> Void) {
+        downloads[download]?.name = suggestedFilename.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        completionHandler(downloads[download]?.file)
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        guard let item = downloads.removeValue(forKey: download) else { return }
+        // Annulé ou enregistré : la copie temporaire ne sert plus.
+        saveFileAs(path: item.file.path, name: item.name) { _ in try? FileManager.default.removeItem(at: item.file) }
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        Log.info("Export impossible : \(error)")
+        guard let item = downloads.removeValue(forKey: download) else { return }
+        try? FileManager.default.removeItem(at: item.file)
+        let alert = NSAlert()
+        alert.messageText = "« \(item.name) » n'a pas pu être enregistré"
+        alert.informativeText = error.localizedDescription
+        alert.runModal()
     }
 }
 

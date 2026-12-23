@@ -25,7 +25,7 @@ export function useNativeEvents(deps: {
   view: View;
   currentRef: RefObject<Page | null>;
   editorRef: RefObject<EditorHandle | null>;
-  setView(view: View): void;
+  goTo(view: View): Promise<void>;
   create(parentId: string | null): Promise<void>;
   open(id: string): Promise<void>;
   refresh(): Promise<unknown>;
@@ -33,7 +33,7 @@ export function useNativeEvents(deps: {
   setPageView(id: string, mode: "doc" | "folder"): Promise<void>;
   flash(message: string): void;
 }) {
-  const { commands, view, currentRef, editorRef, setView, create, open, refresh, showFile, setPageView, flash } = deps;
+  const { commands, view, currentRef, editorRef, goTo, create, open, refresh, showFile, setPageView, flash } = deps;
   useEffect(
     () =>
       onNative(async (event: any) => {
@@ -57,14 +57,19 @@ export function useNativeEvents(deps: {
           flash("Photo reçue, préparation…");
         }
         if (event.type === "insertImage") {
-          if (!currentRef.current) await create(null);
-          if (view !== "page") setView("page");
+          // Un tableau blanc ne reçoit pas de photo : elle va dans une nouvelle page plutôt que de se perdre.
+          const board = currentRef.current?.view === "board";
+          if (!currentRef.current || board) await create(null);
+          if (view !== "page") await goTo("page");
           if (currentRef.current?.view === "folder") await setPageView(currentRef.current.id, "doc");
+          // L'éditeur peut mettre un instant à s'afficher (retour d'un autre écran).
+          for (let i = 0; i < 40 && !editorRef.current; i++) await new Promise((done) => window.setTimeout(done, 50));
+          if (!editorRef.current) return flash("Photo reçue, mais aucune page n'est ouverte pour l'insérer.");
           window.setTimeout(() => editorRef.current?.insertImage(event.url), 50);
-          flash(event.straightened ? "Diapo insérée et redressée" : "Photo insérée");
+          flash(board ? "Photo insérée dans une nouvelle page" : event.straightened ? "Diapo insérée et redressée" : "Photo insérée");
         }
       }),
-    [commands, create, flash, view, showFile, setPageView, refresh, open, setView, currentRef, editorRef],
+    [commands, create, flash, view, showFile, setPageView, refresh, open, goTo, currentRef, editorRef],
   );
 }
 

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { call } from "./bridge";
+import { shortDay } from "./dates";
+import { addTask } from "./notesSync";
 import { detectDeadlines, detectExamPoints, type Detected, type ExamPoint, type PageText } from "./deadlines";
 
 // Ce que l'analyse des notes propose, et ce que tu en as fait (ajouté ou ignoré), gardé dans « detect.decisions ».
@@ -16,7 +18,7 @@ async function readDecisions(): Promise<Decisions> {
   }
 }
 
-const ddmm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+const ddmm = (iso: string) => shortDay(new Date(`${iso}T12:00:00`));
 const EXAM_KINDS = new Set(["examen", "partiel", "controle", "qcm", "oral"]);
 
 export function useDetections() {
@@ -49,7 +51,7 @@ export function useDetections() {
     const short = item.sentence.length > 70 ? `${item.sentence.slice(0, 70).trimEnd()}…` : item.sentence;
     const about = `${calm(item.pageTitle)}${item.sentence !== item.pageTitle ? ` : ${calm(short)}` : ""}`;
     const text = date ? `${item.label} le ${ddmm(date)} — ${about}` : `${item.label} — ${about}`;
-    await call("addTask", { pageId: null, text });
+    await addTask(text);
     if (date && EXAM_KINDS.has(item.kind)) {
       try {
         const exams = JSON.parse((await call<string | null>("getPref", { key: "home.exams" })) ?? "[]");

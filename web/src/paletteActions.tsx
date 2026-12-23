@@ -67,7 +67,7 @@ export function paletteActions(commands: Commands, ctx: Context): PaletteAction[
     { id: "auto", label: `${getAutoTranscribe() ? "Désactiver" : "Activer"} la transcription auto des images collées`, run: commands.toggleAutoTranscribe },
     { id: "ai", label: "Demander à l'IA sur le bloc", hint: "⌘J", run: commands.aiBlock },
     { id: "chart", label: "Transformer le bloc en graphique", run: commands.aiChart },
-    { id: "sheet", label: "Créer la fiche de révision de la page", run: commands.aiSheet },
+    { id: "revision-sheet", label: "Créer la fiche de révision de la page", run: commands.aiSheet },
     { id: "quiz", label: "Créer un quiz sur la page", run: commands.aiQuiz },
     { id: "cards", label: "Créer des flashcards de la page", run: commands.aiCards },
     { id: "slides", label: "Transformer les diapos de la page en notes", run: commands.aiSlides },

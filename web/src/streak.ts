@@ -63,7 +63,8 @@ function load() {
       publish();
     })
     .catch(() => {
-      days = new Set();
+      // Lecture ratée : on réessaiera. Surtout ne pas repartir de zéro, la série enregistrée serait écrasée.
+      loading = null;
     });
   return loading;
 }
@@ -83,6 +84,11 @@ export async function markActive(): Promise<number | null> {
   publish();
   window.dispatchEvent(new CustomEvent("amphi:streak", { detail: snapshot.current }));
   return snapshot.current;
+}
+
+/** Nouveau jour : la série affichée se recalcule. */
+export function refreshStreak() {
+  if (days) publish();
 }
 
 /** Relit la série depuis les préférences (après une importation ou une restauration). */
