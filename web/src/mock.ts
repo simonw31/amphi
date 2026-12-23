@@ -119,6 +119,8 @@ function fakeSlide(): string {
 }
 
 export async function mockCall(method: string, params: Record<string, any>): Promise<unknown> {
+  // Tests : window.amphiMockSpy voit chaque appel, et peut le faire échouer en levant une erreur (disque plein…).
+  (window as any).amphiMockSpy?.(method, params);
   const db = load();
   const now = Date.now() / 1000;
   switch (method) {
