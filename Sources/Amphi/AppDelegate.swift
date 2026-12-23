@@ -174,6 +174,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 820),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
+        // Swift garde déjà la fenêtre : sans ça, la fermer la libérerait une fois de trop (plantage avant l'enregistrement).
+        window.isReleasedWhenClosed = false
         window.title = "Amphi"
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
