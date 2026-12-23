@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Guard, Safe } from "./Guard";
 import { setLinkPages } from "./pageLinks";
 import { RecorderBar, TranscriptPanel } from "./Recorder";
@@ -21,6 +21,7 @@ import { currentEngine, ENGINE_LABEL, getAutoTranscribe, setAutoTranscribe, setE
 import type { StoredQuiz } from "./Quiz";
 import { ContextMenu, useMenuOpen } from "./ContextMenu";
 import { useOverlayFocus } from "./overlayFocus";
+import { lazyNow } from "./lazyNow";
 import { addTask, flushNotes } from "./notesSync";
 import { datedTask } from "./dates";
 import { applySettings, DEFAULT_SETTINGS, type UiSettings } from "./settingsCore";
@@ -39,22 +40,22 @@ import { useBoot } from "./useBoot";
 import { useDarkMode } from "./useDarkMode";
 
 // Écrans secondaires : chargés seulement quand on les ouvre.
-const QuizPlayer = lazy(() => import("./Quiz").then((m) => ({ default: m.QuizPlayer })));
-const Review = lazy(() => import("./Review").then((m) => ({ default: m.Review })));
-const Tasks = lazy(() => import("./Tasks").then((m) => ({ default: m.Tasks })));
-const Explorer = lazy(() => import("./Explorer").then((m) => ({ default: m.Explorer })));
-const BoardView = lazy(() => import("./BoardView").then((m) => ({ default: m.BoardView })));
-const FileView = lazy(() => import("./FileView").then((m) => ({ default: m.FileView })));
-const Home = lazy(() => import("./Home").then((m) => ({ default: m.Home })));
-const QuickSearch = lazy(() => import("./QuickSearch").then((m) => ({ default: m.QuickSearch })));
-const Settings = lazy(() => import("./Settings").then((m) => ({ default: m.Settings })));
-const ExportDialog = lazy(() => import("./ExportDialog").then((m) => ({ default: m.ExportDialog })));
-const ImportDialog = lazy(() => import("./ImportDialog").then((m) => ({ default: m.ImportDialog })));
-const OneNoteImport = lazy(() => import("./OneNoteImport").then((m) => ({ default: m.OneNoteImport })));
-const PageHistory = lazy(() => import("./Safety").then((m) => ({ default: m.PageHistory })));
-const Trash = lazy(() => import("./Safety").then((m) => ({ default: m.Trash })));
-const Planning = lazy(() => import("./Planning").then((m) => ({ default: m.Planning })));
-const AgentsView = lazy(() => import("./AgentsView").then((m) => ({ default: m.AgentsView })));
+const QuizPlayer = lazyNow(() => import("./Quiz").then((m) => ({ default: m.QuizPlayer })));
+const Review = lazyNow(() => import("./Review").then((m) => ({ default: m.Review })));
+const Tasks = lazyNow(() => import("./Tasks").then((m) => ({ default: m.Tasks })));
+const Explorer = lazyNow(() => import("./Explorer").then((m) => ({ default: m.Explorer })));
+const BoardView = lazyNow(() => import("./BoardView").then((m) => ({ default: m.BoardView })));
+const FileView = lazyNow(() => import("./FileView").then((m) => ({ default: m.FileView })));
+const Home = lazyNow(() => import("./Home").then((m) => ({ default: m.Home })));
+const QuickSearch = lazyNow(() => import("./QuickSearch").then((m) => ({ default: m.QuickSearch })));
+const Settings = lazyNow(() => import("./Settings").then((m) => ({ default: m.Settings })));
+const ExportDialog = lazyNow(() => import("./ExportDialog").then((m) => ({ default: m.ExportDialog })));
+const ImportDialog = lazyNow(() => import("./ImportDialog").then((m) => ({ default: m.ImportDialog })));
+const OneNoteImport = lazyNow(() => import("./OneNoteImport").then((m) => ({ default: m.OneNoteImport })));
+const PageHistory = lazyNow(() => import("./Safety").then((m) => ({ default: m.PageHistory })));
+const Trash = lazyNow(() => import("./Safety").then((m) => ({ default: m.Trash })));
+const Planning = lazyNow(() => import("./Planning").then((m) => ({ default: m.Planning })));
+const AgentsView = lazyNow(() => import("./AgentsView").then((m) => ({ default: m.AgentsView })));
 
 type Toast = { message: string; action?: { label: string; run(): void } };
 
@@ -407,11 +408,11 @@ export function App() {
 
   /** Déplace des pages et des fichiers (glisser-déposer depuis le dossier ou la barre latérale). */
   const moveItems = useCallback(
-    async (ids: string[], parentId: string) => {
+    async (ids: string[], parentId: string | null) => {
       const pageIds = new Set(pagesRef.current.map((p) => p.id));
       for (const id of ids) {
         if (pageIds.has(id)) await move(id, parentId);
-        else await call("moveFile", { id, pageId: parentId });
+        else if (parentId) await call("moveFile", { id, pageId: parentId });
       }
       await refresh();
       await refreshFiles();
@@ -527,6 +528,15 @@ export function App() {
     setPlaying,
     onReview: showReview,
   });
+
+  // Fenêtres ouvertes au clavier en pleine frappe : chargées d'avance, les premières lettres ne se perdent pas.
+  useEffect(() => {
+    if (!ready) return;
+    const timer = window.setTimeout(() => {
+      for (const screen of [QuickSearch, Tasks, Settings, PageHistory]) screen.preload();
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [ready]);
 
   useBoot({ ready, currentId: current?.id ?? null, expanded, sidebar, refresh, open, refreshCounts, setSettings, setExpanded, setSidebar, onHome: showHome, setReady });
 

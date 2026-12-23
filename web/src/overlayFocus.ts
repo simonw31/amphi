@@ -34,6 +34,9 @@ export function useOverlayFocus(open: boolean) {
 
   useEffect(() => {
     if (!open) return;
+    // Certaines fenêtres se chargent à la première ouverture : sans attendre, plus rien ne se tape dans la note derrière.
+    const writing = document.activeElement as HTMLElement | null;
+    if (writing?.matches(NOTE)) writing.blur();
     // La fenêtre n'a pas de champ à elle (réglages, historique) : le clavier quitte quand même la note.
     let tries = 0;
     let timer = window.setTimeout(function enter() {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDownAZ,
   Eye,
@@ -119,7 +119,8 @@ export function Explorer({
     });
   }, [pages, files, folder.id, sort, filter]);
 
-  useEffect(() => {
+  // Avant l'affichage : un clic fait dès l'ouverture du dossier garde sa sélection.
+  useLayoutEffect(() => {
     setSelected(new Set());
     setAnchor(null);
     setFilter("");
