@@ -179,9 +179,8 @@ extension Store {
         update(&blocks)
         guard found, let json = try? JSONSerialization.data(withJSONObject: blocks),
               let string = String(data: json, encoding: .utf8) else { return false }
-        savePage(id: pageId, title: page["title"] as? String ?? "", icon: page["icon"] as? String ?? "",
-                 content: string, plain: page["plain"] as? String ?? "")
-        return true
+        return savePage(id: pageId, title: page["title"] as? String ?? "", icon: page["icon"] as? String ?? "",
+                        content: string, plain: page["plain"] as? String ?? "")
     }
 
     /// Ajoute une case à cocher à la fin d'une page (ou de la page « Tâches », créée au besoin).

@@ -35,8 +35,10 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
                                       view: string("view") ?? "doc")
         case "savePage":
             guard let id = string("id") else { return replyHandler(nil, "id manquant") }
-            store.savePage(id: id, title: string("title") ?? "", icon: string("icon") ?? "",
-                           content: string("content") ?? "", plain: string("plain") ?? "")
+            guard store.savePage(id: id, title: string("title") ?? "", icon: string("icon") ?? "",
+                                 content: string("content") ?? "", plain: string("plain") ?? "") else {
+                return replyHandler(nil, "Enregistrement impossible")
+            }
             if let markdown = string("markdown") {
                 store.exportMarkdown(id: id, title: string("title") ?? "", markdown: markdown)
             }

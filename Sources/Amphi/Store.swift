@@ -29,6 +29,8 @@ final class Store {
         guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK else {
             throw StoreError.sqlite(String(cString: sqlite3_errmsg(db)))
         }
+        // Base occupée par un autre programme (sauvegarde, outil SQLite…) : on patiente au lieu d'échouer aussitôt.
+        sqlite3_busy_timeout(db, 2000)
         try exec("""
             PRAGMA journal_mode = WAL;
             PRAGMA synchronous = FULL;
@@ -166,8 +168,12 @@ final class Store {
         return getPage(id: id) ?? ["id": id]
     }
 
-    func savePage(id: String, title: String, icon: String, content: String, plain: String) {
+    /// Renvoie faux si rien n'a été écrit (disque plein, base bloquée…) : l'interface garde alors la page à enregistrer.
+    @discardableResult
+    func savePage(id: String, title: String, icon: String, content: String, plain: String) -> Bool {
         let now = Date().timeIntervalSince1970
+        // Une transaction : une seule écriture sur le disque pour la page, sa version et l'index.
+        guard run("BEGIN IMMEDIATE") else { return false }
         // Instantané toutes les 10 minutes au plus, pour pouvoir revenir en arrière.
         let lastVersion = query("SELECT MAX(created_at) AS t FROM versions WHERE page_id = ?", [id])
             .first?["t"] as? Double ?? 0
@@ -176,10 +182,13 @@ final class Store {
             run("INSERT INTO versions (page_id, title, content, created_at) VALUES (?, ?, ?, ?)",
                 [id, old["title"] as? String ?? "", oldContent, now])
         }
-        run("""
+        let saved = run("""
             UPDATE pages SET title = ?, icon = ?, content = ?, plain = ?, updated_at = ? WHERE id = ?
-            """, [title, icon, content, plain, now, id])
+            """, [title, icon, content, plain, now, id]) && sqlite3_changes(db) > 0
         reindex(pageId: id)
+        if run("COMMIT") { return saved }
+        run("ROLLBACK")
+        return false
     }
 
     func movePage(id: String, parentId: String?, sort: Double) {
