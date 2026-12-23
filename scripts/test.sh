@@ -18,7 +18,10 @@ RUNNER="$ROOT/build/webtest"
 TESTS="${AMPHI_TEST_FILE:-$ROOT/web/tests/smoke.js}"
 
 mkdir -p "$ROOT/build"
-if [ ! -x "$RUNNER" ] || [ "$ROOT/scripts/webtest.swift" -nt "$RUNNER" ]; then
+# Sans Mac (Linux) : même fichier de tests, lancé par scripts/webtest.mjs (WebKitGTK, ou Chromium avec AMPHI_ENGINE=chromium).
+if ! command -v swiftc >/dev/null 2>&1; then
+  RUNNER="$ROOT/scripts/webtest.mjs"
+elif [ ! -x "$RUNNER" ] || [ "$ROOT/scripts/webtest.swift" -nt "$RUNNER" ]; then
   echo "→ Compilation du lanceur de tests"
   swiftc -O "$ROOT/scripts/webtest.swift" -o "$RUNNER"
 fi
@@ -43,7 +46,7 @@ else
   [ -d "$ROOT/web/node_modules" ] || { echo "web/node_modules manquant : lance d'abord npm install dans web/" >&2; exit 2; }
   # Port libre choisi par le système (5173 est souvent déjà pris par une autre session).
   PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
-  LOG="$(mktemp -t amphi-vite)"
+  LOG="$(mktemp -t amphi-vite.XXXXXX)"
   echo "→ Serveur Vite sur le port $PORT"
   (cd "$ROOT/web" && exec ./node_modules/.bin/vite --port "$PORT" --strictPort --host 127.0.0.1 --clearScreen false) >"$LOG" 2>&1 &
   VITE_PID=$!
@@ -67,7 +70,11 @@ if [ -n "${AMPHI_TEST_ONLY:-}" ]; then
 fi
 
 set +e
-"$RUNNER" "$URL" "$TESTS" "${AMPHI_TEST_TIMEOUT:-300}"
+if [ "${RUNNER##*.}" = "mjs" ]; then
+  node "$RUNNER" "$URL" "$TESTS" "${AMPHI_TEST_TIMEOUT:-300}"
+else
+  "$RUNNER" "$URL" "$TESTS" "${AMPHI_TEST_TIMEOUT:-300}"
+fi
 STATUS=$?
 set -e
 exit $STATUS
