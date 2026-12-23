@@ -975,6 +975,7 @@ scenario("Interface", { url: "/?demo", local: { [MOCK_KEY]: JSON.stringify(inter
     fill(input, "Omega");
     click(await waitForSelector(".overlay button", { text: "Renommer" }));
     await waitFor(() => $(".page-title").value === "Omega", { message: "titre dans l'éditeur" });
+    await waitFor(() => saved("a").title === "Omega", { message: "titre enregistré sans rien taper" });
     await caretAtEnd();
     await typeText("?");
     await waitFor(() => saved("a").content.includes("AJOUT!?"), { message: "frappe enregistrée" });
