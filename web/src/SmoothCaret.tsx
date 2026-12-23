@@ -82,8 +82,22 @@ export function SmoothCaret() {
     let rest = 0;
     let shown = false;
     let keyboardUntil = 0;
+    // `input` compte aussi : dictée, clavier emoji et accents en appui long n'envoient pas toujours de touche.
     const onKey = () => {
       keyboardUntil = performance.now() + 160;
+    };
+
+    // La page peut bouger sans que la sélection change (image chargée, bloc inséré plus haut, barre latérale animée,
+    // retrait d'une puce, police, feuilles) : on suit la taille de la ligne, de la page et de la zone qui défile.
+    // Le rappel arrive après la mise en page et avant le dessin : le trait ne prend pas une image de retard.
+    let watched: Element[] = [];
+    const layout = new ResizeObserver(() => !scrolling && place(true));
+    const watch = (elements: (Element | null)[]) => {
+      const next = elements.filter((el): el is Element => Boolean(el));
+      if (next.length === watched.length && next.every((el, i) => el === watched[i])) return;
+      layout.disconnect();
+      watched = next;
+      next.forEach((el) => layout.observe(el));
     };
 
     const hide = () => {
@@ -97,12 +111,15 @@ export function SmoothCaret() {
       return el?.closest(".bn-inline-content, td, th, pre, code") ?? el;
     };
 
-    const place = () => {
+    /** `moved` : la page a bougé sous le curseur (ni frappe ni clic) ; le trait la suit sans glisser. */
+    const place = (moved = false) => {
       pending = false;
       const sel = document.getSelection();
       const active = document.activeElement as HTMLElement | null;
       const editor = active?.closest?.(".bn-editor");
       if (!sel || !sel.rangeCount || !sel.isCollapsed || !editor || !editor.contains(sel.anchorNode) || !document.hasFocus()) return hide();
+      // Champ de saisie dans un bloc (données d'un graphique, code d'un schéma) : il garde son curseur natif.
+      if (active!.matches("input, textarea, select")) return hide();
 
       const box = lineBox(sel.anchorNode);
       if (!box) return hide();
@@ -120,15 +137,20 @@ export function SmoothCaret() {
       const { x, mid } = measured;
 
       // Hors de la zone visible (sous la barre du haut, par exemple) : rien à montrer.
-      const view = editor.closest(".scroll, .side-pane, .split-pane")?.getBoundingClientRect() ?? document.body.getBoundingClientRect();
+      const scroller = editor.closest(".scroll, .side-scroll, .split-pane");
+      watch([box, box.closest(".bn-block-content"), editor.closest(".page"), scroller]);
+      const view = (scroller ?? document.body).getBoundingClientRect();
       if (mid < view.top + 4 || mid > view.bottom - 4) return hide();
 
       const first = !shown;
+      const transform = `translate3d(${Math.round(x * 2) / 2 - 1}px, ${Math.round(mid - height / 2)}px, 0)`;
+      // Rien n'a bougé pour le trait : son battement continue.
+      if (moved && !first && transform === caret.style.transform && caret.style.height === `${height}px`) return;
       shown = true;
       caret.style.height = `${height}px`;
       // Au clavier, le trait suit la frappe sans délai ; il ne glisse qu'au clic de souris.
-      caret.classList.toggle("instant", first || performance.now() < keyboardUntil);
-      caret.style.transform = `translate3d(${Math.round(x * 2) / 2 - 1}px, ${Math.round(mid - height / 2)}px, 0)`;
+      caret.classList.toggle("instant", first || moved || performance.now() < keyboardUntil);
+      caret.style.transform = transform;
       caret.classList.add("on");
       // Pendant la frappe le trait reste plein ; il se met à clignoter après une courte pause.
       caret.classList.remove("rest");
@@ -140,7 +162,7 @@ export function SmoothCaret() {
     const schedule = () => {
       if (pending || scrolling) return;
       pending = true;
-      queueMicrotask(place);
+      queueMicrotask(() => place());
     };
 
     // Pendant un défilement, WebKit fait glisser la page avant que le JavaScript ne suive : tout ce qui est placé
@@ -152,6 +174,8 @@ export function SmoothCaret() {
       const target = event.target;
       const area = target instanceof Element ? target : document.documentElement;
       if (!area.querySelector?.(".bn-editor")) return;
+      // La page suit la frappe (Entrée ou retour à la ligne en bas de l'écran) : le trait reste visible et la suit.
+      if (!scrolling && performance.now() < keyboardUntil) return place(true);
       if (!scrolling) {
         scrolling = true;
         document.documentElement.classList.add("is-scrolling");
@@ -166,6 +190,7 @@ export function SmoothCaret() {
     };
 
     document.addEventListener("keydown", onKey, true);
+    document.addEventListener("input", onKey, true);
     document.addEventListener("selectionchange", schedule);
     document.addEventListener("input", schedule, true);
     document.addEventListener("scroll", onScroll, { capture: true, passive: true });
@@ -176,10 +201,12 @@ export function SmoothCaret() {
     window.addEventListener("blur", hide);
     window.addEventListener("focus", schedule);
     return () => {
+      layout.disconnect();
       window.clearTimeout(rest);
       window.clearTimeout(settle);
       document.documentElement.classList.remove("smooth-caret", "caret-native", "is-scrolling");
       document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("input", onKey, true);
       document.removeEventListener("selectionchange", schedule);
       document.removeEventListener("input", schedule, true);
       document.removeEventListener("scroll", onScroll, { capture: true });
