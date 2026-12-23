@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreAudio
 import Speech
 
 /// Enregistre le cours au micro du Mac : fichier audio AAC + transcription en direct, sur le Mac (SpeechAnalyzer, macOS 26).
@@ -14,12 +15,15 @@ final class LectureRecorder {
 
     var state: State = .idle
     private(set) var recordingId: String?
-    private let engine = AVAudioEngine()
+    /// Refait à chaque écoute : un moteur garde le format du micro qu'il a connu à sa création.
+    private var engine = AVAudioEngine()
     /// Le micro est branché (une seule écoute permise à la fois).
     private var tapped = false
     private var file: AVAudioFile?
     private var fileFormat: AVAudioFormat?
     private var toFile: AVAudioConverter?
+    /// Format des derniers morceaux reçus du micro : il change avec le micro.
+    private var micFormat: AVAudioFormat?
     private var toAnalyzer: AVAudioConverter?
     private var analyzerFormat: AVAudioFormat?
     private var analyzer: SpeechAnalyzer?
@@ -31,6 +35,24 @@ final class LectureRecorder {
     private(set) var framesToAnalyzer: AVAudioFramePosition = 0
     private var lastLevelSent = Date.distantPast
     private let audioQueue = DispatchQueue(label: "amphi.recorder")
+
+    // Surveillance du micro (sur le fil principal, sauf lastAudio).
+    private var engineObserver: NSObjectProtocol?
+    private var watchingDefault = false
+    private var watchdog: Timer?
+    /// Micro par défaut du Mac au moment du dernier branchement, et dernier micro connu de l'interface.
+    private var micInUse: AudioDeviceID = 0
+    private var shownMic: AudioDeviceID = 0
+    private var openedAt = Date.distantPast
+    /// Dernier son reçu (lu et écrit sur audioQueue seulement).
+    private var lastAudio = Date.distantPast
+    /// Un nouveau branchement est déjà prévu.
+    private var reopening = false
+    /// Essais rapprochés : on espace, un casque Bluetooth met une à deux secondes à se stabiliser.
+    private var tries = 0
+    /// Plus aucun son depuis quelques secondes : l'interface l'affiche.
+    private var lost = false
+    private var stopping = false
 
     var seconds: Double {
         guard let format = fileFormat else { return 0 }
@@ -59,23 +81,22 @@ final class LectureRecorder {
             try await analyzer.start(inputSequence: stream)
 
             // Micro → mono 32 bits (pour le fichier AAC) → format du moteur de transcription.
-            let inputNode = engine.inputNode
-            let micFormat = inputNode.outputFormat(forBus: 0)
+            try await MainActor.run { try self.newEngine() }
+            let micFormat = engine.inputNode.outputFormat(forBus: 0)
             try prepare(id: id, url: url, micFormat: micFormat, analyzer: analyzer, analyzerFormat: analyzerFormat, continuation: continuation, transcriber: transcriber)
 
-            inputNode.installTap(onBus: 0, bufferSize: 4096, format: micFormat) { [weak self] buffer, _ in
-                self?.audioQueue.async { self?.process(buffer) }
+            try await MainActor.run {
+                try self.startEngine()
+                self.stopping = false
+                self.state = .recording
+                self.shownMic = self.micInUse
+                self.startWatching()
+                self.emitState()
             }
-            tapped = true
-            engine.prepare()
-            try engine.start()
-            state = .recording
-            emitState()
             Log.info("Enregistrement du cours démarré")
         } catch {
             // Micro branché mais moteur refusé : sans le débrancher, le prochain essai ferait planter l'app.
-            if tapped { engine.inputNode.removeTap(onBus: 0) }
-            tapped = false
+            await MainActor.run { self.closeMic() }
             state = .idle
             cleanUp()
             emitState()
@@ -100,6 +121,7 @@ final class LectureRecorder {
             self.file = file
             self.fileFormat = mono
             self.toFile = AVAudioConverter(from: micFormat, to: mono)
+            self.micFormat = micFormat
             if let analyzerFormat { self.toAnalyzer = AVAudioConverter(from: mono, to: analyzerFormat) }
             self.analyzerFormat = analyzerFormat
             self.analyzer = analyzer
@@ -111,24 +133,29 @@ final class LectureRecorder {
 
     func pause() {
         guard state == .recording else { return }
-        engine.pause()
         state = .paused
+        stopWatching()
+        closeMic()
         emitState()
     }
 
-    func resume() throws {
-        guard state == .paused else { return }
-        try engine.start()
+    /// Le micro a pu changer pendant la pause : on se rebranche toujours. S'il manque, la surveillance réessaie.
+    func resume() {
+        guard state == .paused, !stopping else { return }
         state = .recording
+        startWatching()
         emitState()
+        openMic()
     }
 
     /// Arrête, termine la transcription et rend les phrases et la durée.
     func stop() async -> (segments: [[String: Any]], duration: Double) {
         guard state == .recording || state == .paused else { return ([], 0) }
-        engine.inputNode.removeTap(onBus: 0)
-        tapped = false
-        engine.stop()
+        await MainActor.run {
+            self.stopping = true
+            self.stopWatching()
+            self.closeMic()
+        }
         // Laisse passer les derniers morceaux d'audio avant de clore l'entrée.
         await withCheckedContinuation { done in audioQueue.async { done.resume() } }
         input?.finish()
@@ -146,6 +173,7 @@ final class LectureRecorder {
     private func cleanUp() {
         file = nil
         toFile = nil
+        micFormat = nil
         toAnalyzer = nil
         analyzer = nil
         input = nil
@@ -153,10 +181,151 @@ final class LectureRecorder {
         recordingId = nil
     }
 
+    // MARK: - Micro
+    // Tout ceci s'exécute sur le fil principal.
+
+    /// Moteur neuf, branché sur le micro par défaut du Mac.
+    private func newEngine() throws {
+        closeMic()
+        engine = AVAudioEngine()
+        micInUse = Self.defaultMic()
+        let format = engine.inputNode.outputFormat(forBus: 0)
+        // Sans micro, brancher l'écoute ferait planter l'app.
+        guard micInUse != 0, format.sampleRate > 0, format.channelCount > 0 else { throw RecorderError("Aucun micro disponible.") }
+    }
+
+    private func startEngine() throws {
+        let current = engine
+        // Le moteur s'arrête tout seul quand son micro change de format (AirPods, écran, station d'accueil…).
+        engineObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: current, queue: .main) { [weak self] _ in
+            Log.info("Enregistrement : le micro a changé de format")
+            self?.reopenMic()
+        }
+        // Sans format imposé : celui du micro à cet instant, il a pu changer depuis la création du moteur.
+        current.inputNode.installTap(onBus: 0, bufferSize: 4096, format: nil) { [weak self] buffer, _ in
+            self?.audioQueue.async { self?.process(buffer) }
+        }
+        tapped = true
+        openedAt = Date()
+        current.prepare()
+        try current.start()
+    }
+
+    private func closeMic() {
+        if let engineObserver { NotificationCenter.default.removeObserver(engineObserver) }
+        engineObserver = nil
+        if tapped { engine.inputNode.removeTap(onBus: 0) }
+        tapped = false
+        engine.stop()
+    }
+
+    private func openMic() {
+        do {
+            try newEngine()
+            try startEngine()
+        } catch {
+            Log.info("Enregistrement : micro indisponible (\(error.localizedDescription))")
+            closeMic()
+            reopenMic()
+        }
+    }
+
+    /// Prévoit un nouveau branchement ; plusieurs signaux rapprochés n'en font qu'un.
+    private func reopenMic() {
+        guard state == .recording, !stopping, !reopening else { return }
+        reopening = true
+        let delay = [0.3, 0.6, 1.2, 2.4][min(tries, 3)]
+        tries += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            self.reopening = false
+            guard self.state == .recording, !self.stopping else { return }
+            self.openMic()
+        }
+    }
+
+    private func startWatching() {
+        tries = 0
+        audioQueue.async { self.lastAudio = Date() }
+        watchDefaultMic()
+        watchdog?.invalidate()
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            // Demandé sur audioQueue : le son déjà reçu mais pas encore traité est compté.
+            self?.audioQueue.async {
+                guard let self else { return }
+                let silence = Date().timeIntervalSince(self.lastAudio)
+                DispatchQueue.main.async { self.checkMic(silence: silence) }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        watchdog = timer
+    }
+
+    private func stopWatching() {
+        watchdog?.invalidate()
+        watchdog = nil
+        lost = false
+    }
+
+    /// Chaque seconde : le son arrive-t-il toujours ? Couvre aussi les coupures sans signal (réveil du Mac, casque éteint).
+    private func checkMic(silence: Double) {
+        guard state == .recording, !stopping else { return }
+        let opened = Date().timeIntervalSince(openedAt)
+        if silence < 3 {
+            if opened > 5 { tries = 0 }
+            // Seulement si du son est arrivé depuis le dernier branchement.
+            if silence < opened, lost || micInUse != shownMic {
+                lost = false
+                shownMic = micInUse
+                let name = AVCaptureDevice.default(for: .audio)?.localizedName ?? ""
+                Log.info("Enregistrement : le son arrive de nouveau (\(name))")
+                emit(["lost": false, "mic": name])
+            }
+            return
+        }
+        if !lost {
+            lost = true
+            Log.info("Enregistrement : plus aucun son du micro")
+            emit(["lost": true, "level": 0])
+        }
+        // Un micro Bluetooth peut mettre quelques secondes à répondre : on lui en laisse le temps.
+        if opened > 4 { reopenMic() }
+    }
+
+    /// Le micro par défaut du Mac a changé (casque branché, retiré, ou choisi dans les réglages).
+    private func watchDefaultMic() {
+        guard !watchingDefault else { return }
+        watchingDefault = true
+        var address = Self.defaultMicAddress
+        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, DispatchQueue.main) { [weak self] _, _ in
+            guard let self, Self.defaultMic() != self.micInUse else { return }
+            Log.info("Enregistrement : le Mac a changé de micro")
+            self.reopenMic()
+        }
+    }
+
+    private static var defaultMicAddress: AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    }
+
+    private static func defaultMic() -> AudioDeviceID {
+        var id = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        var address = defaultMicAddress
+        let status = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &id)
+        return status == noErr ? id : 0
+    }
+
     // MARK: - Audio
 
     func process(_ buffer: AVAudioPCMBuffer) {
-        guard let toFile, let mono = fileFormat else { return }
+        guard let mono = fileFormat else { return }
+        // Autre micro, autre format : le fichier garde le sien, on convertit depuis le nouveau.
+        if buffer.format != micFormat {
+            micFormat = buffer.format
+            toFile = AVAudioConverter(from: buffer.format, to: mono)
+        }
+        guard let toFile else { return }
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * mono.sampleRate / buffer.format.sampleRate) + 32
         guard let converted = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: capacity) else { return }
         var fed = false
@@ -168,6 +337,7 @@ final class LectureRecorder {
             return buffer
         }
         guard error == nil, converted.frameLength > 0 else { return }
+        lastAudio = Date()
         try? file?.write(from: converted)
         framesRecorded += AVAudioFramePosition(converted.frameLength)
 
@@ -256,7 +426,7 @@ final class LectureRecorder {
     // MARK: - Événements
 
     private func emitState() {
-        emit(["state": state.rawValue, "id": (recordingId as Any?) ?? NSNull(), "time": seconds])
+        emit(["state": state.rawValue, "id": (recordingId as Any?) ?? NSNull(), "time": seconds, "lost": lost])
     }
 
     private func emit(_ payload: [String: Any]) {

@@ -2587,6 +2587,24 @@ scenario("IA et données", { url: "/?demo" }, () => {
     { timeout: 25000 },
   );
 
+  check("enregistrement : un micro perdu est annoncé, puis le micro qui prend le relais", async () => {
+    await newPage("IA micro", [P("b1", "notes")]);
+    await cmd("record");
+    await waitForSelector(".rec-btn.stop:not([disabled])");
+    const caption = () => $(".rec-caption").textContent;
+    native({ type: "recorder", lost: true, level: 0 });
+    await sleep(300);
+    assert($(".rec-bar.lost"), "barre non signalée");
+    assertIncludes(caption(), "ne répond plus");
+    native({ type: "recorder", lost: false, mic: "AirPods de Léa" });
+    await sleep(300);
+    assert(!$(".rec-bar.lost"), "alerte restée");
+    assertEqual(caption(), "Micro : AirPods de Léa");
+    await waitFor(() => !caption().startsWith("Micro :"), { timeout: 6000, message: "nom du micro effacé" });
+    click($(".rec-btn.stop"));
+    await waitFor(() => !$(".rec-bar"), { message: "barre refermée" });
+  });
+
   check("enregistrement : la liste est relue une fois la fin écrite", async () => {
     await newPage("IA G6", [P("b1", "notes")]);
     await cmd("record");

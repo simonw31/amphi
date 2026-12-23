@@ -365,7 +365,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             if #available(macOS 26.0, *) { (app.recorder as? LectureRecorder)?.pause() }
             result = true
         case "recResume":
-            if #available(macOS 26.0, *) { try? (app.recorder as? LectureRecorder)?.resume() }
+            if #available(macOS 26.0, *) { (app.recorder as? LectureRecorder)?.resume() }
             result = true
         case "recStop":
             app.stopRecording { info in replyHandler(Self.json(info ?? NSNull()), nil) }

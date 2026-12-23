@@ -16,11 +16,15 @@ export type RecorderState = {
   partial: string;
   segments: Segment[];
   message: string;
+  /** Plus aucun son du micro (casque débranché…) : l'app Mac essaie de le reprendre. */
+  lost: boolean;
+  /** Nom du micro qui vient de prendre le relais, affiché quelques secondes. */
+  mic: string;
 };
 
 export type Playback = { id: string | null; playing: boolean; time: number; duration: number };
 
-let rec: RecorderState = { state: "idle", id: null, pageId: null, time: 0, level: 0, partial: "", segments: [], message: "" };
+let rec: RecorderState = { state: "idle", id: null, pageId: null, time: 0, level: 0, partial: "", segments: [], message: "", lost: false, mic: "" };
 let playback: Playback = { id: null, playing: false, time: 0, duration: 0 };
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
@@ -33,11 +37,21 @@ export const useRecorder = () => useSyncExternalStore(subscribe, () => rec);
 export const usePlayback = () => useSyncExternalStore(subscribe, () => playback);
 export const recorderState = () => rec;
 
+let micTimer = 0;
 onNative((event: any) => {
   if (event.type === "recorder") {
     const next = { ...rec };
     if (event.state) next.state = event.state;
-    if (event.state === "idle") Object.assign(next, { level: 0, partial: "", message: "" });
+    if (event.state === "idle") Object.assign(next, { level: 0, partial: "", message: "", lost: false, mic: "" });
+    if (typeof event.lost === "boolean") next.lost = event.lost;
+    if (typeof event.mic === "string") {
+      next.mic = event.mic;
+      window.clearTimeout(micTimer);
+      micTimer = window.setTimeout(() => {
+        rec = { ...rec, mic: "" };
+        emit();
+      }, 4000);
+    }
     if (typeof event.time === "number") next.time = event.time;
     if (typeof event.level === "number") next.level = event.level;
     if (typeof event.partial === "string") next.partial = event.partial;
@@ -55,7 +69,7 @@ onNative((event: any) => {
 // Commandes
 
 export async function startRecording(pageId: string | null, title: string) {
-  rec = { state: "preparing", id: null, pageId, time: 0, level: 0, partial: "", segments: [], message: "" };
+  rec = { state: "preparing", id: null, pageId, time: 0, level: 0, partial: "", segments: [], message: "", lost: false, mic: "" };
   marks = {};
   emit();
   try {

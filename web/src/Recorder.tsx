@@ -69,12 +69,13 @@ export function RecorderBar({ onStop, onOpen, hidden }: { onStop(): void; onOpen
   const r = useRecorder();
   if (r.state === "idle" || hidden) return null;
   const last = r.segments[r.segments.length - 1]?.text ?? "";
-  const caption = r.state === "preparing" ? r.message || "Préparation du micro…" : tail(r.partial || last) || "J'écoute…";
+  const notice = r.lost ? "Le micro ne répond plus, je le reprends dès que possible…" : r.mic ? `Micro : ${r.mic}` : "";
+  const caption = r.state === "preparing" ? r.message || "Préparation du micro…" : notice || tail(r.partial || last) || "J'écoute…";
   return (
-    <div className={`rec-bar ${r.state}`} role="status" aria-label="Enregistrement du cours">
+    <div className={`rec-bar ${r.state}${r.lost ? " lost" : ""}`} role="status" aria-label="Enregistrement du cours">
       <RecMeter />
       <button className="rec-caption" onClick={() => r.id && onOpen(r.id)} title="Voir la transcription">
-        <span key={r.partial ? "live" : last} className={r.partial ? "rec-partial" : "rec-final"}>
+        <span key={notice || (r.partial ? "live" : last)} className={!notice && r.partial ? "rec-partial" : "rec-final"}>
           {caption}
         </span>
       </button>
@@ -144,11 +145,16 @@ export function TranscriptPanel(props: {
       </header>
 
       {recordingLive && (
-        <div className="tr-live">
+        <div className={`tr-live${r.lost ? " lost" : ""}`}>
           <RecMeter />
           <span className="ax-gap" style={{ flex: 1 }} />
           <RecButtons onStop={props.onStop} />
         </div>
+      )}
+      {recordingLive && r.lost && (
+        <p className="tr-lost" role="alert">
+          Le micro ne répond plus : ce qui se dit maintenant n'est pas enregistré. Amphi le reprend dès qu'il revient.
+        </p>
       )}
 
       {!recordingLive && (

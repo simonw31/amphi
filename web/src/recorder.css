@@ -43,6 +43,29 @@
   animation: none;
 }
 
+/* Les messages passent au-dessus de la barre : dessous, ils cachaient la transcription et l'alerte du micro. */
+.rec-bar ~ .toast {
+  bottom: 78px;
+}
+
+.rec-bar.lost .rec-dot,
+.tr-live.lost .rec-dot {
+  background: var(--text-faint);
+  animation: none;
+}
+
+.rec-bar.lost .rec-caption {
+  color: var(--danger);
+}
+
+.tr-lost {
+  margin: 0;
+  padding: 8px 16px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--danger);
+}
+
 @keyframes rec-pulse {
   0% {
     box-shadow: 0 0 0 0 color-mix(in srgb, var(--danger) 45%, transparent);
