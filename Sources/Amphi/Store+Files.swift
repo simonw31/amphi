@@ -52,8 +52,8 @@ extension Store {
     }
 
     func deleteFile(id: String) {
+        // Son texte reste dans l'index (la recherche écarte les fichiers supprimés) : restauré, il redevient cherchable.
         run("UPDATE files SET deleted_at = ? WHERE id = ?", [Date().timeIntervalSince1970, id])
-        run("DELETE FROM file_search WHERE file_id = ?", [id])
     }
 
     /// Remet un fichier supprimé à sa place (glisser vers la corbeille puis « Annuler »).
