@@ -36,6 +36,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var quickSearchHotKey: HotKey?
     private let exporter = Exporter()
     let google = GoogleDrive()
+    /// Fichiers créés par l'interface (export du tableau blanc) en cours d'écriture : copie temporaire et nom proposé.
+    private var downloads: [WKDownload: (file: URL, name: String)] = [:]
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Correcteur de macOS (comme Pages) actif par défaut : orthographe, grammaire, correction automatique.
@@ -966,6 +968,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             NSWorkspace.shared.open(url)
             return decisionHandler(.cancel)
         }
+        // Lien « télécharger » (export du tableau blanc) : le fichier s'enregistre, il ne s'ouvre pas dans la fenêtre.
+        if action.shouldPerformDownload || (action.targetFrame?.isMainFrame == true && action.request.url?.scheme == "blob") {
+            return decisionHandler(.download)
+        }
         // Fichier ou lien déposé hors d'une zone prévue : WebKit le chargerait à la place de toute l'interface.
         if action.targetFrame?.isMainFrame == true, let url = action.request.url,
            url.scheme != SchemeHandler.scheme || url.host != "app",
@@ -1028,6 +1034,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         panel.beginSheetModal(for: window) { response in
             completionHandler(response == .OK ? panel.urls : nil)
         }
+    }
+}
+
+/// Fichiers créés par l'interface : écrits d'abord dans un fichier temporaire, puis rangés là où l'utilisateur le choisit.
+/// (L'interface libère le contenu après 30 s : attendre la réponse du panneau pour l'écrire serait risqué.)
+extension AppDelegate: WKDownloadDelegate {
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        downloads[download] = (FileManager.default.temporaryDirectory.appendingPathComponent("amphi-\(UUID().uuidString)"), "Export")
+        download.delegate = self
+    }
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
+                  completionHandler: @escaping (URL?) -> Void) {
+        downloads[download]?.name = suggestedFilename.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        completionHandler(downloads[download]?.file)
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        guard let item = downloads.removeValue(forKey: download) else { return }
+        // Annulé ou enregistré : la copie temporaire ne sert plus.
+        saveFileAs(path: item.file.path, name: item.name) { _ in try? FileManager.default.removeItem(at: item.file) }
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        Log.info("Export impossible : \(error)")
+        guard let item = downloads.removeValue(forKey: download) else { return }
+        try? FileManager.default.removeItem(at: item.file)
+        let alert = NSAlert()
+        alert.messageText = "« \(item.name) » n'a pas pu être enregistré"
+        alert.informativeText = error.localizedDescription
+        alert.runModal()
     }
 }
 
