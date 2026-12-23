@@ -904,4 +904,267 @@ scenario("Modules", { url: "/?demo" }, () => {
   noNewErrors();
 });
 
+// Édition des blocs : clavier, menus « / » et « @ », collage, souris. Une page préparée par test.
+const blocsPages = (() => {
+  const text = (value) => (value ? [{ type: "text", text: value, styles: {} }] : []);
+  const block = (type, value = "", props = {}, children = []) => ({ type, props, content: text(value), children });
+  const line = (value = "") => block("paragraph", value);
+  const table = { type: "table", content: { type: "tableContent", rows: [{ cells: [text("a"), text("b")] }, { cells: [text("c"), text("d")] }] } };
+  const image = { type: "image", props: { url: "data:image/svg+xml;base64," + btoa('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="red"/></svg>') } };
+  const pages = {
+    "Code inconnu": [block("codeBlock", "x = 1", { language: "matlab" }), line("fin")],
+    Séparateur: [line("avant"), line(), line("fin")],
+    "Menu tableau": [table, line("fin")],
+    "Menu enfants": [line("avant"), block("paragraph", "", {}, [line("enfant")]), line("fin")],
+    "Menu numéros": [block("numberedListItem", "un"), block("numberedListItem", "deux "), block("numberedListItem", "trois")],
+    "Milieu de mot": [line("vide"), line()],
+    Accents: [line()],
+    Phrase: [line()],
+    Tabulation: [block("codeBlock", "a = 1\nb = 2", { language: "python" }), line("fin")],
+    "Hors page": [line("premier")],
+    "Tout image": [image, line("un"), image],
+    "Tout mêlé": [block("callout", "note"), { type: "chart" }, table, block("codeBlock", "x", { language: "r" }), line("fin")],
+    "Collé phrase": [line("avant"), line("fin")],
+    "Collé case": [table, line("fin")],
+    "Collé encadré": [block("callout"), line("fin")],
+    "Collé image": [line("avant")],
+    "Collé Word": [line()],
+    "Clic droit": [line("un"), { type: "chart" }, line("deux")],
+    Poignée: [line("un"), line("deux"), line("trois")],
+    Légende: [line("un"), image, line("deux")],
+    "Bas de page": [...Array.from({ length: 60 }, (_, i) => line(`ligne ${i}`)), line()],
+  };
+  const now = Date.now() / 1000;
+  return {
+    state: JSON.stringify({ currentId: "b0", expanded: [], sidebar: true }),
+    files: [],
+    pages: Object.entries(pages).map(([title, blocks], i) => ({
+      id: `b${i}`,
+      parentId: null,
+      title,
+      icon: "",
+      content: JSON.stringify(blocks.map((b, k) => ({ id: `b${i}-${k}`, ...b }))),
+      plain: "",
+      sort: i,
+      updatedAt: now,
+    })),
+  };
+})();
+
+scenario("Blocs", { url: "/?demo", local: { [MOCK_KEY]: JSON.stringify(blocsPages) } }, () => {
+  const mod = /Mac/.test(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
+  const tiptap = () => editorDom().editor;
+  /** La page en texte : un bloc par élément, les enfants entre accolades. */
+  const shape = (node = tiptap().getJSON().content[0]) =>
+    (node.content ?? [])
+      .map((container) => {
+        const [content, group] = container.content;
+        const read = (n) => (n.type === "text" ? n.text : n.type === "tableRow" ? `${(n.content ?? []).map(read).join("|")}/` : (n.content ?? []).map(read).join(""));
+        const name = { paragraph: "", codeBlock: "code:", bulletListItem: "-", numberedListItem: "1." }[content.type] ?? `${content.type}:`;
+        return `${name}${read(content)}${group ? `{${shape(group)}}` : ""}`;
+      })
+      .join(" ; ");
+  const looks = (expected, message = "") => waitFor(() => shape() === expected, { timeout: 2000, message: () => `${message} attendu « ${expected} », obtenu « ${shape()} »` });
+  /** Ouvre une page, curseur à la fin du bloc qui contient exactement ce texte. */
+  const open = async (title, at) => {
+    await booted();
+    await openSidebarPage(title);
+    await waitFor(() => editorDom()?.editor, { message: "éditeur prêt" });
+    if (at !== undefined) await caret(at);
+  };
+  const caret = async (at, to) => {
+    let pos = null;
+    tiptap().state.doc.descendants((node, before) => {
+      if (pos === null && node.isTextblock && node.textContent === at) pos = before + 1 + node.content.size;
+    });
+    assert(pos !== null, `bloc « ${at} » introuvable`);
+    tiptap().commands.focus();
+    tiptap().commands.setTextSelection(to === undefined ? pos : { from: pos - at.length + to[0], to: pos - at.length + to[1] });
+    await sleep(80);
+  };
+  const press = async (name, mods) => {
+    key(name, mods);
+    await sleep(80);
+  };
+  const menuItems = () => $$(".bn-suggestion-menu-item").filter((el) => el.id.startsWith("bn-suggestion-menu-item-"));
+  const pick = async (query) => {
+    await typeText(`/${query}`);
+    await waitFor(() => menuItems().length, { message: `menu « /${query} »` });
+    await press("Enter");
+  };
+  const inPage = () => editorDom().contains(document.activeElement);
+  const paste = async (html, images = 0) => {
+    assert(window.amphiPaste({ html, images, source: "html" }), "collage pris en charge par l'éditeur");
+    await sleep(150);
+  };
+
+  test("code dans un langage inconnu : la page s'ouvre et se modifie", async () => {
+    await open("Code inconnu", "x = 1");
+    await typeText("0");
+    await looks("code:x = 10 ; fin");
+    await caret("fin");
+    await press("Enter");
+    await typeText("``` y");
+    await looks("code:x = 10 ; fin ; code:y", "« ``` » sans langage :");
+  });
+
+  test("« --- » : on écrit sous le séparateur, et ⌘Z marche", async () => {
+    await open("Séparateur", "");
+    await typeText("---");
+    await looks("avant ; divider: ;  ; fin");
+    await typeText("suite");
+    await looks("avant ; divider: ; suite ; fin");
+    for (let i = 0; i < 4 && shape() !== "avant ;  ; fin"; i++) await press("z", mod);
+    await looks("avant ;  ; fin", "annulé :");
+  });
+
+  test("menu « / » : un tableau, des blocs rangés et une numérotation restent entiers", async () => {
+    await open("Menu tableau", "a");
+    await typeText(" ");
+    await pick("saut");
+    await typeText("suite");
+    await looks("table:a |b/c|d/ ; pageBreak: ; suite ; fin");
+    await open("Menu enfants", "");
+    await pick("graph");
+    await typeText("suite");
+    await looks("avant ; chart:{enfant} ; suite ; fin");
+    await open("Menu numéros", "deux ");
+    await pick("graph");
+    const last = $$(".scroll .bn-editor [data-content-type='numberedListItem']").pop();
+    assertEqual(last.getAttribute("data-index"), "3", "numéro de « trois »");
+  });
+
+  test("« / » et « @ » au milieu d'un mot n'ouvrent pas de menu", async () => {
+    await open("Milieu de mot", "");
+    for (const value of ["le 12/05", "et/ou", "https://exemple.fr/cours", "prof@ecole.fr"]) {
+      await typeText(value);
+      assertEqual($$(".bn-suggestion-menu").length, 0, `menu après « ${value} »`);
+      await press("Enter");
+    }
+    await looks("vide ; le 12/05 ; et/ou ; https://exemple.fr/cours ; prof@ecole.fr ; ");
+  });
+
+  test("menus : accents, aucun résultat, phrase après « @ »", async () => {
+    await open("Accents", "");
+    await typeText("/équation");
+    await waitFor(() => menuItems().length, { message: "« /équation » trouve la formule" });
+    await press("Escape");
+    assert(inPage(), "Échap garde le curseur dans la page");
+    await press("Enter");
+    await typeText("/zzzz");
+    await sleep(100);
+    await press("Enter");
+    await typeText("suite");
+    await looks("/équation ; /zzzz ; suite");
+    await open("Phrase", "");
+    await typeText("@demain on voit le chapitre trois ensemble");
+    await sleep(100);
+    await press("Enter");
+    await typeText("suite");
+    await looks("@demain on voit le chapitre trois ensemble ; suite");
+  });
+
+  test("menu « / » en bas de l'écran : ouvert au-dessus, pas tassé", async () => {
+    await open("Bas de page", "ligne 59");
+    await press("Enter");
+    await typeText("/");
+    const menu = await waitForSelector(".bn-suggestion-menu");
+    await waitFor(() => menuItems().length, { message: "entrées du menu" });
+    await waitFor(() => menu.getBoundingClientRect().height > 250, { message: () => `hauteur du menu : ${menu.getBoundingClientRect().height}` });
+    await press("Escape");
+  });
+
+  test("⇥ : décale le code sélectionné, et ne sort jamais de la page", async () => {
+    await open("Tabulation", "fin");
+    await caret("a = 1\nb = 2", [0, 11]);
+    await press("Tab");
+    await looks("code:  a = 1\n  b = 2 ; fin");
+    await press("Tab", { shiftKey: true });
+    await looks("code:a = 1\nb = 2 ; fin");
+    await open("Hors page", "premier");
+    assert(key("Tab").defaultPrevented, "⇥ gardé par l'éditeur");
+    assert(key("Tab", { shiftKey: true }).defaultPrevented, "⇧⇥ gardé par l'éditeur");
+  });
+
+  test("⌘A prend toute la page, images et graphiques compris", async () => {
+    for (const title of ["Tout image", "Tout mêlé"]) {
+      await open(title, title === "Tout image" ? "un" : "fin");
+      const before = shape();
+      await press("a", mod);
+      await press("Backspace");
+      assert(!/image|chart|table|code/.test(shape()), `${title} : reste « ${shape()} »`);
+      await press("z", mod);
+      await looks(before, "annulé :");
+    }
+  });
+
+  test("collage enrichi : dans la phrase, la case ou l'encadré, à la place de la sélection", async () => {
+    await open("Collé phrase", "avant");
+    await caret("avant", [1, 4]);
+    await paste("<p>un <b>mot</b></p>");
+    await looks("aun mott ; fin");
+    await open("Collé case", "a");
+    await paste("<p>un mot</p>");
+    await looks("table:aun mot|b/c|d/ ; fin");
+    await open("Collé encadré", "");
+    await paste("<p>Un</p><p>Deux</p>");
+    await looks("callout:Un ; Deux ; fin");
+  });
+
+  test("collage : on écrit sous l'image, et les citations de Word restent", async () => {
+    await open("Collé image", "avant");
+    await paste('<p><img src="amphi://asset/capture.png"></p>', 1);
+    await typeText("suite");
+    await looks("avant ; image: ; suite");
+    await open("Collé Word", "");
+    await paste('<p class="MsoNormal">Selon <w:Sdt Citation="t"><span>(Porter, 1985)</span></w:Sdt>, la valeur.</p>');
+    await looks("Selon (Porter, 1985), la valeur.");
+  });
+
+  test("clic droit sur un graphique : menu, suppression, et la frappe continue", async () => {
+    await open("Clic droit", "un");
+    const chart = await waitForSelector(".scroll .chart-block");
+    chart.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 500, clientY: 300 }));
+    click(await waitForSelector(".context-menu .menu-item", { text: "Supprimer" }));
+    await looks("un ; deux");
+    await waitFor(inPage, { message: "curseur revenu dans la page" });
+    await press("z", mod);
+    await looks("un ; chart: ; deux", "annulé :");
+  });
+
+  test("poignée › Supprimer : le curseur revient dans la page, ⌘Z marche", async () => {
+    await open("Poignée", "trois");
+    const line = $$(".scroll .bn-editor .bn-inline-content").find((el) => el.textContent === "un");
+    const r = line.getBoundingClientRect();
+    line.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: r.left + 5, clientY: r.top + 5 }));
+    await waitForSelector(".bn-side-menu button");
+    click($$(".bn-side-menu button").pop());
+    click(await waitForSelector(".bn-menu-item", { text: "Supprimer" }));
+    await looks("deux ; trois");
+    await waitFor(inPage, { message: "curseur revenu dans la page" });
+    await press("z", mod);
+    await looks("un ; deux ; trois", "annulé :");
+  });
+
+  test("légende d'une image : elle s'écrit en entier", async () => {
+    await open("Légende", "un");
+    let at = null;
+    tiptap().state.doc.descendants((node, before) => {
+      if (node.type.name === "image") at = before;
+    });
+    tiptap().commands.setNodeSelection(at);
+    click(await waitForSelector(".bn-toolbar button[aria-label*='légende']"));
+    const field = () => $("input[name='file-caption']");
+    await waitFor(field, { message: "champ de la légende" });
+    for (const value of ["m", "ma", "ma légende"]) {
+      fill(field(), value);
+      await sleep(80);
+      assert(field(), `champ encore ouvert après « ${value} »`);
+    }
+    await waitFor(() => $(".bn-file-caption")?.textContent === "ma légende", { message: "légende affichée" });
+  });
+
+  noNewErrors();
+});
+
 runAll();
