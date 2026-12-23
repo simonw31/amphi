@@ -2588,8 +2588,9 @@ svg {
   z-index: 8;
   pointer-events: none;
   color: var(--text-faint);
-  font-family: var(--editor-font, var(--font));
-  font-size: var(--editor-size, 16px);
+  /* Position et police posées par Ghost.tsx ; « top » est le milieu de la ligne. */
+  line-height: 1;
+  transform: translateY(-50%);
   white-space: pre;
 }
 
