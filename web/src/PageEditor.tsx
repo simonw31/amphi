@@ -209,8 +209,6 @@ export function blocksToText(blocks: any[]): string {
   return out.filter(Boolean).join("\n");
 }
 
-function allBlocks(blocks: any[]): any[] {
-  return blocks.flatMap((b) => [b, ...allBlocks(b.children ?? [])]);
 /** Titre : ↓ passe au texte depuis la dernière ligne ; sur un titre de plusieurs lignes, il descend d'abord dans le titre. */
 function titleAtEnd(el: HTMLTextAreaElement): boolean {
   const lines = Math.round(el.scrollHeight / (parseFloat(getComputedStyle(el).lineHeight) || el.scrollHeight));
@@ -229,6 +227,8 @@ function atPageStart(state: any): boolean {
   return true;
 }
 
+function allBlocks(blocks: any[]): any[] {
+  return blocks.flatMap((b) => [b, ...allBlocks(b.children ?? [])]);
 }
 
 function parseContent(content: string): any[] | undefined {
@@ -460,6 +460,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     while (saving.current) await saving.current;
     if (!dirty.current) return force ? copyMarkdown() : undefined;
     dirty.current = false;
+    window.clearTimeout(markdownTimer.current);
     const blocks = editor.document;
     let markdown: string | undefined;
     if (force || Date.now() - lastMarkdown.current > 60_000) {
@@ -470,6 +471,9 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
         markdown = undefined;
       }
     }
+    const content = JSON.stringify(blocks);
+    markdownDue.current = !force && markdown === undefined ? content : null;
+    if (markdownDue.current) markdownTimer.current = window.setTimeout(() => void save(true), 3000);
     const attempt = call("savePage", {
       id: page.id,
       title: latest.current.title,
@@ -480,7 +484,6 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     })
       .then(() => {
         failures.current = 0;
-    window.clearTimeout(markdownTimer.current);
         if (!dirty.current) onSaving("saved");
         // Écrire dans ses notes compte pour la série du jour.
         void markActive();
@@ -488,12 +491,10 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
       .catch(() => {
         // Échec : on garde la page « à enregistrer » et on réessaie bientôt.
         dirty.current = true;
+        window.clearTimeout(markdownTimer.current);
         failures.current += 1;
         onSaving("error");
         if (failures.current === 1) onToast("Enregistrement impossible pour l'instant, nouvelle tentative…");
-    const content = JSON.stringify(blocks);
-    markdownDue.current = !force && markdown === undefined ? content : null;
-    if (markdownDue.current) markdownTimer.current = window.setTimeout(() => void save(true), 3000);
         window.clearTimeout(timer.current);
         timer.current = window.setTimeout(() => void save(true), Math.min(10_000, 1000 * 2 ** failures.current));
       });
@@ -502,27 +503,6 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     saving.current = null;
   };
 
-  // Auteurs cités : repérés quelques secondes après la dernière frappe, sur les blocs qu'on vient d'écrire.
-  const touched = useRef(new Set<string>());
-  const authorsDone = useRef(new Set<string>());
-  const authorsTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(authorsTimer.current), []);
-
-  const schedule = () => {
-    // Pendant l'enregistrement du cours, le bloc où l'on écrit reçoit l'instant du cours.
-    try {
-        window.clearTimeout(markdownTimer.current);
-      const id = editor.getTextCursorPosition().block.id;
-      markBlock(page.id, id);
-      touched.current.add(id);
-    } catch {
-      // Pas de curseur (changement venu d'ailleurs) : rien à marquer.
-    }
-    window.clearTimeout(authorsTimer.current);
-    authorsTimer.current = window.setTimeout(() => {
-      const blocks = touched.current;
-      touched.current = new Set();
-      try {
   /** Copie Markdown d'une version déjà enregistrée. Rien n'est écrit si la page a changé entre-temps (agent, restauration, renommage…). */
   const copyMarkdown = async (): Promise<void> => {
     window.clearTimeout(markdownTimer.current);
@@ -542,15 +522,49 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     }
   };
 
-        markAuthors(editor, blocks, authorsDone.current);
+  // Auteurs cités : repérés quelques secondes après la dernière frappe, sur les blocs qu'on vient d'écrire.
   // Le bloc où se trouve le curseur attend qu'on en sorte : le texte ne bouge jamais sous la frappe.
+  const touched = useRef(new Set<string>());
+  const authorsDone = useRef(new Set<string>());
+  const authorsTimer = useRef<number | undefined>(undefined);
+  const authorsSoon = () => {
+    window.clearTimeout(authorsTimer.current);
+    if (!touched.current.size) return;
+    authorsTimer.current = window.setTimeout(() => {
+      if (editor.prosemirrorView?.composing) return authorsSoon();
+      try {
+        const current = editor.prosemirrorView?.hasFocus() ? editor.getTextCursorPosition().block.id : null;
+        const ready = new Set([...touched.current].filter((id) => id !== current));
+        ready.forEach((id) => touched.current.delete(id));
+        markAuthors(editor, ready, authorsDone.current);
       } catch {
         // Une passe ratée ne doit jamais gêner la frappe.
       }
     }, 2500);
+  };
+  useEffect(() => {
+    const stops = [editor.onSelectionChange(authorsSoon), editor.onFocusChange(authorsSoon)];
+    return () => {
+      stops.forEach((stop) => stop?.());
+      window.clearTimeout(authorsTimer.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editor]);
+
+  const schedule = () => {
+    // Pendant l'enregistrement du cours, le bloc où l'on écrit reçoit l'instant du cours.
+    try {
+      const id = editor.getTextCursorPosition().block.id;
+      markBlock(page.id, id);
+      touched.current.add(id);
+    } catch {
+      // Pas de curseur (changement venu d'ailleurs) : rien à marquer.
+    }
+    authorsSoon();
     dirty.current = true;
     onSaving("saving");
     window.clearTimeout(timer.current);
+    window.clearTimeout(markdownTimer.current);
     timer.current = window.setTimeout(() => void save(), 400);
   };
 
@@ -584,7 +598,6 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
 
   // Le titre s'ajuste à son texte, et aussi à la largeur : en écran divisé, la page rétrécit d'un coup
   // (sans ce recalcul, le titre gardait la hauteur prise au moment le plus étroit).
-    window.clearTimeout(markdownTimer.current);
   useEffect(() => {
     const el = titleRef.current;
     if (!el) return;
@@ -1024,6 +1037,12 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
       if (last) editor.insertBlocks(blocks as any, last, "after");
     },
     flush: () => save(true),
+    setMeta: (id, nextTitle, nextIcon) => {
+      if (id !== page.id) return;
+      latest.current = { title: nextTitle, icon: nextIcon };
+      setTitle(nextTitle);
+      setIcon(nextIcon);
+    },
     applyJob,
     askAI: (custom: string, blockIds?: string[]) => {
       // La sélection du moment d'abord, sinon les blocs de la demande précédente, sinon le bloc du curseur.
@@ -1037,12 +1056,6 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     revealBlocks: (blockIds: string[]) => {
       const el = container?.querySelector(`.bn-block-outer[data-id="${CSS.escape(blockIds[0] ?? "")}"]`);
       el?.scrollIntoView({ behavior: "smooth", block: "center" });
-    setMeta: (id, nextTitle, nextIcon) => {
-      if (id !== page.id) return;
-      latest.current = { title: nextTitle, icon: nextIcon };
-      setTitle(nextTitle);
-      setIcon(nextIcon);
-    },
     },
     markdown: () => editor.blocksToMarkdownLossy(editor.document),
     imageUrls: () => allBlocks(editor.document).filter((b) => b.type === "image" && b.props?.url).map((b) => b.props.url),
