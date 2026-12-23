@@ -12,6 +12,8 @@ final class Store {
     let filesDirectory: URL
     let thumbsDirectory: URL
     private var db: OpaquePointer?
+    /// Une seule copie de la base à la fois (lancement, toutes les deux heures, fermeture).
+    private let copyLock = NSLock()
 
     init() throws {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -258,9 +260,8 @@ final class Store {
         formatter.dateFormat = force ? "yyyy-MM-dd-HHmmss" : "yyyy-MM-dd"
         let url = folder.appendingPathComponent("amphi-\(formatter.string(from: Date())).sqlite")
         if !force && FileManager.default.fileExists(atPath: url.path) { return nil }
-        let escaped = url.path.replacingOccurrences(of: "'", with: "''")
         do {
-            try exec("VACUUM INTO '\(escaped)'")
+            try copyDatabase(to: url)
         } catch {
             Log.info("Sauvegarde impossible : \(error)")
             return nil
@@ -274,15 +275,32 @@ final class Store {
 
     /// Instantané cohérent de la base vers `url` (remplace le précédent).
     func snapshot(to url: URL) {
-        let temp = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).tmp")
-        try? FileManager.default.removeItem(at: temp)
         do {
-            try exec("VACUUM INTO '\(temp.path.replacingOccurrences(of: "'", with: "''"))'")
-            _ = try? FileManager.default.removeItem(at: url)
-            try FileManager.default.moveItem(at: temp, to: url)
+            try copyDatabase(to: url)
         } catch {
             Log.info("Instantané impossible : \(error)")
         }
+    }
+
+    /// Copie la base avec sa propre connexion : peut tourner hors du fil principal, sans bloquer la frappe.
+    /// Écrite à part puis renommée : une copie interrompue ne passe jamais pour une sauvegarde.
+    private func copyDatabase(to url: URL) throws {
+        copyLock.lock()
+        defer { copyLock.unlock() }
+        let temp = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).tmp")
+        try? FileManager.default.removeItem(at: temp)
+        var source: OpaquePointer?
+        defer { sqlite3_close(source) }
+        guard sqlite3_open_v2(directory.appendingPathComponent("amphi.sqlite").path, &source, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK else {
+            throw StoreError.sqlite(String(cString: sqlite3_errmsg(source)))
+        }
+        sqlite3_busy_timeout(source, 5000)
+        let escaped = temp.path.replacingOccurrences(of: "'", with: "''")
+        guard sqlite3_exec(source, "VACUUM INTO '\(escaped)'", nil, nil, nil) == SQLITE_OK else {
+            throw StoreError.sqlite(String(cString: sqlite3_errmsg(source)))
+        }
+        try? FileManager.default.removeItem(at: url)
+        try FileManager.default.moveItem(at: temp, to: url)
     }
 
     /// Écrit le journal WAL dans la base principale (à la fermeture).

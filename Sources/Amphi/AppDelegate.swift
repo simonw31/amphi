@@ -65,8 +65,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         buildMenu()
         buildWindow()
         detectAgents()
-        // Sauvegarde du jour de la base (une copie par jour, 21 jours gardés), un peu après le lancement.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in self?.store?.backup() }
+        // Sauvegarde du jour de la base (une copie par jour, 21 jours gardés), un peu après le lancement,
+        // hors du fil principal : sur une grosse base, elle figerait la frappe.
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 20) { [store] in _ = store?.backup() }
         // Copie sur le serveur de sauvegarde : peu après le lancement, puis toutes les deux heures.
         remoteBackup = RemoteBackup(store: store!)
         remoteBackup?.start()
