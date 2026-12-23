@@ -55,6 +55,7 @@ import { markActive } from "./streak";
 import { markAuthors } from "./authors";
 import { MathInk } from "./MathInk";
 import { glowBlocks } from "./glow";
+import { registerLiveEditor } from "./liveEditors";
 import { enrichBlocks } from "./richMarkdown";
 import { useGhost } from "./Ghost";
 import { CodeRunner, blockMenuItems, normalizeLanguage, type RunResult } from "./BlockTools";
@@ -656,6 +657,9 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
       customOnly: opts.customOnly,
     });
   };
+
+  // Page ouverte : un agent qui la modifie passe par cet éditeur (curseur gardé, ⌘Z possible).
+  useEffect(() => registerLiveEditor(page.id, { editor, flush: () => save(true) }), [editor]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const applyJob = (job: Job, how: "replace" | "insert" | "answer") => {
     if (how === "answer" || job.mode === "answer") return;
