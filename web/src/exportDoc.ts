@@ -36,9 +36,21 @@ export const CALLOUT_TONES: Record<string, { bg: string; border: string }> = {
 // ---------------------------------------------------------------------------
 // Collecte des pages
 
+/** Titres actuels des pages, pour les liens « @ » : une page renommée depuis sort sous son nouveau nom. */
+const titles = new Map<string, string>();
+
+/** Lien vers une page ou un document : son nom, en texte. Vide pour tout autre contenu. */
+export function refLabel(item: any): string {
+  const p = item.props ?? {};
+  if (item.type === "pageLink") return titles.get(p.pageId) || p.title || "Sans titre";
+  if (item.type === "fileRef") return `${p.name ?? ""}${Number(p.page) > 0 ? ` · p. ${p.page}` : ""}`;
+  return "";
+}
+
 /** La page (blocs déjà à jour si elle est ouverte) et, si demandé, toutes ses sous-pages dans l'ordre. */
 export async function collectPages(rootId: string, withChildren: boolean, pages: PageMeta[], live?: { id: string; blocks: any[] }): Promise<ExportPage[]> {
   const out: ExportPage[] = [];
+  pages.forEach((p) => titles.set(p.id, p.title));
   const visit = async (id: string, depth: number) => {
     const meta = pages.find((p) => p.id === id);
     let blocks: any[] = [];
@@ -146,7 +158,7 @@ function escapeHtml(s: string) {
 
 export function inlineText(content: any): string {
   if (!Array.isArray(content)) return "";
-  return content.map((c) => (c.type === "text" ? c.text : inlineText(c.content))).join("");
+  return content.map((c) => (c.type === "text" ? c.text : refLabel(c) || inlineText(c.content))).join("");
 }
 
 // ---------------------------------------------------------------------------
@@ -165,7 +177,7 @@ function inlineHTML(content: any): string {
   return content
     .map((item: any) => {
       if (item.type === "link") return `<a href="${escapeHtml(item.href)}">${inlineHTML(item.content)}</a>`;
-      if (item.type !== "text") return "";
+      if (item.type !== "text") return escapeHtml(refLabel(item));
       const s = item.styles ?? {};
       let html = escapeHtml(item.text).replace(/\n/g, "<br>");
       if (s.code) html = `<code>${html}</code>`;
@@ -177,6 +189,18 @@ function inlineHTML(content: any): string {
       return style ? `<span style="${style}">${html}</span>` : html;
     })
     .join("");
+}
+
+/** Alignement et couleurs choisis pour un bloc ou une cellule. */
+function lookHTML(p: any): string {
+  const style = [
+    p.textAlignment && p.textAlignment !== "left" && `text-align:${p.textAlignment}`,
+    TEXT_COLORS[p.textColor] && `color:#${TEXT_COLORS[p.textColor]}`,
+    BG_COLORS[p.backgroundColor] && `background:#${BG_COLORS[p.backgroundColor]}`,
+  ]
+    .filter(Boolean)
+    .join(";");
+  return style ? ` style="${style}"` : "";
 }
 
 async function blocksToHTML(blocks: any[], raster = false): Promise<string> {
@@ -193,11 +217,11 @@ async function blocksToHTML(blocks: any[], raster = false): Promise<string> {
     if (listTag) {
       if (list !== listTag) {
         close();
-        html += `<${listTag}>`;
+        html += listTag === "ol" && p.start > 1 ? `<ol start="${Number(p.start)}">` : `<${listTag}>`;
         list = listTag;
       }
       const check = block.type === "checkListItem" ? `<span class="check">${p.checked ? "☑" : "☐"}</span> ` : "";
-      html += `<li>${check}${inlineHTML(block.content)}${kids}</li>`;
+      html += `<li${lookHTML(p)}>${check}${inlineHTML(block.content)}${kids}</li>`;
       continue;
     }
     close();
@@ -206,10 +230,10 @@ async function blocksToHTML(blocks: any[], raster = false): Promise<string> {
         html += `<div class="forced-break"></div>`;
         break;
       case "heading":
-        html += `<h${Math.min(6, (p.level ?? 1) + 1)}>${inlineHTML(block.content)}</h${Math.min(6, (p.level ?? 1) + 1)}>`;
+        html += `<h${Math.min(6, (p.level ?? 1) + 1)}${lookHTML(p)}>${inlineHTML(block.content)}</h${Math.min(6, (p.level ?? 1) + 1)}>`;
         break;
       case "quote":
-        html += `<blockquote>${inlineHTML(block.content)}</blockquote>`;
+        html += `<blockquote${lookHTML(p)}>${inlineHTML(block.content)}</blockquote>`;
         break;
       case "codeBlock":
         html += `<pre class="export-code"><span class="lang">${escapeHtml(p.language ?? "")}</span>${escapeHtml(inlineText(block.content))}</pre>`;
@@ -226,14 +250,15 @@ async function blocksToHTML(blocks: any[], raster = false): Promise<string> {
       }
       case "table": {
         const header = block.content?.headerRows ?? 0;
+        const headerCols = block.content?.headerCols ?? 0;
         html += "<table class=\"export-table\">";
         (block.content?.rows ?? []).forEach((row: any, r: number) => {
           html += "<tr>";
-          for (const cell of row.cells) {
+          for (const [c, cell] of row.cells.entries()) {
             const content = Array.isArray(cell) ? cell : cell.content ?? [];
             const props = Array.isArray(cell) ? {} : cell.props ?? {};
-            const tag = r < header ? "th" : "td";
-            const attrs = `${props.colspan > 1 ? ` colspan="${props.colspan}"` : ""}${props.rowspan > 1 ? ` rowspan="${props.rowspan}"` : ""}${BG_COLORS[props.backgroundColor] ? ` style="background:#${BG_COLORS[props.backgroundColor]}"` : ""}`;
+            const tag = r < header || c < headerCols ? "th" : "td";
+            const attrs = `${props.colspan > 1 ? ` colspan="${props.colspan}"` : ""}${props.rowspan > 1 ? ` rowspan="${props.rowspan}"` : ""}${lookHTML(props)}`;
             html += `<${tag}${attrs}>${inlineHTML(content)}</${tag}>`;
           }
           html += "</tr>";
@@ -278,8 +303,7 @@ async function blocksToHTML(blocks: any[], raster = false): Promise<string> {
         break;
       default:
         if (Array.isArray(block.content)) {
-          const align = p.textAlignment && p.textAlignment !== "left" ? ` style="text-align:${p.textAlignment}"` : "";
-          html += `<p${align}>${inlineHTML(block.content) || "&nbsp;"}</p>`;
+          html += `<p${lookHTML(p)}>${inlineHTML(block.content) || "&nbsp;"}</p>`;
         }
     }
     if (kids) html += `<div class="export-children">${kids}</div>`;

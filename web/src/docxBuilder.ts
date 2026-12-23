@@ -19,7 +19,7 @@ import {
   WidthType,
   type ParagraphChild,
 } from "docx";
-import { BG_COLORS, CALLOUT_TONES, PAGE_WIDTH, TEXT_COLORS, fit, inlineText, loadImage, rasterize, type ExportPage } from "./exportDoc";
+import { BG_COLORS, CALLOUT_TONES, PAGE_WIDTH, TEXT_COLORS, fit, inlineText, loadImage, rasterize, refLabel, type ExportPage } from "./exportDoc";
 
 
 function runs(content: any, base: { bold?: boolean; italics?: boolean; font?: string; size?: number; color?: string } = {}): ParagraphChild[] {
@@ -30,9 +30,10 @@ function runs(content: any, base: { bold?: boolean; italics?: boolean; font?: st
       out.push(new ExternalHyperlink({ link: item.href, children: runs(item.content, { ...base, color: "2F7CF6" }) as TextRun[] }));
       continue;
     }
-    if (item.type !== "text") continue;
+    const text = item.type === "text" ? item.text : refLabel(item);
+    if (!text) continue;
     const s = item.styles ?? {};
-    item.text.split("\n").forEach((line: string, i: number) =>
+    text.split("\n").forEach((line: string, i: number) =>
       out.push(
         new TextRun({
           text: line,
@@ -76,13 +77,23 @@ function boxed(children: Paragraph[], fill: string, borderLeft?: string): Table 
 
 type DocxChild = Paragraph | Table;
 
-async function blocksToDocx(blocks: any[], depth = 0, state = { numbered: 0, lastWasNumbered: false }): Promise<DocxChild[]> {
+const alignment = (p: any) => (p.textAlignment === "center" ? AlignmentType.CENTER : p.textAlignment === "right" ? AlignmentType.RIGHT : p.textAlignment === "justify" ? AlignmentType.JUSTIFIED : undefined);
+
+/** `lists` : numéro de départ de chaque liste numérotée du document. Chacune a sa propre numérotation Word. */
+async function blocksToDocx(blocks: any[], lists: number[], depth = 0): Promise<DocxChild[]> {
   const out: DocxChild[] = [];
+  // Propre à ce niveau : une puce ou une photo rangée sous « 1. » ne fait pas repartir la liste à 1.
+  let inList = false;
+  let list = 0;
   for (const block of blocks) {
     const children = block.children ?? [];
     const p = block.props ?? {};
-    const align = p.textAlignment === "center" ? AlignmentType.CENTER : p.textAlignment === "right" ? AlignmentType.RIGHT : undefined;
-    if (block.type !== "numberedListItem") state.lastWasNumbered = false;
+    const look = {
+      alignment: alignment(p),
+      shading: BG_COLORS[p.backgroundColor] ? { type: ShadingType.CLEAR, fill: BG_COLORS[p.backgroundColor], color: "auto" } : undefined,
+    };
+    const base = TEXT_COLORS[p.textColor] ? { color: TEXT_COLORS[p.textColor] } : {};
+    if (block.type !== "numberedListItem") inList = false;
 
     switch (block.type) {
       case "pageBreak":
@@ -90,24 +101,25 @@ async function blocksToDocx(blocks: any[], depth = 0, state = { numbered: 0, las
         break;
       case "heading": {
         const levels = [HeadingLevel.HEADING_1, HeadingLevel.HEADING_2, HeadingLevel.HEADING_3, HeadingLevel.HEADING_4, HeadingLevel.HEADING_5, HeadingLevel.HEADING_6];
-        out.push(new Paragraph({ heading: levels[Math.min(5, (p.level ?? 1) - 1)], children: runs(block.content), alignment: align }));
+        out.push(new Paragraph({ heading: levels[Math.min(5, (p.level ?? 1) - 1)], children: runs(block.content, base), ...look }));
         break;
       }
       case "bulletListItem":
-        out.push(new Paragraph({ children: runs(block.content), numbering: { reference: "bullets", level: Math.min(depth, 5) } }));
+        out.push(new Paragraph({ ...look, children: runs(block.content, base), numbering: { reference: "bullets", level: Math.min(depth, 5) } }));
         break;
       case "numberedListItem":
-        if (!state.lastWasNumbered) state.numbered += 1;
-        out.push(new Paragraph({ children: runs(block.content), numbering: { reference: "numbers", level: Math.min(depth, 5), instance: state.numbered } }));
-        state.lastWasNumbered = true;
+        if (!inList) list = lists.push(p.start > 1 ? Number(p.start) : 1) - 1;
+        out.push(new Paragraph({ ...look, children: runs(block.content, base), numbering: { reference: `numbers-${list}`, level: Math.min(depth, 5) } }));
+        inList = true;
         break;
       case "checkListItem":
-        out.push(new Paragraph({ children: [new TextRun(p.checked ? "☑ " : "☐ "), ...runs(block.content, p.checked ? { color: "8A8985" } : {})], indent: { left: 360 * depth } }));
+        out.push(new Paragraph({ children: [new TextRun(p.checked ? "☑ " : "☐ "), ...runs(block.content, p.checked ? { color: "8A8985" } : base)], ...look, indent: { left: 360 * depth } }));
         break;
       case "quote":
         out.push(
           new Paragraph({
-            children: runs(block.content, { italics: true, color: "5A5955" }),
+            ...look,
+            children: runs(block.content, { italics: true, color: "5A5955", ...base }),
             indent: { left: 360 + 360 * depth },
             border: { left: { style: BorderStyle.SINGLE, size: 18, color: "C8C7C2", space: 10 } },
           }),
@@ -134,6 +146,7 @@ async function blocksToDocx(blocks: any[], depth = 0, state = { numbered: 0, las
       case "table": {
         const rows = block.content?.rows ?? [];
         const header = block.content?.headerRows ?? 0;
+        const headerCols = block.content?.headerCols ?? 0;
         out.push(
           new Table({
             width: { size: 100, type: WidthType.PERCENTAGE },
@@ -141,12 +154,13 @@ async function blocksToDocx(blocks: any[], depth = 0, state = { numbered: 0, las
               (row: any, r: number) =>
                 new TableRow({
                   tableHeader: r < header,
-                  children: row.cells.map((cell: any) => {
+                  children: row.cells.map((cell: any, c: number) => {
                     const content = Array.isArray(cell) ? cell : cell.content ?? [];
                     const props = Array.isArray(cell) ? {} : cell.props ?? {};
-                    const fill = BG_COLORS[props.backgroundColor] ?? (r < header ? "F2F2F0" : undefined);
+                    const head = r < header || c < headerCols;
+                    const fill = BG_COLORS[props.backgroundColor] ?? (head ? "F2F2F0" : undefined);
                     return new TableCell({
-                      children: [new Paragraph({ children: runs(content, r < header ? { bold: true } : {}) })],
+                      children: [new Paragraph({ alignment: alignment(props), children: runs(content, { bold: head || undefined, color: TEXT_COLORS[props.textColor] }) })],
                       columnSpan: props.colspan > 1 ? props.colspan : undefined,
                       rowSpan: props.rowspan > 1 ? props.rowspan : undefined,
                       shading: fill ? { type: ShadingType.CLEAR, fill, color: "auto" } : undefined,
@@ -184,19 +198,24 @@ async function blocksToDocx(blocks: any[], depth = 0, state = { numbered: 0, las
         out.push(new Paragraph({ children: [new TextRun(`📎 ${p.name || "Fichier"}`)] }));
         break;
       case "toggleListItem":
-        out.push(new Paragraph({ children: [new TextRun("▸ "), ...runs(block.content)], indent: { left: 360 * depth } }));
+        out.push(new Paragraph({ children: [new TextRun("▸ "), ...runs(block.content, base)], ...look, indent: { left: 360 * depth } }));
         break;
       default:
-        if (Array.isArray(block.content)) out.push(new Paragraph({ children: runs(block.content), alignment: align, indent: depth ? { left: 360 * depth } : undefined }));
+        if (Array.isArray(block.content)) out.push(new Paragraph({ ...look, children: runs(block.content, base), indent: depth ? { left: 360 * depth } : undefined }));
     }
-    if (children.length) out.push(...(await blocksToDocx(children, depth + 1, state)));
+    if (children.length) out.push(...(await blocksToDocx(children, lists, depth + 1)));
   }
   return out;
 }
 
 /** Fichier Word (en base64) d'une ou plusieurs pages ; chaque sous-page commence sur une nouvelle page. */
-export async function buildDocxFile(pages: ExportPage[]): Promise<string> {
+export async function buildDocxFile(source: ExportPage[]): Promise<string> {
+  // Un caractère de contrôle (texte collé d'un PDF…) rend le fichier illisible pour Word.
+  const pages: ExportPage[] = JSON.parse(JSON.stringify(source), (_key, value) =>
+    typeof value === "string" ? value.replace(/\u000b/g, "\n").replace(/[\u0000-\u0008\u000c\u000e-\u001f\ufffe\uffff]/g, "") : value,
+  );
   const body: DocxChild[] = [];
+  const lists: number[] = [];
   for (const [i, page] of pages.entries()) {
     body.push(
       new Paragraph({
@@ -204,7 +223,7 @@ export async function buildDocxFile(pages: ExportPage[]): Promise<string> {
         children: [...(i > 0 ? [new PageBreak()] : []), new TextRun(`${page.icon ? `${page.icon} ` : ""}${page.title}`)],
       }),
     );
-    body.push(...(await blocksToDocx(page.blocks)));
+    body.push(...(await blocksToDocx(page.blocks, lists)));
   }
   const bulletLevels = ["•", "◦", "▪", "•", "◦", "▪"].map((text, level) => ({
     level,
@@ -213,10 +232,11 @@ export async function buildDocxFile(pages: ExportPage[]): Promise<string> {
     alignment: AlignmentType.LEFT,
     style: { paragraph: { indent: { left: 360 * (level + 1), hanging: 260 } } },
   }));
-  const numberLevels = [LevelFormat.DECIMAL, LevelFormat.LOWER_LETTER, LevelFormat.LOWER_ROMAN, LevelFormat.DECIMAL, LevelFormat.LOWER_LETTER, LevelFormat.LOWER_ROMAN].map((format, level) => ({
+  const numberLevels = (start: number) => [LevelFormat.DECIMAL, LevelFormat.LOWER_LETTER, LevelFormat.LOWER_ROMAN, LevelFormat.DECIMAL, LevelFormat.LOWER_LETTER, LevelFormat.LOWER_ROMAN].map((format, level) => ({
     level,
     format,
     text: `%${level + 1}.`,
+    start,
     alignment: AlignmentType.LEFT,
     style: { paragraph: { indent: { left: 360 * (level + 1), hanging: 300 } } },
   }));
@@ -233,7 +253,7 @@ export async function buildDocxFile(pages: ExportPage[]): Promise<string> {
         { id: "Heading4", name: "Heading 4", basedOn: "Normal", next: "Normal", run: { size: 23, bold: true, color: "3A3A37" }, paragraph: { spacing: { before: 200, after: 80 } } },
       ],
     },
-    numbering: { config: [{ reference: "bullets", levels: bulletLevels }, { reference: "numbers", levels: numberLevels }] },
+    numbering: { config: [{ reference: "bullets", levels: bulletLevels }, ...lists.map((start, i) => ({ reference: `numbers-${i}`, levels: numberLevels(start) }))] },
     // A4, marges de 2 cm : comme la vue « Mise en page » et le PDF.
     sections: [{ properties: { page: { size: { width: 11906, height: 16838 }, margin: { top: MARGIN_TWIPS, bottom: MARGIN_TWIPS, left: MARGIN_TWIPS, right: MARGIN_TWIPS } } }, children: body }],
   });
