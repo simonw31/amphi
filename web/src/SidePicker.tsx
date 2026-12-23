@@ -27,6 +27,9 @@ export function SidePicker({
   onClose(): void;
 }) {
   const [files, setFiles] = useState<FileMeta[]>(knownFiles());
+  // Documents pas encore lus : on attend pour proposer, sinon les pages s'affichent d'abord et ↵ ouvre autre chose.
+  const [ready, setReady] = useState(files.length > 0);
+  const early = useRef(false);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -36,7 +39,10 @@ export function SidePicker({
   useEffect(() => {
     input.current?.focus();
     let alive = true;
-    void loadFiles(true).then((list) => alive && setFiles(list));
+    void loadFiles(true)
+      .then((list) => alive && setFiles(list))
+      .catch(() => undefined)
+      .finally(() => alive && setReady(true));
     return () => {
       alive = false;
     };
@@ -65,7 +71,8 @@ export function SidePicker({
     return out;
   }, [files, pages, currentId, query]);
 
-  const flat = groups.flatMap((g) => g.items);
+  const shown = ready ? groups : [];
+  const flat = shown.flatMap((g) => g.items);
   useEffect(() => setIndex(0), [query]);
   useEffect(() => {
     list.current?.querySelector(`[data-i="${index}"]`)?.scrollIntoView({ block: "nearest" });
@@ -76,6 +83,11 @@ export function SidePicker({
     if (item.kind === "file") onPickFile(item.file);
     else onPickPage(item.page);
   };
+  // ↵ tapée avant l'arrivée des documents : elle compte dès qu'ils sont là.
+  useEffect(() => {
+    if (ready && early.current) pick(flat[index]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready]);
 
   let i = -1;
   return (
@@ -98,7 +110,8 @@ export function SidePicker({
             setIndex((n) => Math.max(n - 1, 0));
           } else if (e.key === "Enter") {
             e.preventDefault();
-            pick(flat[index]);
+            if (ready) pick(flat[index]);
+            else early.current = true;
           }
         }}
       >
@@ -113,10 +126,10 @@ export function SidePicker({
           <input ref={input} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Chercher un document ou une page…" aria-label="Chercher" />
         </label>
         <div className="sp-list" ref={list}>
-          {flat.length === 0 && (
+          {ready && flat.length === 0 && (
             <p className="sp-empty">{files.length ? "Aucun résultat." : "Aucun document rangé pour l'instant. Glisse un PDF dans un dossier de cours pour l'ajouter."}</p>
           )}
-          {groups.map((g) => (
+          {shown.map((g) => (
             <div key={g.title}>
               <div className="np-label">{g.title}</div>
               {g.items.map((item) => {
