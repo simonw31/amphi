@@ -1080,4 +1080,174 @@ scenario("Interface", { url: "/?demo", local: { [MOCK_KEY]: JSON.stringify(inter
   noNewErrors();
 });
 
+// ---------------------------------------------------------------------------
+// Rien de ce qui est écrit ne se perd : chaque retour sur une page repart de ce qui est enregistré
+
+scenario("Notes gardées", { url: "/?demo", local: { [MOCK_KEY]: JSON.stringify(interfaceDb()) } }, () => {
+  const command = (name) => window.amphiNative({ type: "command", name });
+  const saved = (id) => mockDb().pages.find((p) => p.id === id);
+  /** Écrit dans la base derrière le dos de l'interface, comme un agent. */
+  const rewrite = (id, changes) => {
+    const db = mockDb();
+    Object.assign(db.pages.find((p) => p.id === id), changes);
+    localStorage.setItem(MOCK_KEY, JSON.stringify(db));
+  };
+  const main = () => $(".scroll .bn-editor");
+  /** Composant React (classe) au-dessus d'un élément, qui répond au critère. */
+  const component = (el, wanted) => {
+    let fiber = el[Object.keys(el).find((k) => k.startsWith("__reactFiber"))];
+    while (fiber && !(fiber.stateNode?.setState && wanted(fiber.stateNode))) fiber = fiber.return;
+    return fiber.stateNode;
+  };
+  /** Écran protégé en erreur, comme après un souci d'affichage : le bouton « Réessayer » apparaît. */
+  const crash = (el) => component(el, (c) => c.state && "error" in c.state).setState({ error: new Error("essai") });
+  let text = "Texte de Alpha";
+  const write = async (word) => {
+    // La page vient de s'ouvrir : elle prend le clavier avant qu'on place le curseur.
+    await sleep(300);
+    await caretAtEnd();
+    await typeText(word);
+    text += word;
+  };
+  const checkBack = async (where) => {
+    await waitFor(main, { message: `retour depuis ${where}` });
+    assertEqual(main().textContent, text, `retour depuis ${where}`);
+  };
+
+  test("aller-retour par le même raccourci, tout de suite après la frappe", async () => {
+    await booted();
+    await openSidebarPage("Alpha");
+    for (const name of ["home", "review", "tasks", "planning", "agents", "toggleView"]) {
+      await write(` ${name}`);
+      command(name);
+      await waitFor(() => !main(), { message: `${name} affiché` });
+      command(name);
+      await checkBack(name);
+    }
+    await write(" corbeille");
+    command("trash");
+    await waitFor(() => !main(), { message: "corbeille affichée" });
+    click(await waitForSelector(".crumb button"));
+    await checkBack("la corbeille");
+    await write(" fichier");
+    window.amphiNative({ type: "openFile", id: "x1" });
+    await waitFor(() => !main(), { message: "fichier affiché" });
+    click(await waitForSelector(".crumb button"));
+    await checkBack("un fichier");
+    await write(" fin");
+    await waitFor(() => saved("a").content.includes("agents toggleView corbeille fichier fin"), { message: "tout est enregistré" });
+  });
+
+  test("aller-retour après l'enregistrement : titre, icône et texte suivent", async () => {
+    fill($(".page-title"), "Alpha bis");
+    await write(" plus tard");
+    await waitFor(() => saved("a").content.includes("plus tard") && saved("a").title === "Alpha bis", { message: "enregistré" });
+    command("agents");
+    await waitFor(() => !main(), { message: "Agents affiché" });
+    // Un agent modifie la page pendant ce temps.
+    rewrite("a", { icon: "🧭", content: saved("a").content.replace("plus tard", "plus tard, vu par l'agent") });
+    text += ", vu par l'agent";
+    command("agents");
+    await checkBack("Agents");
+    assertEqual($(".page-title").value, "Alpha bis", "titre");
+    await write(".");
+    await waitFor(() => saved("a").content.includes("vu par l'agent."), { message: "enregistré" });
+    assertEqual([saved("a").title, saved("a").icon], ["Alpha bis", "🧭"], "titre et icône gardés");
+  });
+
+  test("« Réessayer » après un souci d'affichage repart de ce qui est enregistré", async () => {
+    await write(" avant");
+    crash($(".page-title"));
+    click(await waitForSelector(".scroll .guard button"));
+    await checkBack("l'erreur");
+    // Même chose dans le volet de droite.
+    const row = await waitForSelector(".tree-row", { text: "Bravo" });
+    row.dispatchEvent(new MouseEvent("click", { bubbles: true, altKey: true }));
+    const side = () => $(".side-pane .bn-editor");
+    await waitFor(side, { message: "Bravo à droite" });
+    const line = $$(".bn-inline-content", side()).findLast((el) => el.textContent);
+    side().focus();
+    window.getSelection().selectAllChildren(line);
+    window.getSelection().collapseToEnd();
+    await sleep(60);
+    await typeText(" À DROITE");
+    crash($(".side-pane .file-bar"));
+    click(await waitForSelector(".side-pane .guard button"));
+    await waitFor(side, { message: "volet revenu" });
+    assertEqual(side().textContent, "Texte de Bravo À DROITE", "volet");
+  });
+
+  test("volet de droite : la version écrite par un agent s'affiche", async () => {
+    rewrite("b", { content: saved("b").content.replace("Texte", "Nouveau texte") });
+    window.dispatchEvent(new CustomEvent("amphi:pages-edited", { detail: ["b"] }));
+    await waitFor(() => $(".side-pane .bn-editor")?.textContent === "Nouveau texte de Bravo À DROITE", { message: "volet rechargé" });
+    command("closeSide");
+    await waitFor(() => !$(".side-pane"), { message: "volet fermé" });
+  });
+
+  test("photo reçue après un changement de page : rangée dans la page où elle a été prise", async () => {
+    const url = (n) => `data:image/gif;base64,R0lGODlhAQABAAAAACw=#${n}`;
+    const photo = (n, pageId) => window.amphiNative({ type: "insertImage", url: url(n), pageId });
+    await openSidebarPage("Bravo");
+    await caretAtEnd();
+    photo(1, "a");
+    photo(2, "a");
+    await waitFor(() => saved("a").content.includes(url(1)) && saved("a").content.includes(url(2)), { message: "deux photos dans Alpha" });
+    assertIncludes(saved("a").content, "vu par l'agent. avant", "texte d'Alpha intact");
+    assert(!saved("b").content.includes("image/gif"), "rien dans Bravo");
+    assertEqual($(".page-title").value, "Bravo", "on reste sur Bravo");
+    photo(3, "b");
+    await waitFor(() => saved("b").content.includes(url(3)), { message: "photo de la page ouverte" });
+    // La page visée n'existe plus : une nouvelle page la reçoit.
+    const before = mockDb().pages.length;
+    photo(4, "disparue");
+    await waitFor(() => mockDb().pages.some((p) => p.content.includes(url(4))), { message: "photo gardée" });
+    assertEqual(mockDb().pages.length, before + 1, "une nouvelle page");
+    assertEqual($(".page-title").value, "Bravo", "toujours sur Bravo");
+  });
+
+  test("tableau blanc : dessin et titre gardés après un aller-retour, jamais remplacés par une tâche", async () => {
+    command("newPage");
+    click(await waitForSelector(".np-card", { text: "Tableau blanc" }));
+    await waitForSelector(".board .excalidraw canvas.interactive", { timeout: 15000, message: "Excalidraw chargé" });
+    const board = () => mockDb().pages.find((p) => p.view === "board");
+    const shapes = () => (board().content ? JSON.parse(board().content).elements.filter((e) => !e.isDeleted).length : 0);
+    // Excalidraw ignore les glissers simulés : on ajoute la forme par sa propre fonction, qui prévient comme un tracé.
+    const draw = async (x) => {
+      const canvas = await waitForSelector(".board canvas.interactive", { timeout: 15000 });
+      await sleep(400);
+      const app = component(canvas, (c) => c.updateScene);
+      const shape = { id: `forme-${x}`, type: "rectangle", x, y: 100, width: 80, height: 60, angle: 0, strokeColor: "#1e1e1e", backgroundColor: "transparent", fillStyle: "solid", strokeWidth: 2, strokeStyle: "solid", roughness: 1, opacity: 100, groupIds: [], frameId: null, roundness: null, seed: x, version: 1, versionNonce: x, index: `a${x % 10}`, isDeleted: false, boundElements: null, updated: 1, link: null, locked: false };
+      app.updateScene({ elements: [...app.getSceneElements(), shape] });
+      await sleep(60);
+    };
+    await draw(201);
+    fill($(".board-title"), "Schéma");
+    command("agents");
+    await waitFor(() => !$(".board"), { message: "Agents affiché" });
+    command("agents");
+    await draw(342);
+    assertEqual($(".board-title").value, "Schéma", "titre au retour");
+    await waitFor(() => shapes() === 2, { message: () => `deux formes (${shapes()})` });
+
+    command("tasks");
+    const input = await waitForSelector(".tk-new-input");
+    const select = $(".tk-new select");
+    assert(!byText("option", "Schéma", select), "tableau absent de la liste");
+    // La page choisie devient un tableau entre-temps : l'app refuse, on le dit et le texte reste.
+    select.value = "c";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    const content = board().content;
+    rewrite("c", { view: "board", content });
+    fill(input, "Relire");
+    await sleep(20);
+    input.form.requestSubmit();
+    await waitForSelector(".tk .sx-note.error, .tk-new + .sx-note.error");
+    assertEqual(input.value, "Relire", "texte gardé");
+    assertEqual(saved("c").content, content, "dessin intact");
+  });
+
+  noNewErrors();
+});
+
 runAll();
