@@ -904,4 +904,180 @@ scenario("Modules", { url: "/?demo" }, () => {
   noNewErrors();
 });
 
+// ---------------------------------------------------------------------------
+// L'interface autour de l'éditeur : navigation, focus, palette, tâches, dates
+
+const interfaceDb = () => {
+  const now = Date.now() / 1000;
+  const page = (id, title, parentId, sort, more = {}) => ({
+    id,
+    parentId,
+    title,
+    icon: "",
+    content: JSON.stringify([{ id: `${id}-1`, type: "paragraph", props: {}, content: [{ type: "text", text: `Texte de ${title}`, styles: {} }], children: [] }]),
+    plain: `Texte de ${title}`,
+    sort,
+    updatedAt: now - sort,
+    view: "doc",
+    ...more,
+  });
+  const card = (n) => ({ id: `k${n}`, pageId: "a", front: `Question ${n}`, back: `Réponse ${n}`, due: now - 10, interval: 0, ease: 2.5, reps: 0, lapses: 0 });
+  return {
+    state: JSON.stringify({ currentId: "a", expanded: ["f"], sidebar: true }),
+    prefs: {},
+    pages: [
+      page("a", "Alpha", null, 1),
+      page("b", "Bravo", null, 2),
+      page("f", "Dossier", null, 3, { view: "folder", content: "", plain: "" }),
+      page("c", "Charlie", "f", 1),
+      page("z", "Zoé", "f", 2),
+    ],
+    files: [{ id: "x1", pageId: "f", name: "cours.pdf", ext: "pdf", size: 10, createdAt: now }],
+    cards: [card(1), card(2), card(3)],
+  };
+};
+
+scenario("Interface", { url: "/?demo", local: { [MOCK_KEY]: JSON.stringify(interfaceDb()) } }, () => {
+  const command = (name) => window.amphiNative({ type: "command", name });
+  const saved = (id) => mockDb().pages.find((p) => p.id === id);
+  const inEditor = () => document.activeElement?.closest(".scroll .bn-editor");
+
+  test("aller sur Tâches puis revenir garde ce qui vient d'être tapé", async () => {
+    await booted();
+    await openSidebarPage("Alpha");
+    await caretAtEnd();
+    await typeText(" AJOUT");
+    command("tasks");
+    await waitForSelector(".tk-new-input");
+    await openSidebarPage("Alpha");
+    assertIncludes(editorDom().textContent, "Texte de Alpha AJOUT", "au retour");
+    await caretAtEnd();
+    await typeText("!");
+    await waitFor(() => saved("a").content.includes("AJOUT!"), { message: "texte complet enregistré" });
+  });
+
+  test("Échap rend le curseur à la note (palette, recherche, réglages, nouvelle page)", async () => {
+    for (const [name, sel] of [["palette", ".palette"], ["quickSearch", ".quick-search"], ["settings", ".sx-dialog.st"], ["newPage", ".np-panel"]]) {
+      await caretAtEnd();
+      command(name);
+      const target = await waitForSelector(sel);
+      await waitFor(() => target.contains(document.activeElement), { message: `${name} reçoit le clavier` });
+      key("Escape");
+      await waitFor(() => !$(sel) && inEditor(), { message: `curseur rendu après ${name}` });
+    }
+  });
+
+  test("renommer une page ouverte : l'ancien titre ne revient pas à la frappe suivante", async () => {
+    const row = await waitForSelector(".tree-row", { text: "Alpha" });
+    row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 60, clientY: 200 }));
+    click(await waitForSelector(".menu-item", { text: "Renommer" }));
+    const input = await waitForSelector(".overlay input");
+    fill(input, "Omega");
+    click(await waitForSelector(".overlay button", { text: "Renommer" }));
+    await waitFor(() => $(".page-title").value === "Omega", { message: "titre dans l'éditeur" });
+    await caretAtEnd();
+    await typeText("?");
+    await waitFor(() => saved("a").content.includes("AJOUT!?"), { message: "frappe enregistrée" });
+    assertEqual(saved("a").title, "Omega", "titre gardé");
+  });
+
+  test("la même page ne reste jamais ouverte des deux côtés", async () => {
+    const row = await waitForSelector(".tree-row", { text: "Bravo" });
+    row.dispatchEvent(new MouseEvent("click", { bubbles: true, altKey: true }));
+    await waitForSelector(".side-pane .bn-editor");
+    await openSidebarPage("Bravo");
+    await waitFor(() => !$(".side-pane"), { message: "volet refermé" });
+  });
+
+  test("palette : ↵ tapé avant la fin de la recherche ouvre la note trouvée", async () => {
+    const before = mockDb().pages.length;
+    command("palette");
+    const input = await waitForSelector(".palette input");
+    fill(input, "texte de char");
+    await sleep(10);
+    key("Enter", {}, input);
+    await waitFor(() => $(".page-title")?.value === "Charlie", { message: "Charlie ouverte" });
+    assertEqual(mockDb().pages.length, before, "aucune page créée");
+  });
+
+  test("palette : ↵ d'une saisie composée ne valide rien, la recherche ignore les accents", async () => {
+    command("palette");
+    const input = await waitForSelector(".palette input");
+    fill(input, "zoe");
+    await waitFor(() => $(".palette-item.selected")?.textContent.includes("Zoé"), { message: "Zoé trouvée" });
+    key("Enter", { isComposing: true }, input);
+    await sleep(100);
+    assert($(".palette"), "palette encore ouverte");
+    key("Escape", {}, input);
+    await waitFor(() => !$(".palette"), { message: "palette fermée" });
+  });
+
+  test("Réviser : taper dans la palette ne note pas les cartes", async () => {
+    command("review");
+    await waitForSelector(".rv-card");
+    command("palette");
+    const input = await waitForSelector(".palette input");
+    for (const k of [" ", "3", " ", "3"]) {
+      key(k, {}, input);
+      await sleep(40);
+    }
+    key("Escape", {}, input);
+    assertEqual(mockDb().cards.filter((c) => c.reps > 0).length, 0, "cartes notées");
+  });
+
+  test("tâches : double ↵ n'ajoute qu'une tâche, « demain » garde sa date, le compteur suit", async () => {
+    command("tasks");
+    const input = await waitForSelector(".tk-new-input");
+    fill(input, "Relire demain");
+    await sleep(10);
+    // Une touche ↵ simulée n'envoie pas le formulaire : on l'envoie deux fois, comme un double appui.
+    input.form.requestSubmit();
+    await sleep(0);
+    input.form.requestSubmit();
+    const row = await waitForSelector(".tk-row", { text: "Relire demain" });
+    await sleep(100);
+    assertEqual(input.value, "", "champ vidé");
+    assertEqual($$(".tk-row").length, 1, "une seule tâche");
+    assert(/Relire demain — \d\d\/\d\d/.test(row.textContent), "date écrite à côté");
+    await waitFor(() => $(".sidebar-nav .count")?.textContent === "1", { message: "compteur à 1" });
+    click($(".tk-row .tk-box"));
+    await waitFor(() => !$(".sidebar-nav .count"), { message: "compteur à zéro" });
+  });
+
+  test("dossier : Échap annule un renommage, plusieurs pages remontent ensemble", async () => {
+    click(await waitForSelector(".tree-row", { text: "Dossier" }));
+    click(await waitForSelector(".tile", { text: "cours.pdf" }));
+    await sleep(60);
+    key("F2", {}, $(".explorer-items"));
+    const input = await waitForSelector(".tile input");
+    fill(input, "autre");
+    key("Escape", {}, input);
+    await waitFor(() => !$(".tile input"), { message: "champ fermé" });
+    await sleep(80);
+    assertEqual(mockDb().files[0].name, "cours.pdf", "nom inchangé");
+    const values = { "text/amphi-items": JSON.stringify(["c", "z"]), "text/amphi-page": "c" };
+    const drop = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, "dataTransfer", { value: { getData: (type) => values[type] ?? "", types: Object.keys(values) } });
+    $(".sidebar-section").dispatchEvent(drop);
+    await waitFor(() => saved("c").parentId === null && saved("z").parentId === null, { message: "les deux pages à la racine" });
+  });
+
+  test("dates : changement d'heure, 29 février, fin d'année, dates impossibles", async () => {
+    const { dueDate, datedTask, shortDay } = await import("/src/dates.ts");
+    const day = (d) => (d ? [d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours()] : null);
+    assertEqual(day(dueDate("demain", new Date(2026, 9, 25, 12))), [2026, 10, 26, 0], "lendemain du passage à l'heure d'hiver");
+    assertEqual(day(dueDate("demain", new Date(2026, 2, 29, 12))), [2026, 3, 30, 0], "lendemain du passage à l'heure d'été");
+    assertEqual(day(dueDate("le 12/01", new Date(2026, 11, 31))), [2027, 1, 12, 0], "janvier vu de décembre");
+    assertEqual(day(dueDate("pour le 20/12", new Date(2027, 0, 5))), [2026, 12, 20, 0], "décembre vu de janvier : en retard");
+    assertEqual(day(dueDate("29/02", new Date(2026, 11, 1))), [2028, 2, 29, 0], "29 février");
+    assertEqual(day(dueDate("le 12 octobre 2027", new Date(2026, 11, 1))), [2027, 10, 12, 0], "année écrite");
+    assertEqual(day(dueDate("31/02", new Date(2026, 0, 5))), null, "31 février");
+    assertEqual(day(dueDate("j'ai eu 15/20", new Date(2026, 0, 5))), null, "une note n'est pas une date");
+    assertEqual(datedTask("Lire demain", null, new Date(2026, 11, 31)), "Lire demain — 01/01", "« demain » daté");
+    assertEqual(shortDay(new Date(2028, 8, 1), new Date(2026, 11, 1)), "01/09/2028", "année ajoutée si besoin");
+  });
+
+  noNewErrors();
+});
+
 runAll();
