@@ -9,6 +9,7 @@ import {
   RemoveBlockItem,
   SideMenu,
   SideMenuController,
+  type SideMenuProps,
   SuggestionMenuController,
   useBlockNoteEditor,
   useComponentsContext,
@@ -739,6 +740,30 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     });
   };
 
+  // Barre de mise en forme et poignée : toujours les mêmes composants. Recréés à chaque changement de la page,
+  // ils se refermaient dès la première lettre tapée dans la légende d'une image.
+  const openAIRef = useRef(openAI);
+  openAIRef.current = openAI;
+  const [{ Toolbar, BlockHandle }] = useState(() => {
+    const HandleMenu = () => (
+      <DragHandleMenu>
+        <AIDragHandleItems onOpen={(blockId, action) => openAIRef.current({ blockIds: [blockId], action })} />
+        <RemoveBlockItem>Supprimer</RemoveBlockItem>
+        <BlockColorsItem>Couleurs</BlockColorsItem>
+        <BackToPageOnClose />
+      </DragHandleMenu>
+    );
+    return {
+      Toolbar: () => (
+        <FormattingToolbar>
+          <AIToolbarButton key="ai" onOpen={() => openAIRef.current()} />
+          {getFormattingToolbarItems()}
+        </FormattingToolbar>
+      ),
+      BlockHandle: (props: SideMenuProps) => <SideMenu {...props} dragHandleMenu={HandleMenu} />,
+    };
+  });
+
   const applyJob = (job: Job, how: "replace" | "insert" | "answer") => {
     if (how === "answer" || job.mode === "answer") return;
     let parsed: any[];
@@ -1289,29 +1314,8 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
           if (!pos.prevBlock && sel && sel.anchorOffset === 0) titleRef.current?.focus();
         }}
       >
-        <FormattingToolbarController
-          formattingToolbar={() => (
-            <FormattingToolbar>
-              <AIToolbarButton key="ai" onOpen={() => openAI()} />
-              {getFormattingToolbarItems()}
-            </FormattingToolbar>
-          )}
-        />
-        <SideMenuController
-          sideMenu={(props) => (
-            <SideMenu
-              {...props}
-              dragHandleMenu={() => (
-                <DragHandleMenu>
-                  <AIDragHandleItems onOpen={(blockId, action) => openAI({ blockIds: [blockId], action })} />
-                  <RemoveBlockItem>Supprimer</RemoveBlockItem>
-                  <BlockColorsItem>Couleurs</BlockColorsItem>
-                  <BackToPageOnClose />
-                </DragHandleMenu>
-              )}
-            />
-          )}
-        />
+        <FormattingToolbarController formattingToolbar={Toolbar} />
+        <SideMenuController sideMenu={BlockHandle} />
         <SuggestionMenuController
           triggerCharacter="@"
           shouldOpen={atWordStart}
@@ -1455,7 +1459,10 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
           }} />}
       <ImageActions container={container} recent={recentImage} onTranscribe={transcribe} onRaw={(id) => void transcribeRaw(id)} />
       <AIJobsLayer pageId={page.id} container={container} onApply={applyJob} onApplyAll={() => acceptAll()} cards={!aiPanel} />
-      {inking && <MathInk onClose={() => setInking(false)} onConvert={(png) => void convertDrawing(png)} />}
+      {inking && <MathInk onClose={() => {
+            setInking(false);
+            backToPage(editor);
+          }} onConvert={(png) => void convertDrawing(png)} />}
       {aiTarget && (
         <AIMenu
           target={aiTarget}
