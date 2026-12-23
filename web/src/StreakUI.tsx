@@ -1,12 +1,15 @@
 import "./streak.css";
 import { useEffect, useState } from "react";
 import { Flame } from "lucide-react";
-import { useStreak } from "./streak";
+import { refreshStreak, useStreak } from "./streak";
+import { useToday } from "./dates";
 import { playSound } from "./sounds";
 
 /** Pastille de série pour l'accueil : la flamme, le nombre de jours, et les 7 derniers jours en points. */
 export function StreakChip() {
   const streak = useStreak();
+  const day = useToday();
+  useEffect(refreshStreak, [day]);
   const lit = streak.today;
   const title = streak.current
     ? `${streak.current} jour${streak.current > 1 ? "s" : ""} d'affilée${lit ? "" : " — écris ou révise aujourd'hui pour continuer"} · record ${streak.best}`
