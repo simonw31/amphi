@@ -207,7 +207,8 @@ final class Store {
             ) SELECT id FROM tree
             """, [id]).compactMap { $0["id"] as? String }
         for pageId in ids {
-            run("UPDATE pages SET deleted_at = ? WHERE id = ?", [now, pageId])
+            // Une sous-page déjà à la corbeille garde sa date : elle ne reviendra pas avec sa page parente.
+            run("UPDATE pages SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL", [now, pageId])
             run("DELETE FROM search WHERE page_id = ?", [pageId])
             removeMarkdown(id: pageId)
             for file in query("SELECT id FROM files WHERE page_id = ? AND deleted_at IS NULL", [pageId]) {
