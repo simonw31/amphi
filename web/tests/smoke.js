@@ -932,7 +932,7 @@ const blocsPages = (() => {
     "Clic droit": [line("un"), { type: "chart" }, line("deux")],
     Poignée: [line("un"), line("deux"), line("trois")],
     Légende: [line("un"), image, line("deux")],
-    "Bas de page": [...Array.from({ length: 60 }, (_, i) => line(`ligne ${i}`)), line()],
+    "Bas de page": [...Array.from({ length: 14 }, (_, i) => line(`ligne ${i}`)), line("fin")],
   };
   const now = Date.now() / 1000;
   return {
@@ -1065,12 +1065,14 @@ scenario("Blocs", { url: "/?demo", local: { [MOCK_KEY]: JSON.stringify(blocsPage
   });
 
   test("menu « / » en bas de l'écran : ouvert au-dessus, pas tassé", async () => {
-    await open("Bas de page", "ligne 59");
-    await press("Enter");
-    await typeText("/");
+    // Page courte : environ 200 px sous la dernière ligne, assez pour deux entrées, bien plus de place au-dessus.
+    await open("Bas de page", "fin");
+    await typeText(" /");
     const menu = await waitForSelector(".bn-suggestion-menu");
     await waitFor(() => menuItems().length, { message: "entrées du menu" });
-    await waitFor(() => menu.getBoundingClientRect().height > 250, { message: () => `hauteur du menu : ${menu.getBoundingClientRect().height}` });
+    await sleep(300);
+    const box = menu.getBoundingClientRect();
+    assert(box.height > 250, `menu de ${box.top} à ${box.bottom}`);
     await press("Escape");
   });
 
