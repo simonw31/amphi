@@ -21,10 +21,11 @@ import {
   X,
 } from "lucide-react";
 import { ENGINE_LABEL, setEngine, useAgentStatus, useEngine, useJobs, type Engine, type Job } from "./ai";
-import { call, type FileMeta, type PageMeta, type SearchHit } from "./bridge";
+import { call, composing, type FileMeta, type PageMeta, type SearchHit } from "./bridge";
 import { FileGlyph, hasText, PageGlyph } from "./icons";
 import { fileToBase64 } from "./PageEditor";
 import { undoEdits } from "./agentEdits";
+import { useFollow } from "./useFollow";
 import {
   active,
   cancelRun,
@@ -243,15 +244,7 @@ function Thread({ runs, jobs, pages, now, onOpenPage }: { runs: Run[]; jobs: Job
   const root = runs[0];
   const last = runs[runs.length - 1];
   const scroller = useRef<HTMLDivElement>(null);
-  const first = useRef(true);
-
-  // Arrivée : en bas sans animation ; nouvelle question : glisse jusqu'à elle.
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: first.current ? "auto" : "smooth" });
-    first.current = false;
-  }, [runs.length]);
+  useFollow(scroller, runs.length, `${last.status}${jobs.find((j) => j.id === active.get(last.id))?.partial?.length ?? 0}`);
 
   const scopeKey = (run: Run) => {
     const s = parseScope(run.scope);
@@ -283,6 +276,7 @@ function Thread({ runs, jobs, pages, now, onOpenPage }: { runs: Run[]; jobs: Job
           placement="above"
           followUp
           initial={parseScope(last.scope)}
+          draftKey={root.thread}
           onLaunch={(kind, text, scope) => createRun(kind, text, scope, root.thread)}
         />
       </div>
@@ -582,6 +576,9 @@ function SourcePills({ scope, pages, onOpenPage }: { scope: Scope; pages: PageMe
 
 type Preset = { mission: MissionId; text: string; n: number };
 
+/** Messages commencés et pas envoyés, par conversation (« » : nouvelle conversation). */
+const drafts = new Map<string, string>();
+
 function Composer(props: {
   pages: PageMeta[];
   currentPageId: string | null;
@@ -590,6 +587,8 @@ function Composer(props: {
   followUp?: boolean;
   initial?: Scope;
   preset?: Preset | null;
+  /** Conversation concernée : le brouillon y est gardé si on change d'écran. */
+  draftKey?: string;
   onLaunch: Launch;
 }) {
   const { pages, currentPageId, initial } = props;
@@ -600,7 +599,12 @@ function Composer(props: {
   );
   const [files, setFiles] = useState<Map<string, ScopeFile>>(() => new Map((initial?.files ?? []).map((f) => [f.id, f])));
   const [mission, setMission] = useState<MissionId>("ask");
-  const [text, setText] = useState("");
+  const draftKey = props.draftKey ?? "";
+  const [text, setDraft] = useState(drafts.get(draftKey) ?? "");
+  const setText = (value: string) => {
+    drafts.set(draftKey, value);
+    setDraft(value);
+  };
   const [web, setWeb] = useState(Boolean(initial?.web));
   const [menu, setMenu] = useState<null | "sources" | "mission">(null);
   const [dropping, setDropping] = useState(false);
@@ -798,10 +802,10 @@ function Composer(props: {
           setText(v);
         }}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+          if (e.key === "Enter" && !e.shiftKey && !composing(e)) {
             e.preventDefault();
             submit();
-          } else if (e.key === "Escape" && text) {
+          } else if (e.key === "Escape" && text && !composing(e)) {
             e.preventDefault();
             setText("");
           }
@@ -997,6 +1001,7 @@ function SourcesMenu(props: {
     });
 
   const onKey = (e: ReactKeyboardEvent) => {
+    if (composing(e)) return;
     const it = items[index];
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();

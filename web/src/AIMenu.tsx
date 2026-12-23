@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BLOCK_ACTIONS, CHART_ACTION, ENGINE_LABEL, FORMAT_ACTION, SLIDE_ACTION, TRANSCRIBE_ACTION, setEngine, useAgentStatus, useEngine, type AIAction, type Engine } from "./ai";
+import { composing } from "./bridge";
 
 export type AIMenuTarget = {
   blockIds: string[];
@@ -113,6 +114,7 @@ export function AIMenu({
           }
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
+            if (composing(e)) return;
             if (e.key === "ArrowDown") {
               e.preventDefault();
               setIndex((i) => Math.min(i + 1, items.length - 1));

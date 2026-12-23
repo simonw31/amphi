@@ -28,6 +28,12 @@ export type NativeEvent =
   | { type: "insertImage"; url: string; pageId: string | null; straightened: boolean }
   | { type: "openFile"; id: string };
 
+/**
+ * Touche qui appartient à une saisie en cours de composition (accent mort, saisie chinoise ou japonaise…) : ↵ y valide
+ * le mot, Échap l'annule. Sous WebKit, le ↵ final arrive après `compositionend` : seul `keyCode` 229 le trahit.
+ */
+export const composing = (e: { nativeEvent: KeyboardEvent }) => e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229;
+
 type Handler = { postMessage(message: unknown): Promise<string> };
 
 const native: Handler | undefined = (window as any).webkit?.messageHandlers?.amphi;
