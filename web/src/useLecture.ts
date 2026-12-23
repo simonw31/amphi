@@ -35,7 +35,8 @@ export function useLecture(deps: {
     async (id: string) => {
       const rec = await call<{ segments: string; title: string; pageId: string | null } | null>("getRecording", { id });
       if (!rec) return;
-      if (rec.pageId && currentRef.current?.id !== rec.pageId) await open(rec.pageId);
+      // Autre page, ou autre écran (Accueil, Agents…) avec cette page en arrière-plan : on revient dessus.
+      if (rec.pageId && (currentRef.current?.id !== rec.pageId || !editorRef.current)) await open(rec.pageId);
       const segments: { start: number; text: string }[] = JSON.parse(rec.segments || "[]");
       if (!segments.length) return flash("La transcription est vide : rien à ajouter.");
       window.setTimeout(() => {
