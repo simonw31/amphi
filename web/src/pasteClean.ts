@@ -1,7 +1,7 @@
 // Nettoyage du HTML collé depuis Word, OneNote, Pages, Google Docs… : on garde la structure et la mise en forme
 // utiles (titres, listes, tableaux, gras, italique, souligné, liens, images) et on jette le reste.
 
-const DROP = "style, script, meta, link, title, xml, o\\:p, w\\:sdt, [data-amphi-missing], colgroup";
+const DROP = "style, script, meta, link, title, xml, o\\:p, w\\:sdt[showingplchdr], w\\:sdtpr, [data-amphi-missing], colgroup";
 
 function styleOf(el: Element) {
   return (el.getAttribute("style") ?? "").toLowerCase();
@@ -65,6 +65,8 @@ function rebuildOfficeLists(doc: Document) {
 export function cleanPastedHTML(html: string): string {
   const doc = new DOMParser().parseFromString(html, "text/html");
   doc.querySelectorAll(DROP).forEach((el) => el.remove());
+  // Champs de Word (citation, sommaire) : on garde leur texte, sans le cadre.
+  doc.querySelectorAll("w\\:sdt").forEach((el) => el.replaceWith(...el.childNodes));
   // Commentaires conditionnels d'Office.
   const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_COMMENT);
   const comments: Node[] = [];

@@ -89,7 +89,8 @@ export function pageLinkItems(editor: any, query: string, currentPageId: string)
     icon: <PageGlyph page={p} folder={false} size={18} />,
     onItemClick: () => insert(p.id, p.title),
   }));
-  if (query.trim())
+  // Au-delà de six mots, on écrit une phrase qui commence par « @ », pas un titre : Entrée passe à la ligne.
+  if (query.trim() && query.trim().split(/\s+/).length <= 6)
     items.push({
       title: `Créer « ${query.trim()} »`,
       subtext: "Nouvelle page à côté de celle-ci",
