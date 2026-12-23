@@ -122,7 +122,8 @@ extension Store {
         var text = ""
         for row in rows {
             text += (row["title"] as? String ?? "") + ".\n" + (row["plain"] as? String ?? "") + "\n"
-            if text.count > limit { break }
+            // `utf8.count` est immédiat ; `count` relirait tout le texte à chaque page.
+            if text.utf8.count > limit { break }
         }
         return text
     }
