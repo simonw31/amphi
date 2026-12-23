@@ -906,4 +906,894 @@ scenario("Modules", { url: "/?demo" }, () => {
   noNewErrors();
 });
 
+// ---------------------------------------------------------------------------
+// IA et données : réponses de l'IA et agents pendant qu'on écrit, enregistrement, tableau blanc, import, export
+
+scenario("IA et données", { url: "/?demo" }, () => {
+  /** Comme `test`, puis rend le faux pont à lui-même, même si le test échoue. */
+  const check = (name, fn, options) =>
+    test(
+      name,
+      () =>
+        Promise.resolve(fn()).finally(() => {
+          window.amphiMockSpy = null;
+        }),
+      options,
+    );
+  const native = (e) => window.amphiNative(e);
+  const cmd = async (name) => {
+    native({ type: "command", name });
+    await sleep(350);
+  };
+  const bridge = () => import("/src/bridge.ts");
+  const aiMod = () => import("/src/ai.ts");
+  const T = (t, styles = {}) => [{ type: "text", text: t, styles }];
+  const P = (id, t) => ({ id, type: "paragraph", props: {}, content: T(t), children: [] });
+  async function makePage(title, blocks, extra = {}) {
+    const { call } = await bridge();
+    const page = await call("createPage", { parentId: null, title, icon: "", content: typeof blocks === "string" ? blocks : JSON.stringify(blocks), ...extra });
+    window.dispatchEvent(new CustomEvent("amphi-pages-changed"));
+    await sleep(150);
+    return page;
+  }
+  async function openPage(page) {
+    window.dispatchEvent(new CustomEvent("amphi-open-page", { detail: page.id }));
+    await waitFor(() => $(".page-title")?.value === page.title, { message: `page « ${page.title} » ouverte` });
+    await sleep(250);
+  }
+  const newPage = async (title, blocks) => {
+    const p = await makePage(title, blocks);
+    await openPage(p);
+    return p;
+  };
+  const stored = (page) => mockDb().pages.find((p) => p.id === page.id);
+  const storedText = (page) =>
+    (stored(page).content ? JSON.parse(stored(page).content) : [])
+      .map((b) => (Array.isArray(b.content) ? b.content.map((c) => c.text ?? "").join("") : `<${b.type}>`))
+      .filter(Boolean)
+      .join("|");
+  async function caretInText(text, root = document) {
+    const el = $$(".bn-editor .bn-inline-content", root).find((e) => e.textContent.includes(text));
+    assert(el, `bloc « ${text} » introuvable`);
+    el.closest(".bn-editor").focus();
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    r.collapse(false);
+    const s = getSelection();
+    s.removeAllRanges();
+    s.addRange(r);
+    await sleep(80);
+  }
+  const flush = () => window.amphiFlush();
+  const IMP = { id: "rephrase", label: "Reformuler", icon: "↻", instruction: "x" };
+  async function job(page, blockIds, opts = {}) {
+    const ai = await aiMod();
+    holdAgent();
+    return ai.startJob({
+      pageId: page.id,
+      kind: "block",
+      blockIds,
+      mode: "replace",
+      action: IMP,
+      custom: "",
+      label: "Reformuler",
+      engine: "claude",
+      request: { system: "", prompt: "x", images: [], attachImages: false },
+      ...opts,
+    });
+  }
+  const done = (id, text) => native({ type: "agentDone", id, ok: true, text });
+  const editorText = () =>
+    $$(".scroll .bn-editor .bn-inline-content")
+      .map((e) => e.textContent)
+      .filter(Boolean)
+      .join("|");
+
+  /** Empêche le faux agent de répondre tout seul : le test choisit quand et quoi. */
+  const holdAgent = () => (window.amphiMockSpy = (m) => (m === "runAgent" ? true : undefined));
+  /** Trace une formule à la main et lance sa conversion ; rend la tâche en cours. */
+  async function drawFormula() {
+    const ai = await aiMod();
+    await cmd("drawMath");
+    const c = await waitForSelector(".mink-canvas");
+    const r = c.getBoundingClientRect();
+    const at = (x, y) => ({ bubbles: true, cancelable: true, clientX: r.left + x, clientY: r.top + y, pointerId: 1, pointerType: "mouse", button: 0, buttons: 1, isPrimary: true });
+    c.setPointerCapture = () => {};
+    c.hasPointerCapture = () => false;
+    c.dispatchEvent(new PointerEvent("pointerdown", at(20, 20)));
+    for (let i = 1; i < 9; i++) c.dispatchEvent(new PointerEvent("pointermove", at(20 + i * 8, 20 + i * 5)));
+    c.dispatchEvent(new PointerEvent("pointerup", at(90, 60)));
+    await sleep(100);
+    click(byText(".mink-foot button", "Convertir"));
+    await sleep(300);
+    return waitFor(() => ai.getJobs().find((x) => x.label === "Formule manuscrite"));
+  }
+  async function draw(dx = 0) {
+    click(await waitForSelector('[data-testid="toolbar-freedraw"]', { timeout: 9000 }));
+    await sleep(120);
+    const c = $("canvas.interactive");
+    const r = c.getBoundingClientRect();
+    const o = (x, y) => ({
+      bubbles: true,
+      cancelable: true,
+      clientX: r.left + 300 + dx + x,
+      clientY: r.top + 250 + y,
+      pointerId: 1,
+      pointerType: "mouse",
+      button: 0,
+      buttons: 1,
+      isPrimary: true,
+    });
+    c.setPointerCapture = () => {};
+    c.dispatchEvent(new PointerEvent("pointermove", { ...o(0, 0), buttons: 0 }));
+    c.dispatchEvent(new PointerEvent("pointerdown", o(0, 0)));
+    for (let i = 1; i < 8; i++) {
+      window.dispatchEvent(new PointerEvent("pointermove", o(i * 9, i * 6)));
+      await sleep(20);
+    }
+    window.dispatchEvent(new PointerEvent("pointerup", { ...o(70, 50), buttons: 0 }));
+    await sleep(120);
+  }
+  const strokes = (p) => {
+    try {
+      return JSON.parse(stored(p).content).elements.filter((e) => e.type === "freedraw" && !e.isDeleted).length;
+    } catch {
+      return 0;
+    }
+  };
+  const openBoard = async (t) => {
+    const p = await makePage(t, "", { view: "board" });
+    window.dispatchEvent(new CustomEvent("amphi-open-page", { detail: p.id }));
+    await waitFor(() => $(".board-title")?.value === t, { timeout: 9000 });
+    await sleep(400);
+    return p;
+  };
+  const L = (type, t, children = [], props = {}) => ({ type, props, content: T(t), children });
+  async function docXml(blocks) {
+    const D = await import("/src/exportDoc.ts");
+    const b64 = await D.buildDocx([{ id: "x", title: "T", icon: "", blocks, depth: 0 }]);
+    const u = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const v = new DataView(u.buffer);
+    const out = {};
+    let e = u.length - 22;
+    while (v.getUint32(e, true) !== 0x06054b50) e--;
+    let c = v.getUint32(e + 16, true);
+    for (let n = v.getUint16(e + 10, true); n--;) {
+      const size = v.getUint32(c + 20, true),
+        nl = v.getUint16(c + 28, true),
+        at = v.getUint32(c + 42, true),
+        name = new TextDecoder().decode(u.subarray(c + 46, c + 46 + nl));
+      const start = at + 30 + v.getUint16(at + 26, true) + v.getUint16(at + 28, true);
+      const raw = u.slice(start, start + size);
+      if (/document\.xml$|numbering\.xml$/.test(name))
+        out[name] = v.getUint16(c + 10, true)
+          ? await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).text()
+          : new TextDecoder().decode(raw);
+      c += 46 + nl + v.getUint16(c + 30, true) + v.getUint16(c + 32, true);
+    }
+    const doc = new DOMParser().parseFromString(out["word/document.xml"], "application/xml");
+    return { doc, xml: out["word/document.xml"], num: out["word/numbering.xml"], bad: doc.querySelector("parsererror")?.textContent ?? "" };
+  }
+  const LINKS = [
+    {
+      type: "paragraph",
+      props: {},
+      content: [
+        ...T("Voir "),
+        { type: "pageLink", props: { pageId: "p2", title: "Finance" } },
+        ...T(" et "),
+        { type: "fileRef", props: { fileId: "f1", name: "CM4.pdf", page: 12 } },
+      ],
+      children: [],
+    },
+  ];
+  const palette = async (q) => {
+    document.activeElement?.blur?.();
+    key("k", { metaKey: true }, document.body);
+    const i = await waitForSelector(".palette-input input");
+    fill(i, q);
+    await waitForSelector(".palette-item", { text: "depuis OneNote" });
+    key("Enter", {}, i);
+  };
+  const connectOneNote = async () => {
+    await palette("OneNote");
+    fill(await waitForSelector(".on-token input"), "jeton");
+    click(byText(".on-primary", "Se connecter"));
+    await waitForSelector(".on-row", { text: "Stratégie" });
+    click(byText(".on-primary", "Importer"));
+    await waitForSelector(".on-verdict", { timeout: 15000 });
+  };
+
+  check("l'app démarre", async () => {
+    await booted();
+    await sleep(600);
+  });
+  check("volet de droite : un agent modifie la page, la frappe suivante ne l'écrase pas", async () => {
+    const E = await import("/src/agentEdits.ts");
+    const { call } = await bridge();
+    const right = await makePage("IA A3 droite", [P("c1c1c1c1", "un"), P("c2c2c2c2", "deux")]);
+    await newPage("IA A3 gauche", [P("a1", "gauche")]);
+    const row = await waitForSelector(".tree-row", { text: "IA A3 droite" });
+    await cmd("openSide");
+    await sleep(200);
+    const item = await waitForSelector(".sp-row, .sp-item, .side-picker button, [role=option]", { text: "IA A3 droite", message: "choix" });
+    click(item);
+    await waitFor(() => $$(".bn-editor").length === 2, { message: "volet" });
+    await sleep(300);
+    const pk = right.id.replace(/-/g, "").slice(0, 8);
+    await E.applyEdits([{ page: pk, block: "c1c1c1", action: "replace", markdown: "AGENT" }], await call("listPages"));
+    await sleep(500);
+    await caretInText("deux", $(".side, .side-pane") ?? document);
+    await typeText("!");
+    await sleep(600);
+    await flush();
+    assertEqual(storedText(right), "AGENT|deux!");
+    await cmd("closeSide");
+  });
+
+  check("frappe pendant qu'un agent modifie la page : rien n'est perdu", async () => {
+    const E = await import("/src/agentEdits.ts");
+    const { call } = await bridge();
+    const p = await newPage("IA A4", [P("c1c1c1c1", "un"), P("c2c2c2c2", "deux")]);
+    const pk = p.id.replace(/-/g, "").slice(0, 8);
+    await caretInText("deux");
+    const run = E.applyEdits([{ page: pk, block: "c1c1c1", action: "replace", markdown: "AGENT" }], await call("listPages"));
+    document.execCommand("insertText", false, "X");
+    await run;
+    await sleep(700);
+    await flush();
+    assertEqual(storedText(p), "AGENT|deuxX");
+  });
+
+  check("passage retouché avant d'accepter : la réponse se met dessous", async () => {
+    holdAgent();
+    const ai = await aiMod();
+    const p = await newPage("IA A5", [P("b1", "texte"), P("b2", "fin")]);
+    const ask = async (t, label) => {
+      await caretInText(t);
+      await cmd("aiBlock");
+      const i = await waitForSelector(".ai-menu input");
+      fill(i, label);
+      await sleep(60);
+      key("Enter", {}, i);
+      await sleep(60);
+      return ai
+        .getJobs()
+        .filter((x) => x.pageId === p.id)
+        .pop();
+    };
+    const j = await ask("texte", "Reformuler");
+    await caretInText("texte");
+    await typeText(" AJOUTE");
+    done(j.id, "réponse");
+    await sleep(60);
+    key("Enter", { metaKey: true });
+    await sleep(150);
+    const j2 = await ask("fin", "Reformuler");
+    done(j2.id, "FIN");
+    await sleep(60);
+    key("Enter", { metaKey: true });
+    await sleep(150);
+    await flush();
+    assertEqual(storedText(p), "texte AJOUTE|réponse|FIN");
+  });
+
+  check("annuler un agent garde ce qui a été écrit depuis", async () => {
+    const E = await import("/src/agentEdits.ts");
+    const { call } = await bridge();
+    const p = await newPage("IA A6", [P("c1c1c1c1", "un"), P("c2c2c2c2", "deux")]);
+    const pk = p.id.replace(/-/g, "").slice(0, 8);
+    const edited = await E.applyEdits([{ page: pk, block: "c1c1c1", action: "replace", markdown: "AGENT" }], await call("listPages"));
+    await sleep(500);
+    await caretInText("deux");
+    await typeText(" APRES");
+    await flush();
+    await E.undoEdits(edited);
+    await sleep(500);
+    assertEqual(storedText(p), "un|deux APRES");
+  });
+
+  check("élément supprimé avant d'accepter : la réponse n'est pas perdue", async () => {
+    const ai = await aiMod();
+    const p = await newPage("IA A7", [P("b1", "texte")]);
+    const j = await job(p, ["zz"], { action: { ...IMP, id: "structured" }, target: "math" });
+    done(j.id, "x^2");
+    await sleep(50);
+    await caretInText("texte");
+    key("Enter", { metaKey: true });
+    await sleep(150);
+    assert(ai.getJobs().some((x) => x.id === j.id) && $(".toast"), "réponse perdue en silence");
+  });
+
+  check("formule rendue avec des $$ : nettoyée", async () => {
+    const p = await newPage("IA A7b", [P("b1", "texte"), { id: "m1", type: "math", props: { latex: "x" }, children: [] }]);
+    const j = await job(p, ["m1"], { action: { ...IMP, id: "structured" }, target: "math" });
+    done(j.id, "$$x^2$$");
+    await sleep(50);
+    await caretInText("texte");
+    key("Enter", { metaKey: true });
+    await flush();
+    assertEqual(JSON.parse(stored(p).content)[1].props.latex, "x^2");
+  });
+
+  check("relancer une demande n'affiche plus l'ancien texte", async () => {
+    const ai = await aiMod();
+    const p = await newPage("IA A8", [P("b1", "texte")]);
+    const j = await job(p, ["b1"]);
+    native({ type: "agentProgress", id: j.id, text: "ANCIEN" });
+    native({ type: "agentDone", id: j.id, ok: false, error: "x" });
+    const n = ai.retryJob(ai.getJobs().find((x) => x.id === j.id));
+    const got = ai.getJobs().find((x) => x.id === n.id).partial ?? null;
+    ai.cancelJob(n.id);
+    assertEqual(got, null);
+  });
+
+  check("accepter une réponse s'annule en un geste, sans reprendre la frappe d'avant", async () => {
+    const p = await newPage("IA A10", [P("b1", "texte"), P("b2", "fin")]);
+    const j = await job(p, ["b1"]);
+    await caretInText("fin");
+    await typeText(" TAPE");
+    done(j.id, "ligne 1\n\nligne 2");
+    await sleep(50);
+    key("Enter", { metaKey: true });
+    await sleep(150);
+    const after = editorText();
+    key("z", { metaKey: true });
+    key("z", { ctrlKey: true });
+    await sleep(150);
+    assertEqual([after, editorText()], ["ligne 1|ligne 2|fin TAPE", "texte|fin TAPE"]);
+  });
+
+  check("accepter une réponse laisse le curseur où on écrit", async () => {
+    const p = await newPage("IA A10b", [P("b1", "texte"), P("b2", "fin")]);
+    const j = await job(p, ["b1"]);
+    await caretInText("fin");
+    await typeText(" T");
+    done(j.id, "ligne 1\n\nligne 2");
+    await sleep(50);
+    key("Enter", { metaKey: true });
+    await sleep(150);
+    await typeText("Z");
+    assertEqual(editorText(), "ligne 1|ligne 2|fin TZ");
+  });
+
+  check("plusieurs ajouts d'un agent au même endroit gardent leur ordre", async () => {
+    const E = await import("/src/agentEdits.ts");
+    const { call } = await bridge();
+    const p = await makePage("IA A11", [P("c1c1c1c1", "un"), P("c2c2c2c2", "deux")]);
+    const pk = p.id.replace(/-/g, "").slice(0, 8);
+    const r = await E.applyEdits(
+      [
+        { page: pk, block: "c1c1c1", action: "insert_after", markdown: "A" },
+        { page: pk, block: "c1c1c1", action: "insert_after", markdown: "B" },
+        { page: pk, block: "c2c2c2", action: "replace", markdown: "DEUX" },
+        { page: pk, block: "c2c2c2", action: "insert_after", markdown: "C" },
+      ],
+      await call("listPages"),
+    );
+    assertEqual([storedText(p), r[0].applied, r[0].missed], ["un|A|B|DEUX|C", 4, 0]);
+  });
+
+  check("les encadrés et formules ajoutés par un agent ont un repère", async () => {
+    const E = await import("/src/agentEdits.ts");
+    const { call } = await bridge();
+    const p = await makePage("IA A12", [P("c1c1c1c1", "un")]);
+    const pk = p.id.replace(/-/g, "").slice(0, 8);
+    await E.applyEdits([{ page: pk, block: "c1c1c1", action: "insert_after", markdown: "> [!attention] piege\n\n$$x$$" }], await call("listPages"));
+    const src = await E.anchoredSource((await call("listPages")).find((x) => x.id === p.id));
+    assert(!src.text.includes(":⟧"), src.text);
+  });
+
+  check("JSON entouré de texte et blocs non refermés", async () => {
+    const { parseJsonReply, cleanMarkdown } = await aiMod();
+    const t = (s) => {
+      try {
+        return parseJsonReply(s);
+      } catch (e) {
+        return String(e.message);
+      }
+    };
+    assertEqual(
+      [
+        t('Voici {le} quiz : {"a":1}'),
+        t('{"a":1} Note : {b}'),
+        t('```json\n{"a":{"b":2}}\n```'),
+        t('{"a":"x}y"} fin'),
+        t('{"d":"l1\nl2"}'),
+        cleanMarkdown("```markdown\n# T\n\ntexte"),
+        cleanMarkdown("```md\na\n```\n"),
+        cleanMarkdown("```python\nx\n```"),
+      ],
+      [{ a: 1 }, { a: 1 }, { a: { b: 2 } }, { a: "x}y" }, { d: "l1\nl2" }, "# T\n\ntexte", "a", "```python\nx\n```"],
+    );
+  });
+
+  check("fiche produite : les encadrés sont de vrais encadrés", async () => {
+    await newPage("IA A17", [P("b1", "Du contenu de cours assez long pour une fiche.")]);
+    await cmd("aiSheet");
+    const f = await waitFor(() => mockDb().pages.find((x) => x.title === "Fiche — IA A17"), { timeout: 12000, message: "fiche créée" });
+    const types = JSON.parse(f.content).map((b) => b.type);
+    assert(types.includes("callout"), `${types} ${f.content.slice(0, 900)}`);
+  });
+
+  check("formule manuscrite : le résultat arrive même si on a quitté la page", async () => {
+    const ai = await aiMod();
+    const p = await newPage("IA A9", [P("b1", "texte")]);
+    await caretInText("texte");
+    const j = await drawFormula();
+    await newPage("IA A9 bis", [P("b1", "autre")]);
+    done(j.id, "$$y^2$$");
+    await sleep(400);
+    assertEqual(JSON.parse(stored(p).content).find((b) => b.type === "math")?.props.latex, "y^2");
+  });
+
+  check("tout accepter s'annule en un geste", async () => {
+    const p = await newPage("IA A13", [P("b1", "un"), P("b2", "deux"), P("b3", "fin")]);
+    const a = await job(p, ["b1"]);
+    const b = await job(p, ["b2"]);
+    done(a.id, "UN");
+    done(b.id, "DEUX");
+    await caretInText("fin");
+    key("Enter", { metaKey: true, shiftKey: true });
+    await sleep(100);
+    const after = editorText();
+    key("z", { metaKey: true });
+    key("z", { ctrlKey: true });
+    await sleep(100);
+    assertEqual([after, editorText()], ["UN|DEUX|fin", "un|deux|fin"]);
+  });
+
+  check("les compléments du cours vont en bas de la page", async () => {
+    const p = await newPage("IA A14", [P("b1", "un"), P("b2", "deux")]);
+    const j = await job(p, ["b2"], { mode: "insert", atEnd: true });
+    await caretInText("deux");
+    key("Enter");
+    await typeText("trois");
+    done(j.id, "COMPL");
+    await sleep(50);
+    key("Enter", { metaKey: true });
+    await sleep(100);
+    assertEqual(editorText(), "un|deux|trois|COMPL");
+  });
+
+  check("modification d'agent sans fin, puis réponse coupée", async () => {
+    const E = await import("/src/agentEdits.ts");
+    const r = E.parseEdits(
+      "ok\n<<<EDIT page=aa bloc=b1 action=replace>>>\nun\n<<<EDIT page=aa bloc=b2 action=replace>>>\ndeux\n<<<FIN EDIT>>>\n<<<EDIT page=aa bloc=b3 action=replace>>>\ntro",
+    );
+    assertEqual([r.edits.map((e) => e.markdown), r.cut], [["un", "deux"], true]);
+  });
+
+  check("un agent lit les notes du moment", async () => {
+    const C = await import("/src/agentsCore.tsx");
+    const ai = await aiMod();
+    const p = await newPage("IA A18", [P("b1", "ancien")]);
+    const scope = { pages: [{ id: p.id, title: "IA A18", icon: "", children: false }], files: [] };
+    C.createRun("ask", "Question une", scope);
+    const j1 = await waitFor(() => ai.getJobs().find((x) => x.label === "Question une"));
+    ai.cancelJob(j1.id);
+    await caretInText("ancien");
+    await typeText(" NOUVEAU");
+    await sleep(500);
+    C.createRun("ask", "Question deux", scope);
+    const j2 = await waitFor(() => ai.getJobs().find((x) => x.label === "Question deux"));
+    ai.cancelJob(j2.id);
+    assertIncludes(j2.request.prompt, "ancien NOUVEAU");
+  });
+
+  check("arrêter puis relancer aussitôt : un seul agent", async () => {
+    const C = await import("/src/agentsCore.tsx");
+    const ai = await aiMod();
+    const p = await makePage("IA A19", [P("b1", "x")]);
+    const run = C.createRun("ask", "Question trois", { pages: [{ id: p.id, title: "IA A19", icon: "", children: false }], files: [] });
+    C.cancelRun(run.id);
+    C.relaunch(run.id);
+    await sleep(300);
+    const n = ai.getJobs().filter((x) => x.label === "Question trois").length;
+    ai.getJobs()
+      .filter((x) => x.kind === "agent")
+      .forEach((x) => ai.cancelJob(x.id));
+    assertEqual(n, 1);
+  });
+
+  check("bloc retouché pendant le travail d'un agent : gardé, la proposition dessous", async () => {
+    const E = await import("/src/agentEdits.ts");
+    const { call } = await bridge();
+    const p = await newPage("IA A20", [P("c1c1c1c1", "un"), P("c2c2c2c2", "deux")]);
+    const pages = await call("listPages");
+    const read = new Map();
+    await E.anchoredSource(
+      pages.find((x) => x.id === p.id),
+      read,
+    );
+    await caretInText("deux");
+    await typeText("+");
+    const pk = p.id.replace(/-/g, "").slice(0, 8);
+    const r = await E.applyEdits(
+      [
+        { page: pk, block: "c1c1c1", action: "replace", markdown: "UN" },
+        { page: pk, block: "c2c2c2", action: "replace", markdown: "DEUX" },
+      ],
+      pages,
+      read,
+    );
+    await typeText("Z");
+    const after = editorText();
+    await flush();
+    assertEqual([after, storedText(p), r[0].kept], ["UN|deux+Z|DEUX", "UN|deux+Z|DEUX", 1]);
+    key("z", { metaKey: true });
+    key("z", { ctrlKey: true });
+    key("z", { metaKey: true });
+    key("z", { ctrlKey: true });
+    await sleep(100);
+    assertEqual(editorText(), "un|deux+");
+  });
+
+  check("menu IA : ↵ et Échap pendant une composition", async () => {
+    const ai = await aiMod();
+    const p = await newPage("IA B1", [P("b1", "texte")]);
+    await caretInText("texte");
+    await cmd("aiBlock");
+    const i = await waitForSelector(".ai-menu input");
+    fill(i, "traduis en espagnol");
+    await sleep(50);
+    key("Enter", { isComposing: true }, i);
+    key("Enter", { keyCode: 229 }, i);
+    key("Escape", { isComposing: true }, i);
+    await sleep(80);
+    const open = Boolean($(".ai-menu"));
+    const n = ai.getJobs().filter((x) => x.pageId === p.id).length;
+    if (open) key("Escape", {}, $(".ai-menu input"));
+    assertEqual([open, n], [true, 0]);
+  });
+
+  check("panneau IA : ↵ qui valide une composition, brouillon gardé", async () => {
+    const ai = await aiMod();
+    const p = await newPage("IA B2", [P("b1", "texte")]);
+    const j = await job(p, ["b1"]);
+    done(j.id, "R");
+    const t = await waitForSelector(".aip-ask textarea");
+    fill(t, "essai");
+    await sleep(30);
+    key("Enter", { keyCode: 229 }, t);
+    await sleep(60);
+    const v = t.value;
+    const before = ai.getJobs().length;
+    fill(t, "brouillon");
+    await sleep(30);
+    await cmd("home");
+    await cmd("home");
+    await sleep(200);
+    assertEqual([v, $(".aip-ask textarea")?.value], ["essai", "brouillon"]);
+  });
+
+  check("panneau IA : la vue suit la réponse, sauf si on remonte", async () => {
+    holdAgent();
+    const p = await newPage("IA B4", [P("b1", "texte")]);
+    const j = await job(p, ["b1"]);
+    const scroll = await waitForSelector(".aip-scroll");
+    await sleep(250);
+    let t = "";
+    for (let i = 0; i < 6; i++) {
+      t += `ligne ${i}\n\n`.repeat(12);
+      native({ type: "agentProgress", id: j.id, text: t });
+      await sleep(40);
+    }
+    await sleep(60);
+    const gap = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight;
+    scroll.scrollTop = 50;
+    scroll.dispatchEvent(new Event("scroll"));
+    await sleep(80);
+    native({ type: "agentProgress", id: j.id, text: t + "encore\n\n".repeat(10) });
+    await sleep(100);
+    const top = scroll.scrollTop;
+    (await aiMod()).cancelJob(j.id);
+    assertEqual([gap < 60, top], [true, 50], `ecart ${gap}`);
+  });
+
+  check("compositeur des agents : composition et brouillon gardé", async () => {
+    await cmd("agents");
+    const t = await waitForSelector(".ax-input");
+    await sleep(200);
+    fill(t, "ma question");
+    await sleep(50);
+    key("Enter", { keyCode: 229 }, t);
+    key("Escape", { isComposing: true }, t);
+    await sleep(60);
+    const v = $(".ax-input")?.value;
+    await cmd("home");
+    await cmd("agents");
+    await sleep(200);
+    const w = $(".ax-input")?.value;
+    fill($(".ax-input"), "");
+    await sleep(30);
+    assertEqual([v, w], ["ma question", "ma question"]);
+  });
+
+  check("conversation d'agent : la vue suit la réponse, le brouillon se vide à l'envoi", async () => {
+    holdAgent();
+    const ai = await aiMod();
+    if (!$(".ax-input")) await cmd("agents");
+    const t = await waitForSelector(".ax-input");
+    fill(t, "Longue question");
+    await sleep(60);
+    click($(".ax-send"));
+    const j = await waitFor(() => ai.getJobs().find((x) => x.label === "Longue question"));
+    const scroll = await waitForSelector(".ax-thread");
+    const el = scroll.closest(".ax-scroll");
+    await sleep(300);
+    let x = "";
+    for (let i = 0; i < 12; i++) {
+      x += `ligne ${i}\n\n`.repeat(6);
+      native({ type: "agentProgress", id: j.id, text: x });
+      await sleep(50);
+    }
+    await sleep(150);
+    const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+    ai.cancelJob(j.id);
+    await sleep(80);
+    click(byText(".ax-ghost", "Nouveau"));
+    await sleep(150);
+    assertEqual([gap < 60, $(".ax-input").value], [true, ""], `ecart ${gap}`);
+    await cmd("agents");
+  });
+
+  check(
+    "tableau blanc : le dernier trait est gardé au changement de page",
+    async () => {
+      const p = await openBoard("IA C1");
+      await draw();
+      await newPage("IA C1 bis", [P("b1", "x")]);
+      await sleep(150);
+      assertEqual(strokes(p), 1);
+    },
+    { timeout: 25000 },
+  );
+
+  check(
+    "tableau blanc : un enregistrement en échec est repris",
+    async () => {
+      const p = await openBoard("IA C2");
+      await draw();
+      let fails = 0;
+      window.amphiMockSpy = (m, q) => {
+        if (m === "savePage" && q.id === p.id) {
+          fails++;
+          throw new Error("disque plein");
+        }
+      };
+      await sleep(900);
+      window.amphiMockSpy = null;
+      const f = fails;
+      await sleep(3500);
+      assertEqual([f > 0, strokes(p)], [true, 1]);
+    },
+    { timeout: 25000 },
+  );
+
+  check(
+    "tableau blanc : échec en quittant la page, le dessin revient",
+    async () => {
+      const p = await openBoard("IA C3");
+      await draw();
+      window.amphiMockSpy = (m, q) => {
+        if (m === "savePage" && q.id === p.id) throw new Error("disque plein");
+      };
+      await newPage("IA C3 bis", [P("b1", "x")]);
+      await sleep(300);
+      window.amphiMockSpy = null;
+      window.dispatchEvent(new CustomEvent("amphi-open-page", { detail: p.id }));
+      await waitFor(() => $(".board-title")?.value === "IA C3");
+      await sleep(500);
+      await draw(120);
+      await sleep(1500);
+      assertEqual(strokes(p), 2);
+    },
+    { timeout: 25000 },
+  );
+
+  check("import : après un échec, la fenêtre le dit et se referme", async () => {
+    window.amphiMockSpy = (m) => {
+      if (m === "importDocuments") throw new Error("fichier illisible");
+    };
+    await cmd("importAsPage");
+    await waitForSelector(".import-dialog");
+    click(byText(".import-dialog .primary", "Choisir"));
+    await sleep(200);
+    window.amphiMockSpy = null;
+    const shown = $(".import-dialog")?.textContent ?? "";
+    click(byText(".import-dialog button", "Annuler"));
+    await sleep(120);
+    assertEqual([Boolean($(".import-dialog")), shown.includes("illisible")], [false, true]);
+  });
+
+  check(
+    "enregistrement : double clic sur « Terminer », repères, compléments depuis l'accueil",
+    async () => {
+      const ai = await aiMod();
+      const p = await newPage("IA E1", [P("b1", "notes")]);
+      await cmd("record");
+      await waitForSelector(".rec-btn.stop:not([disabled])");
+      await sleep(4500);
+      await caretInText("notes");
+      await typeText("!");
+      let stops = 0;
+      window.amphiMockSpy = (m) => {
+        if (m === "recStop") stops++;
+      };
+      const b = $(".rec-btn.stop");
+      click(b);
+      click(b);
+      await sleep(500);
+      window.amphiMockSpy = null;
+      const rec = mockDb().recordings.find((r) => r.pageId === p.id);
+      await cmd("home");
+      await sleep(150);
+      click(await waitForSelector(".toast button", { text: "Compléter" }));
+      await sleep(900);
+      const j = ai.getJobs().find((x) => x.label === "Compléments du cours");
+      if (j) ai.cancelJob(j.id);
+      assertEqual([stops, "b1" in JSON.parse(rec.marks || "{}"), Boolean(j)], [1, true, true], $(".toast")?.textContent);
+    },
+    { timeout: 25000 },
+  );
+
+  check("enregistrement : la liste est relue une fois la fin écrite", async () => {
+    await newPage("IA G6", [P("b1", "notes")]);
+    await cmd("record");
+    await waitForSelector(".rec-btn.stop:not([disabled])");
+    await sleep(400);
+    const log = [];
+    const real = mockDb;
+    window.amphiMockSpy = (m) => {
+      if (m === "recStop") {
+        native({ type: "recorder", state: "idle" });
+        return sleep(300).then(() => {
+          log.push("fin");
+          return { id: "x", duration: 65, segments: 0 };
+        });
+      }
+      if (m === "listRecordings") log.push("liste");
+    };
+    click($(".rec-btn.stop"));
+    await sleep(700);
+    window.amphiMockSpy = null;
+    window.clearInterval(window.__recTick);
+    assertEqual(log.at(-1), "liste", log.join());
+  });
+
+  check("export PDF : liens de page et de document", async () => {
+    const D = await import("/src/exportDoc.ts");
+    const h = await D.buildPrintHTML([{ id: "x", title: "T", icon: "", blocks: LINKS, depth: 0 }]);
+    const b = h.slice(h.indexOf("<body>"));
+    assertIncludes(b, "Finance");
+    assertIncludes(b, "CM4.pdf");
+    assertIncludes(b, "p. 12");
+  });
+
+  check("export Word : liens de page et de document", async () => {
+    const { doc } = await docXml(LINKS);
+    assertIncludes(doc.documentElement.textContent, "Finance");
+    assertIncludes(doc.documentElement.textContent, "CM4.pdf · p. 12");
+  });
+
+  check("export Markdown : liens de page et de document", async () => {
+    const D = await import("/src/exportDoc.ts");
+    const m = D.blocksMarkdown(LINKS);
+    assertIncludes(m, "Finance");
+    assertIncludes(m, "CM4.pdf");
+  });
+
+  check("export Word : une puce sous « 1. » ne fait pas repartir la liste", async () => {
+    const { doc } = await docXml([L("numberedListItem", "un", [L("bulletListItem", "x")]), L("numberedListItem", "deux"), L("paragraph", "p"), L("numberedListItem", "autre")]);
+    const ids = [...doc.getElementsByTagName("w:p")].filter((p) => /^(un|deux|autre)$/.test(p.textContent)).map((p) => p.getElementsByTagName("w:numId")[0]?.getAttribute("w:val"));
+    assertEqual([ids[0] === ids[1], ids[1] === ids[2]], [true, false], ids.join());
+  });
+
+  check("export : numéro de départ d'une liste", async () => {
+    const D = await import("/src/exportDoc.ts");
+    const list = [L("numberedListItem", "cinq", [], { start: 5 }), L("numberedListItem", "six")];
+    const h = await D.buildPrintHTML([{ id: "x", title: "T", icon: "", blocks: list, depth: 0 }]);
+    assertIncludes(h.slice(h.indexOf("<body>")), '<ol start="5">');
+    const { num } = await docXml(list);
+    assertIncludes(num, 'w:start w:val="5"');
+  });
+
+  check("export Word : caractères de contrôle et spéciaux", async () => {
+    const { bad, doc } = await docXml([
+      L("paragraph", "a\u0001b\u000bc & <d> \u{1F600}"),
+      { type: "codeBlock", props: { language: "text" }, content: T("x\u0002y"), children: [] },
+    ]);
+    assertEqual(bad, "");
+    assertIncludes(doc.documentElement.textContent, "& <d> \u{1F600}");
+  });
+
+  check("export : couleurs, alignements, en-têtes, cellules fusionnées", async () => {
+    const D = await import("/src/exportDoc.ts");
+    const cell = (t, props = {}) => ({
+      type: "tableCell",
+      props: { colspan: 1, rowspan: 1, backgroundColor: "default", textColor: "default", textAlignment: "left", ...props },
+      content: T(t),
+    });
+    const bl = [
+      L("paragraph", "rouge", [], { textColor: "red", backgroundColor: "yellow" }),
+      L("heading", "centre", [], { level: 2, textAlignment: "center" }),
+      {
+        type: "table",
+        props: {},
+        children: [],
+        content: {
+          type: "tableContent",
+          headerCols: 1,
+          columnWidths: [null, null],
+          rows: [{ cells: [cell("tete"), cell("bleu", { textColor: "blue", textAlignment: "right" })] }, { cells: [cell("large", { colspan: 2 })] }],
+        },
+      },
+    ];
+    const h = await D.buildPrintHTML([{ id: "x", title: "T", icon: "", blocks: bl, depth: 0 }]);
+    const b = h.slice(h.indexOf("<body>"));
+    const { xml } = await docXml(bl);
+    const missing = [];
+    for (const w of ["color:#D44C47", "background:#FBF3DB", "text-align:center", "<th", "color:#337EA9", "text-align:right", 'colspan="2"'])
+      if (!b.includes(w)) missing.push("html " + w);
+    for (const w of ["D44C47", "FBF3DB", "337EA9", 'w:jc w:val="right"', 'w:gridSpan w:val="2"']) if (!xml.includes(w)) missing.push("docx " + w);
+    assertEqual(missing, []);
+  });
+
+  check(
+    "OneNote : réessayer range la sous-page sous sa page, sans doublon",
+    async () => {
+      const named = (title) => mockDb().pages.filter((p) => p.title === title);
+      // TD 1 : la page n'est pas créée. Cours 1 : la page est créée, puis sa lecture échoue.
+      window.amphiMockSpy = (m, q) => {
+        if (m === "createPage" && q.title === "TD 1") throw new Error("coupure");
+        if (m === "onenotePage" && q.id === "p3") throw new Error("coupure");
+      };
+      await connectOneNote();
+      const before = [named("TD 1").length, named("Cours 1").length];
+      const calls = [];
+      window.amphiMockSpy = (m) => {
+        calls.push(m);
+      };
+      click(byText(".on-ghost", "Réessayer"));
+      await waitFor(() => $(".on-verdict") && !byText(".on-ghost", "Réessayer"), { timeout: 9000 });
+      click($('.on-dialog [aria-label="Fermer"]'));
+      await sleep(300);
+      assertEqual(before, [0, 1], "état après la coupure");
+      assertEqual([named("TD 1").length, named("Cours 1").length], [1, 1], "pas de doublon");
+      assertEqual(mockDb().pages.find((p) => p.id === named("TD 1")[0].parentId)?.title, "CM 1", "sous-page sous sa page");
+      assert(named("Cours 1")[0].content, "la page créée avant la coupure est remplie");
+      assert(calls.lastIndexOf("listPages") > calls.lastIndexOf("savePage"), "liste des pages relue après l'import");
+    },
+    { timeout: 25000 },
+  );
+
+  check("flashcards : une réponse vide est signalée", async () => {
+    const ai = await aiMod();
+    await newPage("IA G3", [P("b1", "des notes assez longues pour produire des cartes. ".repeat(8))]);
+    await cmd("aiCards");
+    const j = await waitFor(() => ai.getJobs().find((x) => x.status === "running" || x.status === "queued"));
+    done(j.id, '{"cards":[]}');
+    await sleep(300);
+    assert(!/0 flashcards/.test($(".toast")?.textContent ?? ""), $(".toast")?.textContent);
+  });
+
+  check("formule manuscrite : le dessin reste dans la page pendant la conversion", async () => {
+    const ai = await aiMod();
+    const p = await newPage("IA G5", [P("b1", "texte")]);
+    await caretInText("texte");
+    const j = await drawFormula();
+    await flush();
+    const during = JSON.parse(stored(p).content).some((b) => b.type === "image" && b.props.url);
+    done(j.id, "x^2");
+    await sleep(200);
+    await flush();
+    window.amphiMockSpy = null;
+    const after = JSON.parse(stored(p).content);
+    assertEqual([during, after.filter((b) => b.type === "image").length, after.find((b) => b.type === "math")?.props.latex], [true, 0, "x^2"]);
+  });
+
+  noNewErrors();
+});
+
 runAll();
