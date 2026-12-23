@@ -232,6 +232,8 @@ extension Store {
 
     func exportMarkdown(id: String, title: String, markdown: String) {
         removeMarkdown(id: id)
+        // Page à la corbeille (dernier enregistrement de l'éditeur qui se ferme) : sa copie ne doit pas revenir.
+        guard !query("SELECT 1 AS ok FROM pages WHERE id = ? AND deleted_at IS NULL", [id]).isEmpty else { return }
         let cleaned = title
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")
