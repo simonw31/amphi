@@ -961,6 +961,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             NSWorkspace.shared.open(url)
             return decisionHandler(.cancel)
         }
+        // Fichier ou lien déposé hors d'une zone prévue : WebKit le chargerait à la place de toute l'interface.
+        if action.targetFrame?.isMainFrame == true, let url = action.request.url,
+           url.scheme != SchemeHandler.scheme || url.host != "app",
+           ProcessInfo.processInfo.environment["AMPHI_DEV_URL"] == nil {
+            Log.info("Navigation refusée : \(url.scheme ?? "?")")
+            return decisionHandler(.cancel)
+        }
         decisionHandler(.allow)
     }
 
