@@ -55,7 +55,8 @@ import { markActive } from "./streak";
 import { markAuthors } from "./authors";
 import { MathInk } from "./MathInk";
 import { glowBlocks } from "./glow";
-import { registerLiveEditor } from "./liveEditors";
+import { liveEditor, newUndoStep, registerLiveEditor } from "./liveEditors";
+import { replaceBlock } from "./agentEdits";
 import { enrichBlocks } from "./richMarkdown";
 import { useGhost } from "./Ghost";
 import { CodeRunner, blockMenuItems, normalizeLanguage, type RunResult } from "./BlockTools";
@@ -105,6 +106,7 @@ import {
   isQuestion,
   CHART_ACTION,
   CODE_ACTIONS,
+  cleanLatex,
   cleanMarkdown,
   currentEngine,
   getAutoTranscribe,
@@ -585,6 +587,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
         custom,
         label: custom,
         target: single.type,
+        source: JSON.stringify(single.props),
         excerpt: single.type === "chart" ? `Graphique ${single.props?.title ?? ""}`.trim() : single.type === "diagram" ? "Schéma" : "Formule",
         engine: currentEngine(),
         request: { ...request, images: [], attachImages: false },
@@ -619,6 +622,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
       kind: "block",
       blockIds,
       excerpt: blocksToText(blocks).replace(/\s+/g, " ").trim().slice(0, 280),
+      source: editor.blocksToMarkdownLossy(blocks),
       mode: action.id === "slide" || action.id === "chart" ? "insert" : "replace",
       action,
       custom,
@@ -667,20 +671,28 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     if (job.action.id === "structured") {
       snapshotBeforeAI(page.id);
       const block = editor.getBlock(job.blockIds[0]) as any;
-      if (block) {
-        const text = cleanMarkdown(job.result ?? "").replace(/^```\w*\n?|```$/g, "").trim();
-        try {
-          if (job.target === "chart") {
-            const spec = parseJsonReply<Record<string, string>>(text);
-            editor.updateBlock(block, { props: { kind: spec.kind ?? block.props.kind, title: spec.title ?? "", unit: spec.unit ?? "", data: spec.data ?? block.props.data } } as any);
-          } else if (job.target === "diagram") {
-            editor.updateBlock(block, { props: { code: text } } as any);
-          } else {
-            editor.updateBlock(block, { props: { latex: text } } as any);
-          }
-        } catch {
-          onToast("Réponse illisible, rien n'a été changé.");
+      if (!block) return onToast("Cet élément n'existe plus dans la page : copie la réponse depuis le panneau.");
+      const text = cleanMarkdown(job.result ?? "").replace(/^```\w*\n?|```$/g, "").trim();
+      try {
+        let props: Record<string, string>;
+        if (job.target === "chart") {
+          const spec = parseJsonReply<Record<string, string>>(text);
+          props = { kind: spec.kind ?? block.props.kind, title: spec.title ?? "", unit: spec.unit ?? "", data: spec.data ?? block.props.data };
+        } else {
+          const code = job.target === "diagram" ? text : cleanLatex(text);
+          if (!code) throw new Error("vide");
+          props = job.target === "diagram" ? { code } : { latex: code };
         }
+        editor.transact((tr) => {
+          newUndoStep(tr);
+          if (job.source === undefined || job.source === JSON.stringify(block.props)) editor.updateBlock(block, { props } as any);
+          else {
+            editor.insertBlocks([{ type: block.type, props } as any], block, "after");
+            onToast("Tu as modifié cet élément entre-temps : la version de l'IA est ajoutée dessous.");
+          }
+        });
+      } catch {
+        onToast("Réponse illisible, rien n'a été changé.");
       }
       return removeJob(job.id);
     }
@@ -695,18 +707,26 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     } else {
       parsed = enrichBlocks(editor.tryParseMarkdownToBlocks(cleanMarkdown(job.result ?? "")) as any[]);
     }
-    if (!parsed.length) return removeJob(job.id);
-    const existing = job.blockIds.map((id) => editor.getBlock(id)).filter(Boolean) as any[];
+    if (!parsed.length) {
+      onToast("La réponse est vide, rien n'a été changé.");
+      return removeJob(job.id);
+    }
+    const existing = job.atEnd ? editor.document.slice(-1) as any[] : job.blockIds.map((id) => editor.getBlock(id)).filter(Boolean) as any[];
     if (!existing.length) {
       // Le passage a été supprimé entre-temps : on ne colle pas la réponse au hasard, elle reste disponible.
       onToast("Ce passage n'existe plus dans la page : copie la réponse depuis le panneau et colle-la où tu veux.");
       return;
     }
     snapshotBeforeAI(page.id);
-    const inserted: any[] =
-      how === "replace"
+    // Passage modifié depuis la demande : la réponse va dessous, ce qui a été tapé n'est jamais effacé.
+    const changed = how === "replace" && job.source !== undefined && job.source !== editor.blocksToMarkdownLossy(existing);
+    if (changed) onToast("Tu as modifié ce passage entre-temps : la réponse est ajoutée dessous.");
+    const inserted: any[] = editor.transact((tr) => {
+      newUndoStep(tr);
+      return how === "replace" && !changed
         ? (editor.replaceBlocks(existing, parsed) as any).insertedBlocks ?? []
         : (editor.insertBlocks(parsed, existing[existing.length - 1], "after") as any[]) ?? [];
+    });
     removeJob(job.id);
     playSound("apply");
     glowBlocks(inserted.map((b: any) => b.id));
@@ -778,11 +798,14 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     // Une réponse retirée entre-temps (autre réponse appliquée sur le même passage) est sautée.
     // La plus récente d'abord : sur un même passage, c'est elle qui s'applique.
     let applied = 0;
-    [...done].reverse().forEach((job) => {
-      if (!getJobs().some((j) => j.id === job.id)) return;
-      applyJob(job, job.mode);
-      applied++;
-    });
+    // Tout accepter est un seul geste : un seul ⌘Z le défait.
+    editor.transact(() =>
+      [...done].reverse().forEach((job) => {
+        if (!getJobs().some((j) => j.id === job.id)) return;
+        applyJob(job, job.mode);
+        applied++;
+      }),
+    );
     return applied;
   };
 
@@ -938,6 +961,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
         pageId: page.id,
         kind: "block",
         blockIds: [last.id],
+        atEnd: true,
         mode: "insert",
         action: { id: "write", label: "Compléter avec le cours", icon: "🎙", instruction: "" },
         custom: "",
@@ -1065,8 +1089,14 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
    * et le LaTeX remplace l'attente. En cas d'échec, le dessin reste dans la page en image : rien n'est perdu.
    */
   const convertDrawing = async (png: string) => {
+    let url: string;
+    try {
+      url = await call<string>("uploadImage", { pageId: page.id, data: png });
+    } catch {
+      // Le pad reste ouvert : le dessin n'est pas perdu.
+      return onToast("Ton dessin n'a pas pu être enregistré. Réessaie.");
+    }
     setInking(false);
-    const url = await call<string>("uploadImage", { pageId: page.id, data: png });
     const [placeholder] = insertAfterCursor([{ type: "math", props: { latex: "\\text{Lecture de ta formule…}" } }]);
     if (!placeholder) return;
     onToast("Conversion de ta formule en LaTeX…");
@@ -1091,20 +1121,20 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
       },
     });
     try {
-      const raw = await job.done;
-      const latex = cleanMarkdown(raw)
-        .replace(/^```(?:latex|tex)?\s*|```\s*$/g, "")
-        .replace(/^\$+|\$+$/g, "")
-        .replace(/^\\\[|\\\]$/g, "")
-        .trim();
+      const latex = cleanLatex(await job.done);
+      // Page quittée entre-temps : cet éditeur n'enregistre plus, la formule va dans la page elle-même.
+      if (liveEditor(page.id)?.editor !== editor) {
+        if (!latex) throw new Error("vide");
+        await replaceBlock(page.id, placeholder.id, { type: "math", props: { latex } });
+        return;
+      }
       const block = editor.getBlock(placeholder.id);
       if (!block || !latex) throw new Error("vide");
       editor.updateBlock(block, { props: { latex } } as any);
       playSound("apply");
       glowBlocks([placeholder.id]);
     } catch {
-      const block = editor.getBlock(placeholder.id);
-      if (block) editor.replaceBlocks([block], [{ type: "image", props: { url } } as any]);
+      await replaceBlock(page.id, placeholder.id, { type: "image", props: { url } });
       onToast("Formule non convertie : ton dessin est gardé en image. Réessaie ou écris-la en LaTeX.");
     } finally {
       removeJob(job.id);

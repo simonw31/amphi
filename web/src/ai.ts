@@ -240,18 +240,60 @@ export function pagePrompt(task: PageTask, pageTitle: string, markdown: string) 
   };
 }
 
-/** Extrait le premier objet JSON d'une réponse (même entourée de texte ou de ```json). */
+/**
+ * Extrait le premier objet JSON lisible d'une réponse, même entourée de texte ou de ```json : on suit les accolades
+ * (hors des chaînes), et un vrai retour à la ligne dans une chaîne est accepté.
+ */
 export function parseJsonReply<T>(text: string): T {
-  const start = text.indexOf("{");
-  const end = text.lastIndexOf("}");
-  if (start < 0 || end < start) throw new Error("La réponse ne contient pas de JSON.");
-  return JSON.parse(text.slice(start, end + 1)) as T;
+  let start = text.indexOf("{");
+  if (start < 0) throw new Error("La réponse ne contient pas de JSON.");
+  for (; start >= 0; start = text.indexOf("{", start + 1)) {
+    let json = "";
+    let depth = 0;
+    let quoted = false;
+    for (let i = start; i < text.length; i++) {
+      const c = text[i];
+      if (quoted && c === "\\") {
+        json += c + (text[++i] ?? "");
+        continue;
+      }
+      if (c === '"') quoted = !quoted;
+      else if (!quoted && c === "{") depth++;
+      else if (!quoted && c === "}") depth--;
+      json += quoted && c < " " ? JSON.stringify(c).slice(1, -1) : c;
+      if (depth) continue;
+      try {
+        return JSON.parse(json) as T;
+      } catch {
+        break; // des accolades dans une phrase : on cherche plus loin
+      }
+    }
+  }
+  throw new Error("La réponse est incomplète ou illisible. Réessaie.");
 }
 
-/** Retire un éventuel ```markdown … ``` qui entourerait toute la réponse. */
+/** Retire un éventuel ```markdown … ``` qui entourerait toute la réponse, même s'il n'est pas refermé. */
 export function cleanMarkdown(text: string) {
-  const fenced = text.trim().match(/^```(?:markdown|md)?\n([\s\S]*)\n```$/);
-  return (fenced ? fenced[1] : text).trim();
+  const trimmed = text.trim();
+  const open = trimmed.match(/^```(markdown|md)?[ \t]*\n/);
+  if (!open) return trimmed;
+  const body = trimmed.slice(open[0].length);
+  const fences = body.match(/^\s*```.*$/gm) ?? [];
+  const closed = /(^|\n)```$/.test(body);
+  // Sans « markdown », la réponse peut simplement commencer par un bloc de code : la première barrière qui suit le referme.
+  if (!open[1] && (!closed || (fences.length > 1 && fences[0]?.trim() === "```"))) return trimmed;
+  // Nombre impair de barrières : la dernière referme l'enveloppe. Pair : elle referme un bloc de code du contenu.
+  return (closed && fences.length % 2 ? body.replace(/(^|\n)```$/, "") : body).trim();
+}
+
+/** LaTeX seul : sans bloc de code, ni $, ni \\[ \\] autour. */
+export function cleanLatex(text: string) {
+  return text
+    .trim()
+    .replace(/^```\w*\s*|\s*```$/g, "")
+    .trim()
+    .replace(/^(?:\$+|\\\[|\\\()|(?:\$+|\\\]|\\\))$/g, "")
+    .trim();
 }
 
 // ---------------------------------------------------------------------------
@@ -266,6 +308,10 @@ export type Job = {
   /** Début du texte confié à l'agent, rappelé dans le panneau Assistant. */
   excerpt?: string;
   blockIds: string[];
+  /** Contenu du passage au moment de la demande : s'il a changé depuis, la réponse ne l'efface pas. */
+  source?: string;
+  /** Se place à la fin de la page, où qu'elle soit rendue quand on accepte. */
+  atEnd?: boolean;
   /** answer : une réponse à lire (question, explication), rien à appliquer dans la page. */
   mode: "replace" | "insert" | "answer";
   action: AIAction;
@@ -364,7 +410,7 @@ export function startJob(job: Omit<Job, "id" | "startedAt" | "status">): { id: s
 
 export function retryJob(job: Job, engine: Engine = job.engine) {
   removeJob(job.id);
-  const { id: _id, startedAt: _s, status: _st, result: _r, error: _e, code: _c, ...rest } = job;
+  const { id: _id, startedAt: _s, status: _st, result: _r, error: _e, code: _c, partial: _p, step: _st2, ...rest } = job;
   return startJob({ ...rest, engine });
 }
 
