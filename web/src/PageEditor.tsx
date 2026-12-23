@@ -16,7 +16,7 @@ import {
   useExtensionState,
 } from "@blocknote/react";
 import { BlockNoteView } from "@blocknote/mantine";
-import { FilePanelExtension, SideMenuExtension, SuggestionMenu } from "@blocknote/core/extensions";
+import { FilePanelExtension, SideMenuExtension } from "@blocknote/core/extensions";
 import { fr } from "@blocknote/core/locales";
 import { syntaxHighlighter } from "@blocknote/code-block";
 import {
@@ -38,7 +38,7 @@ import {
   Type,
 } from "lucide-react";
 import { call, type Page } from "./bridge";
-import { blockKeys, continueAfter, replaceLine } from "./blockKeys";
+import { blockKeys, copiedBlocks, continueAfter, replaceLine } from "./blockKeys";
 import { atWordStart, closesMenu, filterMenu, passEmptyMenuKeys } from "./slashMenu";
 import { EmojiPicker } from "./EmojiPicker";
 import { AIMenu, type AIMenuTarget } from "./AIMenu";
@@ -235,6 +235,33 @@ const isEmptyText = (block: any) => isBlank(block?.content) && !block.children?.
 const isEmptyBlock = (block: any) => block?.type === "paragraph" && isEmptyText(block);
 
 const LIST_TYPES = new Set(["bulletListItem", "numberedListItem", "checkListItem", "toggleListItem"]);
+
+/** Collage enrichi qui n'est que du texte : à l'endroit du curseur, à la place de la sélection. Faux : à insérer en blocs. */
+function pasteText(editor: any, blocks: any[]): boolean {
+  const all = allBlocks(blocks);
+  if (!all.every((b) => editor.schema.blockSchema[b.type]?.content === "inline")) return false;
+  const { selection } = editor.prosemirrorState;
+  if ("node" in selection) return false;
+  if (selection.$from.parent.type.spec.code) {
+    const line = (b: any) => (typeof b.content === "string" ? b.content : (b.content ?? []).map((c: any) => c.text ?? c.content?.map((t: any) => t.text).join("") ?? "").join(""));
+    return editor.prosemirrorView.pasteText(all.map(line).join("\n").replace(/\u00a0/g, " "));
+  }
+  if (blocks.some((b) => LIST_TYPES.has(b.type))) return false;
+  // Sur une puce, plusieurs paragraphes se rangent dessous (insertAtCursor) ; un mot ou une phrase s'écrit dedans.
+  const current = editor.getTextCursorPosition().block;
+  if (LIST_TYPES.has(current.type) && blocks.length > 1) return false;
+  if (current.type !== "paragraph" && blocks.length > 1 && isEmptyText(current)) {
+    // Titre ou encadré vide : le premier paragraphe le remplit, les autres suivent.
+    editor.transact(() => {
+      editor.updateBlock(current, { content: blocks[0].content });
+      const added = editor.insertBlocks(blocks.slice(1), current, "after");
+      editor.setTextCursorPosition(added[added.length - 1], "end");
+    });
+    return true;
+  }
+  editor.pasteHTML(editor.blocksToFullHTML(blocks), true);
+  return true;
+}
 
 /**
  * Insère des blocs au curseur sans casser une liste. Dans une liste, une photo ou un collage qui n'est pas
@@ -443,6 +470,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
       extensions: [syntaxHighlighter, blockKeys],
       // ⇥ décale les blocs même quand la barre de mise en forme est affichée (plusieurs puces sélectionnées).
       tabBehavior: "prefer-indent",
+      _tiptapOptions: { editorProps: { transformCopied: copiedBlocks } },
       initialContent: parseContent(page.content) as any,
       dictionary: { ...fr, placeholders: { ...fr.placeholders, default: "Écris, ou tape « / » pour les outils et « @ » pour citer une page" } },
       tables: { splitCells: true, cellBackgroundColor: true, cellTextColor: true, headers: true },
@@ -882,13 +910,20 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
       paste: ({ html, images, source }) => {
         const blocks = htmlToBlocks(html);
         if (!blocks.length) return onToast("Rien à coller.");
-        const current = editor.getTextCursorPosition().block as any;
-        const inList = LIST_TYPES.has(current?.type) && !blocks.every((b: any) => LIST_TYPES.has(b.type));
-        const inserted = insertAtCursor(editor, blocks);
-        // Dans une liste, le curseur reste sur la puce pour continuer à écrire.
-        const last = inserted[inserted.length - 1];
-        if (inList) editor.setTextCursorPosition(editor.getBlock(current.id) ?? current, "end");
-        else if (last) editor.setTextCursorPosition(last, last.type === "image" ? "start" : "end");
+        if (pasteText(editor, blocks)) return;
+        // Ce qui est collé remplace le texte sélectionné (un bloc sélectionné, lui, reste).
+        if (!("node" in editor.prosemirrorState.selection)) editor._tiptapEditor.commands.deleteSelection();
+        const inserted = editor.transact(() => {
+          const current = editor.getTextCursorPosition().block as any;
+          const inList = LIST_TYPES.has(current?.type) && !blocks.every((b: any) => LIST_TYPES.has(b.type));
+          const added = insertAtCursor(editor, blocks);
+          // Dans une liste, le curseur reste sur la puce pour continuer à écrire.
+          const last = added[added.length - 1];
+          if (inList) editor.setTextCursorPosition(editor.getBlock(current.id) ?? current, "end");
+          else if (last && (schema.blockSchema as any)[last.type]?.content === "none") continueAfter(editor, added);
+          else if (last) editor.setTextCursorPosition(last, "end");
+          return added;
+        });
         const imageIds = allBlocks(inserted).filter((b) => b.type === "image").map((b) => b.id);
         if (!images && !imageIds.length) return;
         const label = source === "rtf" ? "Pages" : source === "webarchive" || source === "html" ? "le document" : "le presse-papiers";

@@ -57,6 +57,30 @@ function indentCode(editor: any, back: boolean): boolean {
 
 const inCode = (editor: any) => Boolean(editor.prosemirrorState.selection.$from.parent.type.spec.code);
 
+/**
+ * ⌘A : toute la page. Le navigateur oublie une image, un graphique ou un tableau au début ou à la fin,
+ * et ne sélectionne parfois rien du tout (page avec des graphiques, un tableau, du code).
+ */
+function selectWholePage(editor: any): boolean {
+  const { commands } = editor._tiptapEditor;
+  const { doc } = editor.prosemirrorState;
+  const first = editor.document[0];
+  let last = editor.document[editor.document.length - 1];
+  while (last?.children.length) last = last.children[last.children.length - 1];
+  const isText = (block: any) => editor.schema.blockSchema[block?.type]?.content === "inline";
+  if (!isText(first) || !isText(last)) return commands.selectAll();
+  // Du premier au dernier caractère, comme une sélection à la souris.
+  let from = -1;
+  let to = -1;
+  doc.descendants((node: any, at: number) => {
+    if (!node.isTextblock) return true;
+    if (from < 0) from = at + 1;
+    to = at + 1 + node.content.size;
+    return false;
+  });
+  return commands.setTextSelection({ from, to });
+}
+
 export const blockKeys = createExtension({
   key: "amphi-block-keys",
   keyboardShortcuts: {
@@ -67,8 +91,17 @@ export const blockKeys = createExtension({
     // Échap ferme les menus ; il ne doit pas faire perdre le curseur.
     Escape: ({ editor }) => !menuOpen(editor),
     ArrowDown: ({ editor }) => leaveLastBlock(editor),
+    "Mod-a": ({ editor }) => selectWholePage(editor),
+    // Toute la page sélectionnée : on l'efface, comme avec du texte (l'éditeur ne sait pas couper une page en deux).
+    Enter: ({ editor }) => editor.prosemirrorState.selection.from === 0 && editor._tiptapEditor.commands.deleteSelection(),
   },
 });
+
+/** Toute la page copiée : ses blocs, sans la page qui les contient (collée, elle se rangeait sous la ligne du curseur). */
+export function copiedBlocks(slice: any): any {
+  const page = slice.content.firstChild;
+  return page?.type.name === "blockGroup" && !slice.openStart ? new slice.constructor(page.content, 0, 0) : slice;
+}
 
 /** Raccourcis du bloc de code : « ``` » sans langage prend celui par défaut, et ⇥ est géré par blockKeys. */
 export function codeKeys(extension: any, language: (typed: string) => string) {
