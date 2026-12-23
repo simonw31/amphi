@@ -30,6 +30,7 @@ import { call, type PageMeta } from "./bridge";
 import { DAY, datedTask, dueDate, startOfDay, useToday } from "./dates";
 import { composing } from "./keys";
 import { addTask, setTaskChecked } from "./notesSync";
+import { registerFlusher } from "./PageEditor";
 import { StreakChip } from "./StreakUI";
 import { useDetections } from "./detectStore";
 import "./detections.css";
@@ -734,11 +735,18 @@ function ScratchWidget() {
       latest.current = raw ?? "";
       setText(raw ?? "");
     });
-    // On enregistre ce qui reste en attente si l'accueil se ferme.
-    return () => {
+    // On enregistre ce qui reste en attente si l'accueil se ferme, ou si l'app se quitte.
+    const flush = async () => {
       if (pending.current === undefined) return;
       window.clearTimeout(pending.current);
-      void call("setPref", { key: "home.scratch", value: latest.current });
+      pending.current = undefined;
+      await call("setPref", { key: "home.scratch", value: latest.current });
+      setSaved(true);
+    };
+    const unregister = registerFlusher(flush);
+    return () => {
+      unregister();
+      void flush();
     };
   }, []);
 
@@ -750,7 +758,7 @@ function ScratchWidget() {
     pending.current = window.setTimeout(async () => {
       pending.current = undefined;
       await call("setPref", { key: "home.scratch", value });
-      setSaved(true);
+      if (latest.current === value) setSaved(true);
     }, 500);
   };
 

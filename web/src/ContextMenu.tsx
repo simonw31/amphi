@@ -38,8 +38,9 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const r = el.getBoundingClientRect();
-    setPos({ x: Math.max(8, Math.min(x, window.innerWidth - r.width - 8)), y: Math.max(8, Math.min(y, window.innerHeight - r.height - 8)) });
+    // Taille finale (offset…) : le rectangle à l'écran est encore réduit par l'animation d'ouverture.
+    const [w, h] = [el.offsetWidth, el.offsetHeight];
+    setPos({ x: Math.max(8, Math.min(x, window.innerWidth - w - 8)), y: Math.max(8, Math.min(y, window.innerHeight - h - 8)) });
   }, [x, y]);
 
   useEffect(() => {

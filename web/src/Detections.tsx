@@ -37,7 +37,7 @@ export function Detections({ onOpenPage, onAdded }: { onOpenPage(id: string): vo
                   <button onClick={() => onOpenPage(p.pageId)}>
                     <span className="dt-point-text">{p.sentence}</span>
                     <span className="dt-page">
-                      <FileText size={11} aria-hidden /> {p.pageTitle}
+                      <FileText size={11} aria-hidden /> <span>{p.pageTitle}</span>
                     </span>
                   </button>
                 </li>
@@ -54,6 +54,7 @@ function Row({ item, index, onOpenPage, onAccept, onIgnore }: { item: Detected; 
   const [date, setDate] = useState(item.date ?? "");
   const [leaving, setLeaving] = useState<"added" | "ignored" | null>(null);
   const go = (what: "added" | "ignored") => {
+    if (leaving) return; // double clic : la tâche ne s'ajoute qu'une fois
     setLeaving(what);
     window.setTimeout(() => (what === "added" ? onAccept(date || null) : onIgnore()), 280);
   };
@@ -63,7 +64,7 @@ function Row({ item, index, onOpenPage, onAccept, onIgnore }: { item: Detected; 
       <div className="dt-main">
         <p className="dt-sentence">{item.sentence}</p>
         <button className="dt-page" onClick={() => onOpenPage(item.pageId)}>
-          <FileText size={11} aria-hidden /> {item.pageTitle}
+          <FileText size={11} aria-hidden /> <span>{item.pageTitle}</span>
         </button>
       </div>
       <label className={`dt-date${date ? " set" : ""}`} title={date ? "Échéance" : "Date à renseigner"}>

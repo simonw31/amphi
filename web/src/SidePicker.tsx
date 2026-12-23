@@ -42,7 +42,7 @@ export function SidePicker({
     };
   }, []);
 
-  const titleOf = (id: string | null) => pages.find((p) => p.id === id)?.title || "Sans titre";
+  const titleOf = (id: string | null) => (id ? pages.find((p) => p.id === id)?.title || "Sans titre" : "Mes cours");
 
   const groups = useMemo(() => {
     // Le cours : la page ouverte, son dossier et le dossier au-dessus.
