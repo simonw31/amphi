@@ -124,6 +124,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let finish = { [weak self] in
             guard !answered else { return }
             answered = true
+            // Annotations d'un PDF encore en attente d'écriture (une seconde après la dernière).
+            self?.preview.close()
             self?.store?.backup()
             self?.store?.checkpoint()
             self?.remoteBackup?.sync(detached: true)
@@ -981,6 +983,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         Log.info("Processus web arrêté, rechargement")
+        // L'interface repart de zéro : l'aperçu resterait posé dessus, sans bouton pour le fermer.
+        preview.close()
         webView.reload()
     }
 
