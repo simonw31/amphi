@@ -1498,6 +1498,72 @@ scenario("Frappe", { url: "/", local: { [MOCK_KEY]: FRAPPE_DB } }, () => {
     assertEqual(inlineIn("z").textContent, "fin droite", "ce qui vient d'être tapé à droite est là");
   });
 
+  test("enregistrement raté en quittant la page : au retour le texte est là, et rien ne l'écrase ensuite", async () => {
+    const stored = () => JSON.parse(mockDb().pages.find((p) => p.id === "f1").content)[0].content.map((c) => c.text).join("");
+    await openSidebarPage("Notes du lundi");
+    const start = (await waitFor(() => inlineIn("a"), { message: "page de notes" })).textContent;
+    const back = async (root, open) => {
+      await open();
+      return waitFor(() => inlineIn("a", root), { message: "page rouverte" });
+    };
+    // 1. On change de page, puis on revient, alors que rien ne s'enregistre.
+    await caretIn(inlineIn("a"));
+    window.amphiMockFail = 1000;
+    await typeText(" un");
+    await openSidebarPage("Longue");
+    let line = await back(".scroll", () => openSidebarPage("Notes du lundi"));
+    assertEqual(line.textContent, `${start} un`, "au retour sur la page");
+    // 2. On y ajoute un mot, puis on la rouvre à droite.
+    await caretIn(line);
+    await typeText(" deux");
+    await openSidebarPage("Longue");
+    line = await back(".side-pane", async () => {
+      byText(".tree-row", "Notes du lundi").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 80, clientY: 200 }));
+      click(await waitFor(() => $$("button").find((b) => /côté/.test(b.textContent) && b.closest("[class*=menu]")), { message: "menu « Ouvrir à côté »" }));
+    });
+    assertEqual(line.textContent, `${start} un deux`, "dans le volet de droite");
+    assert(!stored().includes(" un"), "rien n'est encore enregistré");
+    // 3. L'enregistrement remarche : le dernier texte gagne, aucune ancienne tentative ne revient.
+    await caretIn(line);
+    window.amphiMockFail = 0;
+    await typeText(" trois");
+    await waitFor(() => stored() === `${start} un deux trois`, { message: () => `dernier texte enregistré (${stored()})` });
+    await sleep(4500);
+    assertEqual(stored(), `${start} un deux trois`, "toujours là après les nouvelles tentatives");
+    // 4. Sans rien retaper ni revenir, le texte gardé finit par être enregistré.
+    await caretIn(line);
+    window.amphiMockFail = 1000;
+    await typeText(" quatre");
+    await openSidebarPage("Longue");
+    click(await waitForSelector(".side-pane [title^='Fermer']"));
+    await waitFor(() => !$(".side-pane"), { message: "volet fermé" });
+    window.amphiMockFail = 0;
+    await waitFor(() => stored() === `${start} un deux trois quatre`, { timeout: 12000, message: () => `enregistré tout seul (${stored()})` });
+  }, { timeout: 40000 });
+
+  test("texte pas encore enregistré : renommage, tâche et modification d'un agent ne le perdent pas", async () => {
+    const { call, saveText } = await import("/src/bridge.ts");
+    const row = () => mockDb().pages.find((p) => p.id === "f3");
+    const text = (words) => JSON.stringify([{ id: "k", type: "paragraph", content: [{ type: "text", text: words, styles: {} }] }]);
+    const type = (words) => saveText({ id: "f3", title: "Longue", icon: "", content: text(words), plain: words });
+    window.amphiMockFail = 1000;
+    assertEqual(await type("tapé"), false, "enregistrement raté");
+    assertEqual((await call("getPage", { id: "f3" })).content, text("tapé"), "relire rend le dernier texte");
+    let refused = false;
+    await call("addTask", { pageId: "f3", text: "tâche" }).catch(() => (refused = true));
+    assert(refused, "tâche refusée plutôt qu'écrasée à la tentative suivante");
+    await call("renamePage", { id: "f3", title: "Longue bis", icon: "" });
+    window.amphiMockFail = 0;
+    await waitFor(() => row().content === text("tapé"), { timeout: 8000, message: "enregistré tout seul" });
+    assertEqual(row().title, "Longue bis", "le nouveau titre reste");
+    // Un agent repart du dernier texte et l'enregistre : la tentative en attente s'efface devant lui.
+    window.amphiMockFail = 1;
+    await type("tapé encore");
+    await call("savePage", { id: "f3", title: "Longue bis", icon: "", content: text("tapé encore, vu par l'agent"), plain: "" });
+    await sleep(2600);
+    assertEqual(row().content, text("tapé encore, vu par l'agent"), "rien n'écrase l'agent");
+  }, { timeout: 25000 });
+
   test("prédiction : l'apprentissage par morceaux donne les mêmes suggestions", async () => {
     const { CourseModel } = await import("/src/prediction.ts");
     const text = Array.from({ length: 400 }, (_, i) => `La stratégie concurrentielle numéro ${i} vise la valeur perçue.`).join("\n");

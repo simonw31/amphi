@@ -178,6 +178,12 @@ export function App() {
     const tasks = await call<{ checked: boolean }[]>("allTasks");
     setOpenTasks((tasks ?? []).filter((t) => !t.checked).length);
   }, []);
+  // Un enregistrement raté a fini par passer, même si la page n'est plus à l'écran.
+  useEffect(() => {
+    const onSaved = () => setSaving((s) => (s === "error" ? "saved" : s));
+    window.addEventListener("amphi:saved", onSaved);
+    return () => window.removeEventListener("amphi:saved", onSaved);
+  }, []);
   // Une tâche cochée ou ajoutée, où que ce soit : le compteur de la barre latérale suit.
   useEffect(() => {
     const onTasks = () => void refreshCounts();

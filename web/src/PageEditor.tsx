@@ -38,7 +38,7 @@ import {
   SeparatorHorizontal,
   Type,
 } from "lucide-react";
-import { call, type Page } from "./bridge";
+import { call, saveText, saveUnsaved, type Page } from "./bridge";
 import { EmojiPicker } from "./EmojiPicker";
 import { AIMenu, type AIMenuTarget } from "./AIMenu";
 import { AIJobsLayer } from "./AIJobs";
@@ -64,7 +64,10 @@ import { useRelayout } from "./relayout";
 
 /** Tout ce qui reste à enregistrer, dans tous les éditeurs ouverts (appelé par l'app Mac avant de quitter). */
 const flushers = new Set<() => Promise<void>>();
-(window as any).amphiFlush = () => Promise.all([...flushers].map((flush) => flush().catch(() => undefined))).then(() => true);
+(window as any).amphiFlush = () =>
+  Promise.all([...flushers].map((flush) => flush().catch(() => undefined)))
+    .then(() => saveUnsaved())
+    .then(() => true);
 
 /** Pour les autres vues qui enregistrent (tableau blanc) : leur dernier état part aussi avant de quitter. */
 export function registerFlusher(flush: () => Promise<void>) {
@@ -77,7 +80,7 @@ const lastSnapshot = new Map<string, number>();
 function snapshotBeforeAI(pageId: string) {
   if (Date.now() - (lastSnapshot.get(pageId) ?? 0) < 60_000) return;
   lastSnapshot.set(pageId, Date.now());
-  void call("snapshot", { pageId });
+  void call("snapshot", { pageId }).catch(() => undefined);
 }
 
 /** Collage enrichi envoyé par l'app Mac : l'éditeur qui a le curseur le prend. */
@@ -458,7 +461,11 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     // Boucle : un autre appel en attente a pu lancer son enregistrement juste avant nous, il faut l'attendre aussi
     // (sinon l'app quittait ou changeait de page en croyant la dernière frappe enregistrée).
     while (saving.current) await saving.current;
-    if (!dirty.current) return force ? copyMarkdown() : undefined;
+    if (!dirty.current) {
+      // Rien de neuf, mais le dernier enregistrement a pu échouer.
+      if (force && (await saveUnsaved(page.id))) await copyMarkdown();
+      return;
+    }
     dirty.current = false;
     window.clearTimeout(markdownTimer.current);
     const blocks = editor.document;
@@ -474,30 +481,27 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     const content = JSON.stringify(blocks);
     markdownDue.current = !force && markdown === undefined ? content : null;
     if (markdownDue.current) markdownTimer.current = window.setTimeout(() => void save(true), 3000);
-    const attempt = call("savePage", {
+    const attempt = saveText({
       id: page.id,
       title: latest.current.title,
       icon: latest.current.icon,
       content,
       plain: blocksToText(blocks as any[]),
       markdown,
-    })
-      .then(() => {
+    }).then((saved) => {
+      if (saved) {
         failures.current = 0;
         if (!dirty.current) onSaving("saved");
         // Écrire dans ses notes compte pour la série du jour.
         void markActive();
-      })
-      .catch(() => {
-        // Échec : on garde la page « à enregistrer » et on réessaie bientôt.
-        dirty.current = true;
-        window.clearTimeout(markdownTimer.current);
-        failures.current += 1;
-        onSaving("error");
-        if (failures.current === 1) onToast("Enregistrement impossible pour l'instant, nouvelle tentative…");
-        window.clearTimeout(timer.current);
-        timer.current = window.setTimeout(() => void save(true), Math.min(10_000, 1000 * 2 ** failures.current));
-      });
+        return;
+      }
+      // Échec : le texte est gardé et réessayé à part (bridge.ts), même si l'on quitte la page.
+      window.clearTimeout(markdownTimer.current);
+      failures.current += 1;
+      onSaving("error");
+      if (failures.current === 1) onToast("Enregistrement impossible pour l'instant, nouvelle tentative…");
+    });
     saving.current = attempt;
     await attempt;
     saving.current = null;
@@ -521,6 +525,19 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
       // La copie se refera au prochain enregistrement.
     }
   };
+
+  // Une nouvelle tentative a réussi : tout est écrit, sauf ce qu'on est en train de taper.
+  useEffect(() => {
+    const onSaved = () => {
+      failures.current = 0;
+      if (dirty.current || saving.current) return;
+      void markActive();
+      if (markdownDue.current) markdownTimer.current = window.setTimeout(() => void save(true), 3000);
+    };
+    window.addEventListener("amphi:saved", onSaved);
+    return () => window.removeEventListener("amphi:saved", onSaved);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page.id]);
 
   // Auteurs cités : repérés quelques secondes après la dernière frappe, sur les blocs qu'on vient d'écrire.
   // Le bloc où se trouve le curseur attend qu'on en sorte : le texte ne bouge jamais sous la frappe.

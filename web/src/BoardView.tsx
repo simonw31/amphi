@@ -2,7 +2,7 @@ import "@excalidraw/excalidraw/index.css";
 import "./board.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Excalidraw, MainMenu, TTDDialog, TTDDialogTrigger, WelcomeScreen, serializeAsJSON, getSceneVersion } from "@excalidraw/excalidraw";
-import { call, type Page } from "./bridge";
+import { call, saveText, type Page } from "./bridge";
 import { boardText, parseBoard } from "./boardData";
 import { registerFlusher } from "./PageEditor";
 import { currentEngine, removeJob, startJob, cleanMarkdown } from "./ai";
@@ -18,7 +18,7 @@ const LIBRARY_KEY = "board.library";
  * images, bibliothèque, export PNG/SVG, styles « à main levée »…), enregistré dans la page comme le reste.
  * Le texte du tableau est indexé : la recherche, les agents et l'export le voient.
  */
-export function BoardView({ page, dark, onSaving, onMetaChange }: { page: Page; dark: boolean; onSaving(state: "saving" | "saved"): void; onMetaChange?(id: string, title: string, icon: string): void }) {
+export function BoardView({ page, dark, onSaving, onMetaChange }: { page: Page; dark: boolean; onSaving(state: "saving" | "saved" | "error"): void; onMetaChange?(id: string, title: string, icon: string): void }) {
   const [api, setApi] = useState<any>(null);
   const [title, setTitle] = useState(page.title);
   const [library, setLibrary] = useState<any[] | null>(null);
@@ -54,7 +54,8 @@ export function BoardView({ page, dark, onSaving, onMetaChange }: { page: Page; 
     pending.current = null;
     const content = serializeAsJSON(next.elements, next.appState, next.files, "local");
     const plain = boardText(parseBoard(content));
-    await call("savePage", { id: page.id, title: titleRef.current, icon: page.icon, content, plain });
+    // Échec : le dessin est gardé et réessayé tout seul (bridge.ts).
+    if (!(await saveText({ id: page.id, title: titleRef.current, icon: page.icon, content, plain }))) return onSaving("error");
     onSaving("saved");
     void markActive();
   }, [page.id, page.icon]);
