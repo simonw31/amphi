@@ -189,6 +189,24 @@ export function SmoothCaret() {
       }, 140);
     };
 
+    // Arrivée d'une page (elle glisse de quelques pixels) : une animation ne change aucune taille, on la suit
+    // image par image, puis on recale à la fin. Durée bornée : une animation annulée n'envoie pas toujours de fin.
+    let follow = 0;
+    const onAnimation = (event: Event) => {
+      if (!(event.target instanceof Element) || !event.target.querySelector(".bn-editor")) return;
+      cancelAnimationFrame(follow);
+      place(true);
+      if (event.type === "animationend") return;
+      const until = performance.now() + 600;
+      const step = () => {
+        place(true);
+        if (performance.now() < until) follow = requestAnimationFrame(step);
+      };
+      follow = requestAnimationFrame(step);
+    };
+
+    document.addEventListener("animationstart", onAnimation);
+    document.addEventListener("animationend", onAnimation);
     document.addEventListener("keydown", onKey, true);
     document.addEventListener("input", onKey, true);
     document.addEventListener("selectionchange", schedule);
@@ -205,6 +223,9 @@ export function SmoothCaret() {
       window.clearTimeout(rest);
       window.clearTimeout(settle);
       document.documentElement.classList.remove("smooth-caret", "caret-native", "is-scrolling");
+      cancelAnimationFrame(follow);
+      document.removeEventListener("animationstart", onAnimation);
+      document.removeEventListener("animationend", onAnimation);
       document.removeEventListener("keydown", onKey, true);
       document.removeEventListener("input", onKey, true);
       document.removeEventListener("selectionchange", schedule);
