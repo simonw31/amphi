@@ -379,10 +379,12 @@ final class AgentRunner {
         process.standardOutput = pipe
         process.standardError = pipe
         do { try process.run() } catch { return nil }
-        let deadline = Date().addingTimeInterval(timeout)
+        // Le délai court pendant la lecture : elle ne rend la main qu'une fois le processus fini.
+        let stop = DispatchWorkItem { if process.isRunning { process.terminate() } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: stop)
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        while process.isRunning && Date() < deadline { usleep(20_000) }
-        if process.isRunning { process.terminate() }
+        process.waitUntilExit()
+        stop.cancel()
         return String(data: data, encoding: .utf8)
     }
 }
