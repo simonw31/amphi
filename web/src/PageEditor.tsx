@@ -1097,7 +1097,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
       return onToast("Ton dessin n'a pas pu être enregistré. Réessaie.");
     }
     setInking(false);
-    const [placeholder] = insertAfterCursor([{ type: "math", props: { latex: "\\text{Lecture de ta formule…}" } }]);
+    const [placeholder] = insertAfterCursor([{ type: "image", props: { url } }]); // le dessin reste dans la page si l'app se ferme avant la réponse
     if (!placeholder) return;
     onToast("Conversion de ta formule en LaTeX…");
     const job = startJob({
@@ -1129,12 +1129,12 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
         return;
       }
       const block = editor.getBlock(placeholder.id);
-      if (!block || !latex) throw new Error("vide");
-      editor.updateBlock(block, { props: { latex } } as any);
+      if (!block) return; // supprimé pendant la conversion
+      if (!latex) throw new Error("vide");
+      editor.updateBlock(block, { type: "math", props: { latex } } as any);
       playSound("apply");
       glowBlocks([placeholder.id]);
     } catch {
-      await replaceBlock(page.id, placeholder.id, { type: "image", props: { url } });
       onToast("Formule non convertie : ton dessin est gardé en image. Réessaie ou écris-la en LaTeX.");
     } finally {
       removeJob(job.id);
