@@ -108,8 +108,19 @@
   align-items: center;
   gap: 4px;
   margin-top: 2px;
+  max-width: 100%;
   font-size: 11.5px;
   color: var(--text-faint);
+}
+
+.dt-page svg {
+  flex: none;
+}
+
+.dt-page span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dt-page:hover {
@@ -291,4 +302,15 @@
 
 .home-smart-chip:active {
   transform: scale(0.96);
+}
+
+/* Étroit : la phrase garde la largeur, la date et les boutons passent dessous. */
+@container sx (max-width: 460px) {
+  .dt-row {
+    flex-wrap: wrap;
+  }
+
+  .dt-main {
+    flex-basis: calc(100% - 90px);
+  }
 }

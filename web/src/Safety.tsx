@@ -4,6 +4,7 @@ import "./screens-base.css";
 import "./screens-safety.css";
 import { ArchiveRestore, Check, FileText, FolderOpen, History, RotateCcw, Save, Trash2, X } from "lucide-react";
 import { call, type PageMeta } from "./bridge";
+import { typingElsewhere } from "./keys";
 import { boardText, parseBoard } from "./boardData";
 import { MiniMarkdown } from "./AIJobs";
 import { schema } from "./schema";
@@ -41,12 +42,19 @@ export function PageHistory({ page, onRestored, onClose }: { page: PageMeta; onR
   }, [page.id]);
 
   useEffect(() => {
-    if (selected == null) return setContent(null);
-    call<{ title: string; content: string } | null>("getVersion", { id: selected }).then(setContent);
+    // Version parcourue vite aux flèches : on n'affiche (et ne restaure) que celle qui est choisie.
+    setContent(null);
+    if (selected == null) return;
+    let alive = true;
+    void call<{ title: string; content: string } | null>("getVersion", { id: selected }).then((v) => alive && setContent(v));
+    return () => {
+      alive = false;
+    };
   }, [selected]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (typingElsewhere(e, ".palette-backdrop, .np-backdrop")) return;
       if (e.key === "Escape") onClose();
       if (!versions?.length || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
       e.preventDefault();
@@ -138,7 +146,7 @@ export function PageHistory({ page, onRestored, onClose }: { page: PageMeta; onR
 }
 
 /** Corbeille : pages supprimées, à restaurer (avec leurs sous-pages), et sauvegardes de la base. */
-export function Trash({ onRestored, onOpenPage }: { onRestored(): void; onOpenPage(id: string): void }) {
+export function Trash({ onRestored, onOpenPage }: { onRestored(): Promise<unknown>; onOpenPage(id: string): void }) {
   const [pages, setPages] = useState<(PageMeta & { deletedAt: number })[] | null>(null);
   const [message, setMessage] = useState("");
   const load = () => call<(PageMeta & { deletedAt: number })[]>("listTrash").then(setPages);
@@ -203,7 +211,8 @@ export function Trash({ onRestored, onOpenPage }: { onRestored(): void; onOpenPa
                     await call("restorePage", { id: page.id });
                     await load();
                     setRestoring(null);
-                    onRestored();
+                    // La liste des pages d'abord : les dossiers parents se déplient pour montrer la page.
+                    await onRestored();
                     onOpenPage(page.id);
                   }}
                 >

@@ -2,6 +2,8 @@ import "./picker.css";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { BookOpenCheck, FileText, FileUp, Folder, GraduationCap, Mic, RectangleVertical, Scale, Shapes } from "lucide-react";
 
+import { useRealHover } from "./keys";
+
 export type PickerChoice =
   | { kind: "doc" | "board" | "sheet" | "folder" | "import" }
   | { kind: "template"; template: TemplateId };
@@ -31,6 +33,8 @@ const ALL = [...MAIN, ...TEMPLATES];
 export function NewPagePicker({ where, onPick, onClose }: { where: string | null; onPick(choice: PickerChoice): void; onClose(): void }) {
   const [index, setIndex] = useState(0);
   const panel = useRef<HTMLDivElement>(null);
+  // La fenêtre s'ouvre souvent sous la souris : sans bouger, elle ne change pas le choix (⌘N ↵ = des notes).
+  const hovered = useRealHover();
 
   useEffect(() => {
     panel.current?.focus();
@@ -88,7 +92,7 @@ export function NewPagePicker({ where, onPick, onClose }: { where: string | null
               data-index={i}
               className={`np-card tone-${o.tone}${index === i ? " on" : ""}`}
               style={{ animationDelay: `${40 + i * 45}ms` }}
-              onMouseEnter={() => setIndex(i)}
+              onMouseMove={(e) => hovered(e) && setIndex(i)}
               onClick={() => onPick(o.choice)}
             >
               <span className="np-icon">{o.icon}</span>
@@ -109,7 +113,7 @@ export function NewPagePicker({ where, onPick, onClose }: { where: string | null
                 data-index={i}
                 className={`np-row${index === i ? " on" : ""}`}
                 style={{ animationDelay: `${220 + k * 35}ms` }}
-                onMouseEnter={() => setIndex(i)}
+                onMouseMove={(e) => hovered(e) && setIndex(i)}
                 onClick={() => onPick(o.choice)}
               >
                 <span className="np-row-icon">{o.icon}</span>

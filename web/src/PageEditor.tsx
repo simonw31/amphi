@@ -124,6 +124,8 @@ import {
 export type EditorHandle = {
   insertImage(url: string): void;
   flush(): Promise<void>;
+  /** Page renommée ailleurs (barre latérale) : le titre affiché suit, sinon la frappe suivante remettrait l'ancien. */
+  setMeta(next: { title?: string; icon?: string }): void;
   markdown(): string;
   imageUrls(): string[];
   openAI(customOnly?: boolean): void;
@@ -970,6 +972,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
       if (last) editor.insertBlocks(blocks as any, last, "after");
     },
     flush: () => save(true),
+    setMeta: updateMeta,
     applyJob,
     askAI: (custom: string, blockIds?: string[]) => {
       // La sélection du moment d'abord, sinon les blocs de la demande précédente, sinon le bloc du curseur.

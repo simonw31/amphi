@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Camera, Check, Copy, Mic, RotateCw, X } from "lucide-react";
 import { call, isNative } from "./bridge";
 import { useAgentStatus } from "./ai";
+import { composing } from "./keys";
 import { courseIcon, dismissChecklist, STEPS, SUGGESTED_COURSES, useOnboarding } from "./onboardingStore";
 
 const Keys = ({ keys }: { keys: string[] }) => (
@@ -22,25 +23,40 @@ export function Welcome({ onDone }: { onDone(courses: { title: string; icon: str
   const [courses, setCourses] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
   const total = 5;
+  const clean = (name: string) => name.trim().replace(/\s+/g, " ");
+  const has = (title: string) => courses.some((c) => c.toLowerCase() === title.toLowerCase());
 
+  // Cours tapé mais pas validé avec ↵ : « Continuer » le garde.
+  const named = () => {
+    const title = clean(draft);
+    return title && !has(title) ? [...courses, title] : courses;
+  };
   const go = (next: number) => {
+    setCourses(named());
+    setDraft("");
     setDirection(next > step ? 1 : -1);
     setStep(Math.max(0, Math.min(total - 1, next)));
   };
-  const finish = () => onDone(courses.map((title) => ({ title, icon: courseIcon(title) })));
+  // Une seule fois : un double clic ou un double ↵ créait les pages en double.
+  const finished = useRef(false);
+  const finish = () => {
+    if (finished.current) return;
+    finished.current = true;
+    onDone(named().map((title) => ({ title, icon: courseIcon(title) })));
+  };
 
   const addCourse = (name: string) => {
-    const title = name.trim().replace(/\s+/g, " ");
-    if (!title || courses.some((c) => c.toLowerCase() === title.toLowerCase())) return;
+    const title = clean(name);
+    if (!title || has(title)) return;
     setCourses((list) => [...list, title]);
   };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // Déjà traitée par un champ (ajout d'un cours avec ↵) : on ne passe pas à l'étape suivante.
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || composing(e)) return;
       const typing = e.target instanceof HTMLInputElement && (e.target as HTMLInputElement).value.trim() !== "";
-      if (e.key === "Enter" && !typing && !e.isComposing) {
+      if (e.key === "Enter" && !typing) {
         e.preventDefault();
         if (step === total - 1) finish();
         else go(step + 1);
@@ -136,6 +152,7 @@ function Courses(props: { courses: string[]; draft: string; setDraft(v: string):
           placeholder={props.courses.length ? "Un autre…" : "Ex. : Stratégie, puis ↵"}
           onChange={(e) => props.setDraft(e.target.value)}
           onKeyDown={(e) => {
+            if (composing(e)) return;
             if ((e.key === "Enter" || e.key === ",") && props.draft.trim()) {
               e.preventDefault();
               props.onAdd(props.draft);

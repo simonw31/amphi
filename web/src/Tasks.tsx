@@ -3,6 +3,8 @@ import "./screens-tasks.css";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ArrowUp, CalendarDays, FileText, Inbox, ListChecks } from "lucide-react";
 import { call, type PageMeta } from "./bridge";
+import { DAY, datedTask, dueDate, startOfDay, useToday } from "./dates";
+import { addTask, setTaskChecked } from "./notesSync";
 import { Detections } from "./Detections";
 import "./detections.css";
 
@@ -15,44 +17,9 @@ type Task = {
   checked: boolean;
 };
 
-const DAY = 86400000;
-const MONTHS = ["janvier", "fevrier", "mars", "avril", "mai", "juin", "juillet", "aout", "septembre", "octobre", "novembre", "decembre"];
-const WEEKDAYS = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
-
-const normalize = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
-
-/** Repère une échéance dans le texte : 12/10, 12/10/2026, « le 12 octobre », demain, vendredi… */
-export function dueDate(text: string, today = new Date()): Date | null {
-  const t = normalize(text);
-  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  const numeric = t.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/);
-  if (numeric) {
-    const year = numeric[3] ? (numeric[3].length === 2 ? 2000 + Number(numeric[3]) : Number(numeric[3])) : start.getFullYear();
-    const date = new Date(year, Number(numeric[2]) - 1, Number(numeric[1]));
-    if (!numeric[3] && date.getTime() < start.getTime() - 60 * DAY) date.setFullYear(year + 1);
-    return isNaN(date.getTime()) ? null : date;
-  }
-  const named = t.match(new RegExp(`\\b(\\d{1,2})(?:er)?\\s+(${MONTHS.join("|")})\\b`));
-  if (named) {
-    const date = new Date(start.getFullYear(), MONTHS.indexOf(named[2]), Number(named[1]));
-    if (date.getTime() < start.getTime() - 60 * DAY) date.setFullYear(date.getFullYear() + 1);
-    return date;
-  }
-  if (/\baujourd'?hui\b|\bce soir\b/.test(t)) return start;
-  if (/\bapres-demain\b/.test(t)) return new Date(start.getTime() + 2 * DAY);
-  if (/\bdemain\b/.test(t)) return new Date(start.getTime() + DAY);
-  const weekday = t.match(new RegExp(`\\b(${WEEKDAYS.join("|")})\\b`));
-  if (weekday) {
-    const target = WEEKDAYS.indexOf(weekday[1]);
-    const diff = (target - start.getDay() + 7) % 7 || 7;
-    return new Date(start.getTime() + diff * DAY);
-  }
-  return null;
-}
-
 function group(date: Date | null, today: Date) {
   if (!date) return "Sans date";
-  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+  const start = startOfDay(today).getTime();
   const diff = Math.round((date.getTime() - start) / DAY);
   if (diff < 0) return "En retard";
   if (diff === 0) return "Aujourd'hui";
@@ -66,37 +33,48 @@ const keyOf = (task: Task) => `${task.pageId}:${task.blockId}`;
 /** Temps laissé à la coche pour s'animer avant que la tâche ne quitte la liste. */
 const LEAVE_MS = 620;
 
-export function Tasks({ onOpenPage, pages = [], onChanged }: { onOpenPage(id: string): void; pages?: PageMeta[]; onChanged?(): void }) {
+export function Tasks({ onOpenPage, pages = [] }: { onOpenPage(id: string): void; pages?: PageMeta[] }) {
   const [tasks, setTasks] = useState<Task[] | null>(null);
   const [showDone, setShowDone] = useState(false);
   const [draft, setDraft] = useState("");
   const [date, setDate] = useState("");
   const [target, setTarget] = useState("");
   const [leaving, setLeaving] = useState<Set<string>>(() => new Set());
+  const today = useToday();
   const input = useRef<HTMLInputElement>(null);
   const timers = useRef<number[]>([]);
 
   const reload = () => call<Task[]>("allTasks").then(setTasks);
   useEffect(() => {
     void reload();
-    input.current?.focus();
-    return () => timers.current.forEach((t) => window.clearTimeout(t));
+    const focus = () => input.current?.focus();
+    focus();
+    // ⌥⌘T alors qu'on est déjà sur cet écran.
+    window.addEventListener("amphi-new-task", focus);
+    return () => {
+      window.removeEventListener("amphi-new-task", focus);
+      timers.current.forEach((t) => window.clearTimeout(t));
+    };
   }, []);
 
   const add = async () => {
     const text = draft.trim();
     if (!text) return;
-    const [y, m, d] = date.split("-");
-    const full = date && !dueDate(text) ? `${text} — ${d}/${m}${y !== String(new Date().getFullYear()) ? `/${y}` : ""}` : text;
-    await call("addTask", { text: full, pageId: target || undefined });
+    // Le champ se vide tout de suite : on peut enchaîner, et un double ↵ n'ajoute pas deux fois la tâche.
+    const chosen = date ? new Date(`${date}T12:00:00`) : null;
     setDraft("");
     setDate("");
+    try {
+      await addTask(datedTask(text, chosen), target);
+    } catch {
+      setDraft((now) => now || text);
+      setDate((now) => now || date);
+      return;
+    }
     await reload();
-    onChanged?.();
   };
 
   const groups = useMemo(() => {
-    const today = new Date();
     const map = new Map<string, { task: Task; date: Date | null }[]>();
     for (const task of tasks ?? []) {
       if (task.checked && !showDone) continue;
@@ -106,9 +84,10 @@ export function Tasks({ onOpenPage, pages = [], onChanged }: { onOpenPage(id: st
     }
     for (const list of map.values()) list.sort((a, b) => (a.date?.getTime() ?? Infinity) - (b.date?.getTime() ?? Infinity));
     return [...ORDER, "Faites"].filter((g) => map.has(g)).map((g) => ({ name: g, items: map.get(g)! }));
-  }, [tasks, showDone]);
+  }, [tasks, showDone, today]);
 
-  const flip = (task: Task) => setTasks((list) => list?.map((t) => (t.blockId === task.blockId ? { ...t, checked: !t.checked } : t)) ?? null);
+  // L'état voulu, pas l'inverse de l'actuel : la liste a pu être relue entre-temps.
+  const mark = (task: Task, checked: boolean) => setTasks((list) => list?.map((t) => (keyOf(t) === keyOf(task) ? { ...t, checked } : t)) ?? null);
 
   const toggle = async (task: Task) => {
     const key = keyOf(task);
@@ -118,7 +97,7 @@ export function Tasks({ onOpenPage, pages = [], onChanged }: { onOpenPage(id: st
       setLeaving((s) => new Set(s).add(key));
       timers.current.push(
         window.setTimeout(() => {
-          flip(task);
+          mark(task, true);
           setLeaving((s) => {
             const next = new Set(s);
             next.delete(key);
@@ -126,11 +105,11 @@ export function Tasks({ onOpenPage, pages = [], onChanged }: { onOpenPage(id: st
           });
         }, LEAVE_MS),
       );
-    } else flip(task);
-    await call("setTaskChecked", { pageId: task.pageId, blockId: task.blockId, checked: !task.checked });
+    } else mark(task, !task.checked);
+    await setTaskChecked(task, !task.checked);
   };
 
-  const open = (tasks ?? []).filter((t) => !t.checked).length - leaving.size;
+  const open = (tasks ?? []).filter((t) => !t.checked && !leaving.has(keyOf(t))).length;
   const canAdd = Boolean(draft.trim());
   let row = 0;
 
@@ -173,7 +152,8 @@ export function Tasks({ onOpenPage, pages = [], onChanged }: { onOpenPage(id: st
               <select value={target} onChange={(e) => setTarget(e.target.value)} aria-label="Page où ranger la tâche">
                 <option value="">Tâches</option>
                 {pages
-                  .filter((p) => p.title && p.title !== "Tâches")
+                  // Un tableau blanc n'a pas de cases à cocher : y ranger une tâche remplacerait le dessin.
+                  .filter((p) => p.title && p.title !== "Tâches" && p.view !== "board")
                   .map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.icon ? `${p.icon} ` : ""}
@@ -192,7 +172,7 @@ export function Tasks({ onOpenPage, pages = [], onChanged }: { onOpenPage(id: st
           Une date dans le texte planifie la tâche : « 12/10 », « demain », « vendredi », « le 3 novembre ». Dans une page, tape « [] » pour créer une case.
         </p>
 
-        <Detections onOpenPage={onOpenPage} onAdded={() => void reload().then(() => onChanged?.())} />
+        <Detections onOpenPage={onOpenPage} onAdded={() => void reload()} />
 
         {tasks && groups.length === 0 && (
           <div className="sx-empty">

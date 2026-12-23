@@ -11,8 +11,9 @@ import type { PageTask } from "./ai";
 
 const FileView = lazy(() => import("./FileView").then((m) => ({ default: m.FileView })));
 
-/** `page` : page du PDF à montrer ; `at` change à chaque clic sur un lien, pour y retourner même si c'est la même. */
-export type Side = { kind: "file"; file: FileMeta; page?: number; at?: number } | { kind: "page"; page: Page };
+/** `page` : page du PDF à montrer ; `at` change à chaque clic sur un lien, pour y retourner même si c'est la même.
+ *  `rev` : page modifiée ailleurs (tâche cochée, agent), l'éditeur se recharge. */
+export type Side = { kind: "file"; file: FileMeta; page?: number; at?: number } | { kind: "page"; page: Page; rev?: number };
 
 export function readSideWidth() {
   try {
@@ -100,11 +101,11 @@ export function SidePane(props: {
               <div className="side-scroll">
                 {side.page.view === "board" ? (
                   <Suspense fallback={null}>
-                    <BoardView key={`side-${side.page.id}`} page={side.page} dark={props.dark} onSaving={() => undefined} onMetaChange={props.onMetaChange} />
+                    <BoardView key={`side-${side.page.id}:${side.rev ?? 0}`} page={side.page} dark={props.dark} onSaving={() => undefined} onMetaChange={props.onMetaChange} />
                   </Suspense>
                 ) : (
                 <PageEditor
-                  key={`side-${side.page.id}`}
+                  key={`side-${side.page.id}:${side.rev ?? 0}`}
                   ref={props.editorRef}
                   page={side.page}
                   dark={props.dark}

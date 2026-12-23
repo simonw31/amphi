@@ -4,7 +4,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { CalendarDays, ChevronLeft, ChevronRight, FileText, GraduationCap, Plus, Repeat, Sparkles, Trash2, X } from "lucide-react";
 import { call, type PageMeta } from "./bridge";
 import { cancelJob, currentEngine, ENGINE_LABEL, parseJsonReply, removeJob, startJob } from "./ai";
-import { dueDate } from "./Tasks";
+import { dueDate, fold } from "./dates";
+import { composing, typingElsewhere } from "./keys";
+import { setTaskChecked } from "./notesSync";
 
 type Kind = "cours" | "examen" | "revision" | "rendu" | "event";
 
@@ -136,7 +138,7 @@ function isoWeek(d: Date) {
   return Math.ceil(((t.getTime() - Date.UTC(t.getUTCFullYear(), 0, 1)) / DAY + 1) / 7);
 }
 
-const normalize = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").trim();
+const normalize = (s: string) => fold(s).trim();
 
 function cleanEvent(raw: any): CalEvent {
   const kind = KINDS.some((k) => k.id === raw?.kind) ? (raw.kind as Kind) : "event";
@@ -341,10 +343,7 @@ export function Planning({ pages, onOpenPage }: { pages: PageMeta[]; onOpenPage(
   // Raccourcis : ← → T S M L, hors champs de saisie et fenêtres ouvertes.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (draft || aiOpen || drag || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
-      const target = e.target as HTMLElement | null;
-      if (target?.closest?.("input, textarea, select, [contenteditable='true']") || target?.isContentEditable) return;
-      if (document.querySelector(".overlay, .palette-backdrop")) return;
+      if (draft || aiOpen || drag || e.metaKey || e.ctrlKey || e.altKey || typingElsewhere(e)) return;
       const key = e.key.toLowerCase();
       if (e.key === "ArrowLeft") step(-1);
       else if (e.key === "ArrowRight") step(1);
@@ -362,13 +361,16 @@ export function Planning({ pages, onOpenPage }: { pages: PageMeta[]; onOpenPage(
   // -------------------------------------------------------------------------
   // Enregistrement
 
-  const persist = async (event: Partial<CalEvent>) => {
+  const persist = async (event: Partial<CalEvent>): Promise<string | null> => {
+    let problem: string | null = null;
     try {
       await call("saveEvent", { event });
     } catch (error) {
-      setNotice(`Impossible d'enregistrer : ${error instanceof Error ? error.message : String(error)}`);
+      problem = `Impossible d'enregistrer : ${error instanceof Error ? error.message : String(error)}`;
+      setNotice(problem);
     }
     await reloadEvents();
+    return problem;
   };
 
   const updateEvent = (next: CalEvent) => {
@@ -439,7 +441,7 @@ export function Planning({ pages, onOpenPage }: { pages: PageMeta[]; onOpenPage(
     }
     const until = d.weekly && d.until ? (addDays(parseYmd(d.until), 1).getTime() - 1000) / 1000 : null;
     if (until && until * 1000 < start) return "La fin de la répétition est avant le premier cours.";
-    await persist({
+    const problem = await persist({
       ...(d.id ? { id: d.id } : {}),
       title: d.title.trim() || kindOf(d.kind).label,
       start: start / 1000,
@@ -453,6 +455,8 @@ export function Planning({ pages, onOpenPage }: { pages: PageMeta[]; onOpenPage(
       color: d.color,
       done: d.done,
     });
+    // Échec : la fenêtre reste ouverte, avec ce qui a été tapé.
+    if (problem) return problem;
     setDraft(null);
     return null;
   };
@@ -474,7 +478,7 @@ export function Planning({ pages, onOpenPage }: { pages: PageMeta[]; onOpenPage(
 
   const toggleTask = (task: Task) => {
     setTasks((list) => list.map((t) => (t.blockId === task.blockId && t.pageId === task.pageId ? { ...t, checked: true } : t)));
-    void call("setTaskChecked", { pageId: task.pageId, blockId: task.blockId, checked: true });
+    void setTaskChecked(task, true);
   };
 
   // -------------------------------------------------------------------------
@@ -1046,7 +1050,7 @@ function useEscape(fn: () => void) {
   latest.current = fn;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.key !== "Escape" || e.defaultPrevented || composing(e)) return;
       e.preventDefault();
       latest.current();
     };
@@ -1095,7 +1099,17 @@ function EventEditor({
     setError("");
     onChange({ ...draft, ...patch });
   };
-  const save = async () => setError((await onSave(draft)) ?? "");
+  // Un double ↵ créait deux fois l'événement.
+  const saving = useRef(false);
+  const save = async () => {
+    if (saving.current) return;
+    saving.current = true;
+    try {
+      setError((await onSave(draft)) ?? "");
+    } finally {
+      saving.current = false;
+    }
+  };
 
   // Changer le début garde la durée, comme dans Calendrier.
   const setStart = (value: string) => {
@@ -1108,7 +1122,7 @@ function EventEditor({
   useEscape(onClose);
 
   const onKeyDown = (e: ReactKeyboardEvent) => {
-    if (e.key === "Enter" && !e.nativeEvent.isComposing && !e.shiftKey) {
+    if (e.key === "Enter" && !composing(e) && !e.shiftKey) {
       const target = e.target as HTMLElement;
       if (target.tagName === "BUTTON" || (target.tagName === "TEXTAREA" && !e.metaKey)) return;
       e.preventDefault();
@@ -1249,6 +1263,30 @@ type AISettings = { days: 7 | 14; maxHours: number; from: number; to: number };
 const SYSTEM_PLAN =
   "Tu es l'assistant de planification intégré à Amphi, l'app de notes de cours d'un étudiant en master de management. " +
   "Tu construis un planning de révisions réaliste. Réponds UNIQUEMENT avec un JSON valide, sans texte autour ni bloc de code.";
+
+/** Nombre borné. On tape librement (« 1 » puis « 0 ») : la valeur n'est ramenée dans les bornes qu'en quittant le champ. */
+function NumField({ value, min, max, label, onChange }: { value: number; min: number; max: number; label: string; onChange(n: number): void }) {
+  const [text, setText] = useState<string | null>(null);
+  return (
+    <input
+      className="sx-field plan-num"
+      type="number"
+      min={min}
+      max={max}
+      value={text ?? value}
+      onChange={(e) => {
+        setText(e.target.value);
+        const n = Number(e.target.value);
+        if (e.target.value && n >= min && n <= max) onChange(n);
+      }}
+      onBlur={() => {
+        if (text) onChange(clamp(Math.round(Number(text)) || value, min, max));
+        setText(null);
+      }}
+      aria-label={label}
+    />
+  );
+}
 
 function RevisionPlanner({
   events,
@@ -1434,26 +1472,40 @@ function RevisionPlanner({
   const add = async () => {
     const chosen = proposals.filter((p) => p.on);
     setSaving(true);
-    for (const p of chosen) {
-      const day = parseYmd(p.date);
-      await call("saveEvent", {
-        event: {
-          title: p.title,
-          start: at(day, toMin(p.start)) / 1000,
-          end: at(day, toMin(p.end)) / 1000,
-          allDay: false,
-          kind: "revision",
-          pageId: p.pageId,
-          recurrence: "",
-          until: null,
-          notes: "",
-          color: "",
-          done: false,
-        },
-      });
+    setError("");
+    const saved = new Set<string>();
+    try {
+      for (const p of chosen) {
+        await saveSession(p);
+        saved.add(p.key);
+      }
+      onAdded(chosen.length);
+    } catch (e) {
+      // Celles déjà enregistrées quittent la liste : réessayer ne les ajoute pas deux fois.
+      setProposals((list) => list.filter((p) => !saved.has(p.key)));
+      setError(`Impossible d'enregistrer : ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setSaving(false);
     }
-    setSaving(false);
-    onAdded(chosen.length);
+  };
+
+  const saveSession = (p: Proposal) => {
+    const day = parseYmd(p.date);
+    return call("saveEvent", {
+      event: {
+        title: p.title,
+        start: at(day, toMin(p.start)) / 1000,
+        end: at(day, toMin(p.end)) / 1000,
+        allDay: false,
+        kind: "revision",
+        pageId: p.pageId,
+        recurrence: "",
+        until: null,
+        notes: "",
+        color: "",
+        done: false,
+      },
+    });
   };
 
   const close = () => {
@@ -1505,15 +1557,7 @@ function RevisionPlanner({
                     <small>Sans compter tes cours.</small>
                   </span>
                   <span className="sx-row-ctl plan-fields">
-                    <input
-                      className="sx-field plan-num"
-                      type="number"
-                      min={1}
-                      max={10}
-                      value={settings.maxHours}
-                      onChange={(e) => setSettings({ ...settings, maxHours: clamp(Number(e.target.value) || 1, 1, 10) })}
-                      aria-label="Heures max par jour"
-                    />
+                    <NumField min={1} max={10} value={settings.maxHours} onChange={(n) => setSettings((s) => ({ ...s, maxHours: n }))} label="Heures max par jour" />
                     <span className="plan-unit">h</span>
                   </span>
                 </div>
@@ -1523,25 +1567,9 @@ function RevisionPlanner({
                     <small>Tes événements existants sont évités.</small>
                   </span>
                   <span className="sx-row-ctl plan-fields">
-                    <input
-                      className="sx-field plan-num"
-                      type="number"
-                      min={6}
-                      max={22}
-                      value={settings.from}
-                      onChange={(e) => setSettings({ ...settings, from: clamp(Number(e.target.value) || 6, 6, 22) })}
-                      aria-label="De"
-                    />
+                    <NumField min={6} max={22} value={settings.from} onChange={(n) => setSettings((s) => ({ ...s, from: n }))} label="De" />
                     <span className="plan-unit">h à</span>
-                    <input
-                      className="sx-field plan-num"
-                      type="number"
-                      min={7}
-                      max={23}
-                      value={settings.to}
-                      onChange={(e) => setSettings({ ...settings, to: clamp(Number(e.target.value) || 23, 7, 23) })}
-                      aria-label="À"
-                    />
+                    <NumField min={7} max={23} value={settings.to} onChange={(n) => setSettings((s) => ({ ...s, to: n }))} label="À" />
                     <span className="plan-unit">h</span>
                   </span>
                 </div>
@@ -1606,6 +1634,7 @@ function RevisionPlanner({
                 ))}
               </div>
             </div>
+            {error && <p className="sx-note error plan-error">{error}</p>}
             <div className="sx-dialog-foot">
               <button className="sx-btn quiet" onClick={() => setPhase("form")}>
                 Modifier les réglages

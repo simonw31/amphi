@@ -1,10 +1,11 @@
 import "./screens-base.css";
 import "./screens-study.css";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, FileText, Layers, Trash2 } from "lucide-react";
 import { call } from "./bridge";
 import { markActive } from "./streak";
 import { MiniMarkdown } from "./AIJobs";
+import { typingElsewhere } from "./keys";
 
 type Card = {
   id: string;
@@ -65,12 +66,20 @@ export function Review({ onDone, onOpenPage }: { onDone(): void; onOpenPage(id: 
 
   const card = queue?.[0];
 
+  // Carte en cours d'enregistrement : une seconde touche ne doit ni la noter deux fois, ni sauter la suivante.
+  const busy = useRef(false);
+
   const grade = useCallback(
     async (g: Grade) => {
-      if (!card || !revealed) return;
+      if (!card || !revealed || busy.current) return;
+      busy.current = true;
       const next = schedule(card, g);
       const due = Date.now() / 1000 + next.delay;
-      await call("updateCard", { id: card.id, due, interval: next.interval, ease: next.ease, reps: next.reps, lapses: next.lapses });
+      try {
+        await call("updateCard", { id: card.id, due, interval: next.interval, ease: next.ease, reps: next.reps, lapses: next.lapses });
+      } finally {
+        busy.current = false;
+      }
       setRevealed(false);
       setDone((n) => n + 1);
       void markActive();
@@ -81,15 +90,20 @@ export function Review({ onDone, onOpenPage }: { onDone(): void; onOpenPage(id: 
   );
 
   const remove = async () => {
-    if (!card) return;
-    await call("deleteCard", { id: card.id });
+    if (!card || busy.current) return;
+    busy.current = true;
+    try {
+      await call("deleteCard", { id: card.id });
+    } finally {
+      busy.current = false;
+    }
     setRevealed(false);
     setQueue((q) => (q ? q.slice(1) : q));
   };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || !card) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || !card || typingElsewhere(e)) return;
       if ((e.key === "Enter" || e.key === " ") && (e.target as Element)?.tagName === "BUTTON") return;
       if (!revealed && (e.key === " " || e.key === "Enter")) {
         e.preventDefault();

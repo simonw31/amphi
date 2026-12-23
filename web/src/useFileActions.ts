@@ -15,9 +15,10 @@ export function useFileActions(deps: {
   open(id: string): Promise<void>;
   renamePage(id: string, title: string, icon?: string): Promise<void>;
   setExpanded: Dispatch<SetStateAction<Set<string>>>;
+  onFilesDeleted(ids: string[]): void;
   flash(message: string): void;
 }) {
-  const { currentRef, editorRef, refresh, refreshFiles, open, renamePage, setExpanded, flash } = deps;
+  const { currentRef, editorRef, refresh, refreshFiles, open, renamePage, setExpanded, onFilesDeleted, flash } = deps;
 
   const importFiles = useCallback(async () => {
     const page = currentRef.current;
@@ -55,9 +56,11 @@ export function useFileActions(deps: {
         if (item.kind === "page") await call("deletePage", { id: item.page.id });
         else await call("deleteFile", { id: item.file.id });
       }
+      onFilesDeleted(items.flatMap((i) => (i.kind === "file" ? [i.file.id] : [])));
       await refresh();
       await refreshFiles();
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [refresh, refreshFiles],
   );
 
