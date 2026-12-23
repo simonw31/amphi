@@ -27,7 +27,9 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { call, type PageMeta } from "./bridge";
-import { dueDate } from "./Tasks";
+import { DAY, datedTask, dueDate, startOfDay, useToday } from "./dates";
+import { composing } from "./keys";
+import { addTask, setTaskChecked } from "./notesSync";
 import { StreakChip } from "./StreakUI";
 import { useDetections } from "./detectStore";
 import "./detections.css";
@@ -76,8 +78,6 @@ function parseLayout(raw: string | null): Layout {
   }
 }
 
-const DAY = 86400000;
-const startOfDay = (d = new Date()) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 const daysFrom = (date: Date, today = startOfDay()) => Math.round((startOfDay(date).getTime() - today.getTime()) / DAY);
 const shortDate = (d: Date) => d.toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" });
 const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? "s" : ""}`;
@@ -145,6 +145,7 @@ export function Home(props: HomeProps): JSX.Element {
   const show = (id: WidgetId) => update((l) => ({ ...l, hidden: l.hidden.filter((x) => x !== id), order: [...l.order.filter((x) => x !== id), id] }));
   const resize = (id: WidgetId, size: Size) => update((l) => ({ ...l, sizes: { ...l.sizes, [id]: size } }));
 
+  useToday(); // La date et les comptes à rebours changent à minuit.
   const now = new Date();
   const today = now.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
 
@@ -332,22 +333,22 @@ function TasksWidget({ onOpenPage }: { onOpenPage(id: string): void }) {
   const [kept, setKept] = useState<Set<string>>(new Set());
   const [draft, setDraft] = useState("");
   const [adding, setAdding] = useState(false);
+  const today = useToday();
 
   const load = useCallback(() => call<Task[]>("allTasks").then((list) => setTasks(list ?? [])), []);
   useEffect(() => void load(), [load]);
 
   const items = useMemo(() => {
-    const today = startOfDay();
     return (tasks ?? [])
       .map((task) => ({ task, date: dueDate(task.text, today) }))
       .filter(({ task, date }) => kept.has(task.blockId) || (!task.checked && date !== null && date.getTime() <= today.getTime()))
       .sort((a, b) => (a.date?.getTime() ?? Infinity) - (b.date?.getTime() ?? Infinity));
-  }, [tasks, kept]);
+  }, [tasks, kept, today]);
 
   const toggle = async (task: Task) => {
     setKept((s) => new Set(s).add(task.blockId));
     setTasks((list) => list?.map((t) => (t.blockId === task.blockId ? { ...t, checked: !t.checked } : t)) ?? null);
-    await call("setTaskChecked", { pageId: task.pageId, blockId: task.blockId, checked: !task.checked });
+    await setTaskChecked(task, !task.checked);
   };
 
   const add = async () => {
@@ -355,9 +356,9 @@ function TasksWidget({ onOpenPage }: { onOpenPage(id: string): void }) {
     if (!text || adding) return;
     setAdding(true);
     try {
-      const { blockId } = await call<{ pageId: string; blockId: string }>("addTask", { text });
+      const { blockId } = await addTask(datedTask(text));
       setKept((s) => new Set(s).add(blockId));
-      setDraft("");
+      setDraft((now) => (now.trim() === text ? "" : now));
       await load();
     } finally {
       setAdding(false);
@@ -394,7 +395,8 @@ function TasksWidget({ onOpenPage }: { onOpenPage(id: string): void }) {
           aria-label="Ajouter une tâche"
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+            if (composing(e)) return;
+            if (e.key === "Enter") {
               e.preventDefault();
               void add();
             } else if (e.key === "Escape") setDraft("");
@@ -522,7 +524,7 @@ function ExamsWidget() {
   };
 
   const add = () => {
-    if (!name.trim()) return;
+    if (!name.trim() || !exams) return;
     if (!date) return dateRef.current?.focus();
     save([...(exams ?? []), { id: crypto.randomUUID(), name: name.trim(), date }]);
     setName("");
@@ -562,7 +564,7 @@ function ExamsWidget() {
       >
         <input className="home-input" value={name} placeholder="Nom de l'examen" aria-label="Nom de l'examen" onChange={(e) => setName(e.target.value)} />
         <input ref={dateRef} className="home-input home-date-input" type="date" value={date} aria-label="Date de l'examen" onChange={(e) => setDate(e.target.value)} />
-        <button type="submit" className="icon-button home-exam-add" aria-label="Ajouter l'examen" title="Ajouter" disabled={!name.trim() || !date}>
+        <button type="submit" className="icon-button home-exam-add" aria-label="Ajouter l'examen" title="Ajouter" disabled={!name.trim()}>
           <Plus size={16} />
         </button>
       </form>
