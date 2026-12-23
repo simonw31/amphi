@@ -579,12 +579,13 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     document.addEventListener("visibilitychange", onVisibility);
     const interval = window.setInterval(() => dirty.current && void save(), 5000);
     return () => {
-      flushers.delete(flush);
       window.removeEventListener("pagehide", onHide);
       window.removeEventListener("blur", onHide);
       document.removeEventListener("visibilitychange", onVisibility);
       window.clearInterval(interval);
-      void save(true);
+      // Le dernier enregistrement part maintenant, mais peut en attendre un autre : jusqu'à ce qu'il soit écrit,
+      // quitter l'app ou relire la page (amphiFlush) doit encore l'attendre.
+      void save(true).finally(() => void flushers.delete(flush));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page.id]);
