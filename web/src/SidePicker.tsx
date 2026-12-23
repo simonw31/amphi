@@ -4,14 +4,10 @@ import { Columns2, Search } from "lucide-react";
 import type { FileMeta, PageMeta } from "./bridge";
 import { FileGlyph, PageGlyph } from "./icons";
 import { knownFiles, loadFiles } from "./fileRefs";
+import { fold as normalize } from "./dates";
+import { composing, useRealHover } from "./keys";
 
 type Item = { key: string; kind: "file"; file: FileMeta; where: string } | { key: string; kind: "page"; page: PageMeta; where: string };
-
-const normalize = (s: string) =>
-  s
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "");
 
 /**
  * « Ouvrir à côté » : les documents du cours en premier (le PDF du prof à côté de ses notes),
@@ -31,17 +27,28 @@ export function SidePicker({
   onClose(): void;
 }) {
   const [files, setFiles] = useState<FileMeta[]>(knownFiles());
+  // Documents pas encore lus : on attend pour proposer, sinon les pages s'affichent d'abord et ↵ ouvre autre chose.
+  const [ready, setReady] = useState(files.length > 0);
+  const early = useRef(false);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const hovered = useRealHover();
 
   useEffect(() => {
     input.current?.focus();
-    void loadFiles(true).then(setFiles);
+    let alive = true;
+    void loadFiles(true)
+      .then((list) => alive && setFiles(list))
+      .catch(() => undefined)
+      .finally(() => alive && setReady(true));
+    return () => {
+      alive = false;
+    };
   }, []);
 
-  const titleOf = (id: string | null) => pages.find((p) => p.id === id)?.title || "Sans titre";
+  const titleOf = (id: string | null) => (id ? pages.find((p) => p.id === id)?.title || "Sans titre" : "Mes cours");
 
   const groups = useMemo(() => {
     // Le cours : la page ouverte, son dossier et le dossier au-dessus.
@@ -64,7 +71,8 @@ export function SidePicker({
     return out;
   }, [files, pages, currentId, query]);
 
-  const flat = groups.flatMap((g) => g.items);
+  const shown = ready ? groups : [];
+  const flat = shown.flatMap((g) => g.items);
   useEffect(() => setIndex(0), [query]);
   useEffect(() => {
     list.current?.querySelector(`[data-i="${index}"]`)?.scrollIntoView({ block: "nearest" });
@@ -75,6 +83,11 @@ export function SidePicker({
     if (item.kind === "file") onPickFile(item.file);
     else onPickPage(item.page);
   };
+  // ↵ tapée avant l'arrivée des documents : elle compte dès qu'ils sont là.
+  useEffect(() => {
+    if (ready && early.current) pick(flat[index]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready]);
 
   let i = -1;
   return (
@@ -85,18 +98,20 @@ export function SidePicker({
         aria-modal="true"
         aria-label="Ouvrir à côté"
         onKeyDown={(e) => {
+          if (composing(e)) return;
           if (e.key === "Escape") {
             e.preventDefault();
             onClose();
           } else if (e.key === "ArrowDown") {
             e.preventDefault();
-            setIndex((n) => Math.min(n + 1, flat.length - 1));
+            setIndex((n) => Math.max(0, Math.min(n + 1, flat.length - 1)));
           } else if (e.key === "ArrowUp") {
             e.preventDefault();
             setIndex((n) => Math.max(n - 1, 0));
           } else if (e.key === "Enter") {
             e.preventDefault();
-            pick(flat[index]);
+            if (ready) pick(flat[index]);
+            else early.current = true;
           }
         }}
       >
@@ -111,17 +126,17 @@ export function SidePicker({
           <input ref={input} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Chercher un document ou une page…" aria-label="Chercher" />
         </label>
         <div className="sp-list" ref={list}>
-          {flat.length === 0 && (
+          {ready && flat.length === 0 && (
             <p className="sp-empty">{files.length ? "Aucun résultat." : "Aucun document rangé pour l'instant. Glisse un PDF dans un dossier de cours pour l'ajouter."}</p>
           )}
-          {groups.map((g) => (
+          {shown.map((g) => (
             <div key={g.title}>
               <div className="np-label">{g.title}</div>
               {g.items.map((item) => {
                 i += 1;
                 const n = i;
                 return (
-                  <button key={item.key} data-i={n} className={`np-row sp-row${index === n ? " on" : ""}`} onMouseEnter={() => setIndex(n)} onClick={() => pick(item)}>
+                  <button key={item.key} data-i={n} className={`np-row sp-row${index === n ? " on" : ""}`} onMouseMove={(e) => hovered(e) && setIndex(n)} onClick={() => pick(item)}>
                     <span className="np-row-icon">{item.kind === "file" ? <FileGlyph ext={item.file.ext} size={17} /> : <PageGlyph page={item.page} folder={false} size={17} />}</span>
                     <span className="np-row-text">
                       <span className="np-title">{item.kind === "file" ? item.file.name : item.page.title || "Sans titre"}</span>

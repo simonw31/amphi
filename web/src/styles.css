@@ -212,7 +212,8 @@ svg {
 
 .content.split .scroll {
   flex: 1 1 calc(100% - var(--side, 50%));
-  min-width: 280px;
+  /* Fenêtre étroite : les deux moitiés rétrécissent au lieu de sortir de l'écran. */
+  min-width: min(280px, calc(50% - 1px));
 }
 
 .split-divider {
@@ -238,7 +239,7 @@ svg {
 
 .side-pane {
   flex: 0 0 var(--side, 50%);
-  min-width: 280px;
+  min-width: min(280px, calc(50% - 1px));
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -652,6 +653,13 @@ svg {
 .topbar-button.ai:hover,
 .topbar-button.ai[aria-expanded="true"] {
   background: var(--ai-soft);
+}
+
+/* Fenêtre étroite avec la barre latérale : les boutons gardent leur icône, le titre de la page reste lisible. */
+@media (max-width: 780px) {
+  .app:not(.no-sidebar) .topbar-label {
+    display: none;
+  }
 }
 
 .topbar-menu {
@@ -1345,6 +1353,7 @@ svg {
 
 .folder-title {
   flex: 1;
+  min-width: 0;
   border: 0;
   outline: 0;
   background: none;
@@ -1374,6 +1383,7 @@ svg {
 
 .explorer-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   padding-bottom: 12px;
@@ -1814,6 +1824,7 @@ svg {
 
 .menu-label {
   flex: 1;
+  white-space: nowrap;
 }
 
 .menu-sep {
@@ -2588,8 +2599,9 @@ svg {
   z-index: 8;
   pointer-events: none;
   color: var(--text-faint);
-  font-family: var(--editor-font, var(--font));
-  font-size: var(--editor-size, 16px);
+  /* Position et police posées par Ghost.tsx ; « top » est le milieu de la ligne. */
+  line-height: 1;
+  transform: translateY(-50%);
   white-space: pre;
 }
 
@@ -3520,7 +3532,8 @@ html.smooth-caret:not(.caret-native) .bn-editor {
   caret-color: transparent;
 }
 
-html.caret-native .bn-editor {
+html.caret-native .bn-editor,
+html.smooth-caret .bn-editor :is(input, textarea) {
   caret-color: var(--caret);
 }
 
@@ -3848,4 +3861,11 @@ html.is-scrolling .split-pane .page {
 
 .file-view.side .file-bar-actions {
   flex: none;
+}
+
+/* Une fenêtre sans champ reçoit le clavier (Échap, Tab) : ce n'est pas un bouton, pas de contour autour. */
+[role="dialog"]:focus,
+.np-panel:focus,
+.ob:focus {
+  outline: 0;
 }

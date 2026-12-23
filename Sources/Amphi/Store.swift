@@ -12,6 +12,8 @@ final class Store {
     let filesDirectory: URL
     let thumbsDirectory: URL
     private var db: OpaquePointer?
+    /// Une seule copie de la base à la fois (lancement, toutes les deux heures, fermeture).
+    private let copyLock = NSLock()
 
     init() throws {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -29,6 +31,8 @@ final class Store {
         guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK else {
             throw StoreError.sqlite(String(cString: sqlite3_errmsg(db)))
         }
+        // Base occupée par un autre programme (sauvegarde, outil SQLite…) : on patiente au lieu d'échouer aussitôt.
+        sqlite3_busy_timeout(db, 2000)
         try exec("""
             PRAGMA journal_mode = WAL;
             PRAGMA synchronous = FULL;
@@ -166,8 +170,12 @@ final class Store {
         return getPage(id: id) ?? ["id": id]
     }
 
-    func savePage(id: String, title: String, icon: String, content: String, plain: String) {
+    /// Renvoie faux si rien n'a été écrit (disque plein, base bloquée…) : l'interface garde alors la page à enregistrer.
+    @discardableResult
+    func savePage(id: String, title: String, icon: String, content: String, plain: String) -> Bool {
         let now = Date().timeIntervalSince1970
+        // Une transaction : une seule écriture sur le disque pour la page, sa version et l'index.
+        guard run("BEGIN IMMEDIATE") else { return false }
         // Instantané toutes les 10 minutes au plus, pour pouvoir revenir en arrière.
         let lastVersion = query("SELECT MAX(created_at) AS t FROM versions WHERE page_id = ?", [id])
             .first?["t"] as? Double ?? 0
@@ -176,10 +184,13 @@ final class Store {
             run("INSERT INTO versions (page_id, title, content, created_at) VALUES (?, ?, ?, ?)",
                 [id, old["title"] as? String ?? "", oldContent, now])
         }
-        run("""
+        let saved = run("""
             UPDATE pages SET title = ?, icon = ?, content = ?, plain = ?, updated_at = ? WHERE id = ?
-            """, [title, icon, content, plain, now, id])
+            """, [title, icon, content, plain, now, id]) && sqlite3_changes(db) > 0
         reindex(pageId: id)
+        if run("COMMIT") { return saved }
+        run("ROLLBACK")
+        return false
     }
 
     func movePage(id: String, parentId: String?, sort: Double) {
@@ -196,7 +207,8 @@ final class Store {
             ) SELECT id FROM tree
             """, [id]).compactMap { $0["id"] as? String }
         for pageId in ids {
-            run("UPDATE pages SET deleted_at = ? WHERE id = ?", [now, pageId])
+            // Une sous-page déjà à la corbeille garde sa date : elle ne reviendra pas avec sa page parente.
+            run("UPDATE pages SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL", [now, pageId])
             run("DELETE FROM search WHERE page_id = ?", [pageId])
             removeMarkdown(id: pageId)
             for file in query("SELECT id FROM files WHERE page_id = ? AND deleted_at IS NULL", [pageId]) {
@@ -223,10 +235,12 @@ final class Store {
 
     /// Réindexe une page : titre, texte, et texte lu (OCR) sur les images encore présentes dans la page.
     private func reindex(pageId: String) {
-        guard let row = query("SELECT title, plain, content FROM pages WHERE id = ?", [pageId]).first else { return }
-        let content = row["content"] as? String ?? ""
-        let ocr = query("SELECT file, ocr FROM assets WHERE page_id = ? AND ocr != ''", [pageId])
-            .filter { content.contains($0["file"] as? String ?? "\u{0}") }
+        guard let row = query("SELECT title, plain FROM pages WHERE id = ?", [pageId]).first else { return }
+        // SQLite cherche lui-même si l'image est encore dans la page : bien plus rapide que `contains` sur un long contenu.
+        let ocr = query("""
+            SELECT a.ocr FROM assets a JOIN pages p ON p.id = a.page_id
+            WHERE a.page_id = ? AND a.ocr != '' AND instr(p.content, a.file) > 0
+            """, [pageId])
             .compactMap { $0["ocr"] as? String }
             .joined(separator: "\n")
         run("DELETE FROM search WHERE page_id = ?", [pageId])
@@ -247,9 +261,8 @@ final class Store {
         formatter.dateFormat = force ? "yyyy-MM-dd-HHmmss" : "yyyy-MM-dd"
         let url = folder.appendingPathComponent("amphi-\(formatter.string(from: Date())).sqlite")
         if !force && FileManager.default.fileExists(atPath: url.path) { return nil }
-        let escaped = url.path.replacingOccurrences(of: "'", with: "''")
         do {
-            try exec("VACUUM INTO '\(escaped)'")
+            try copyDatabase(to: url)
         } catch {
             Log.info("Sauvegarde impossible : \(error)")
             return nil
@@ -263,15 +276,32 @@ final class Store {
 
     /// Instantané cohérent de la base vers `url` (remplace le précédent).
     func snapshot(to url: URL) {
-        let temp = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).tmp")
-        try? FileManager.default.removeItem(at: temp)
         do {
-            try exec("VACUUM INTO '\(temp.path.replacingOccurrences(of: "'", with: "''"))'")
-            _ = try? FileManager.default.removeItem(at: url)
-            try FileManager.default.moveItem(at: temp, to: url)
+            try copyDatabase(to: url)
         } catch {
             Log.info("Instantané impossible : \(error)")
         }
+    }
+
+    /// Copie la base avec sa propre connexion : peut tourner hors du fil principal, sans bloquer la frappe.
+    /// Écrite à part puis renommée : une copie interrompue ne passe jamais pour une sauvegarde.
+    private func copyDatabase(to url: URL) throws {
+        copyLock.lock()
+        defer { copyLock.unlock() }
+        let temp = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).tmp")
+        try? FileManager.default.removeItem(at: temp)
+        var source: OpaquePointer?
+        defer { sqlite3_close(source) }
+        guard sqlite3_open_v2(directory.appendingPathComponent("amphi.sqlite").path, &source, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK else {
+            throw StoreError.sqlite(String(cString: sqlite3_errmsg(source)))
+        }
+        sqlite3_busy_timeout(source, 5000)
+        let escaped = temp.path.replacingOccurrences(of: "'", with: "''")
+        guard sqlite3_exec(source, "VACUUM INTO '\(escaped)'", nil, nil, nil) == SQLITE_OK else {
+            throw StoreError.sqlite(String(cString: sqlite3_errmsg(source)))
+        }
+        try? FileManager.default.removeItem(at: url)
+        try FileManager.default.moveItem(at: temp, to: url)
     }
 
     /// Écrit le journal WAL dans la base principale (à la fermeture).

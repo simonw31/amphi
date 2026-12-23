@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowDownToLine, Copy, Globe, Search, Sparkles, X } from "lucide-react";
 import { call, type SearchHit } from "./bridge";
 import { MiniMarkdown } from "./AIJobs";
-import { currentEngine, ENGINE_LABEL, removeJob, startJob } from "./ai";
+import { currentEngine, ENGINE_LABEL, cancelJob, removeJob, startJob } from "./ai";
 import { FileGlyph } from "./icons";
+import { composing } from "./keys";
 
 const SYSTEM =
   "Tu aides un étudiant en master de management pendant un cours : le professeur vient de citer une notion, un auteur, " +
@@ -36,8 +37,19 @@ export function QuickSearch({
 
   useEffect(() => {
     if (query.trim().length < 2) return setHits([]);
-    const t = window.setTimeout(() => call<SearchHit[]>("search", { query }).then((h) => setHits(h.slice(0, 5))), 120);
-    return () => window.clearTimeout(t);
+    // Seule la réponse à la dernière frappe compte, même si une ancienne arrive après.
+    let alive = true;
+    const t = window.setTimeout(
+      () =>
+        call<SearchHit[]>("search", { query })
+          .catch((): SearchHit[] => [])
+          .then((h) => alive && setHits((h ?? []).slice(0, 5))),
+      120,
+    );
+    return () => {
+      alive = false;
+      window.clearTimeout(t);
+    };
   }, [query]);
 
   useEffect(() => {
@@ -46,10 +58,19 @@ export function QuickSearch({
     return () => window.clearInterval(t);
   }, [answer?.running]);
 
-  useEffect(() => () => void (jobId.current && removeJob(jobId.current)), []);
+  // Fermée pendant la recherche : l'agent s'arrête aussi.
+  const stop = () => {
+    const id = jobId.current;
+    jobId.current = null;
+    if (id) cancelJob(id);
+  };
+  useEffect(() => stop, []);
 
   const ask = async (question = query.trim()) => {
-    if (!question) return;
+    // Un double ↵ ne relance pas la recherche déjà en cours.
+    if (!question || (jobId.current && answer?.question === question)) return;
+    // Nouvelle question : elle remplace celle en cours, dont la réponse ne doit plus s'afficher.
+    stop();
     started.current = Date.now();
     setAnswer({ running: true, question });
     const { id, done } = startJob({
@@ -66,12 +87,12 @@ export function QuickSearch({
     jobId.current = id;
     try {
       const text = await done;
-      setAnswer({ running: false, text, question });
+      if (jobId.current === id) setAnswer({ running: false, text, question });
     } catch (e) {
-      setAnswer({ running: false, error: e instanceof Error ? e.message : String(e), question });
+      if (jobId.current === id) setAnswer({ running: false, error: e instanceof Error ? e.message : String(e), question });
     } finally {
       removeJob(id);
-      jobId.current = null;
+      if (jobId.current === id) jobId.current = null;
     }
   };
 
@@ -91,6 +112,7 @@ export function QuickSearch({
             placeholder="Une notion, un auteur, une entreprise… ↵ pour demander à l'IA (avec le web)"
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
+              if (composing(e)) return;
               if (e.key === "Enter") {
                 e.preventDefault();
                 void ask();
@@ -132,8 +154,7 @@ export function QuickSearch({
                 <span className="mini-ring" /> {ENGINE_LABEL[currentEngine()]} cherche… {Math.round((now - started.current) / 1000)} s
                 <button
                   onClick={() => {
-                    if (jobId.current) removeJob(jobId.current);
-                    call("cancelAgent", { id: jobId.current });
+                    stop();
                     setAnswer(null);
                   }}
                 >

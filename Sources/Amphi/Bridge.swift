@@ -35,8 +35,10 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
                                       view: string("view") ?? "doc")
         case "savePage":
             guard let id = string("id") else { return replyHandler(nil, "id manquant") }
-            store.savePage(id: id, title: string("title") ?? "", icon: string("icon") ?? "",
-                           content: string("content") ?? "", plain: string("plain") ?? "")
+            guard store.savePage(id: id, title: string("title") ?? "", icon: string("icon") ?? "",
+                                 content: string("content") ?? "", plain: string("plain") ?? "") else {
+                return replyHandler(nil, "Enregistrement impossible")
+            }
             if let markdown = string("markdown") {
                 store.exportMarkdown(id: id, title: string("title") ?? "", markdown: markdown)
             }
@@ -435,7 +437,9 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
         case "corpus":
             result = store.corpus(rootId: string("rootId"))
         case "addTask":
-            result = store.addTask(pageId: string("pageId"), text: string("text") ?? "")
+            let added = store.addTask(pageId: string("pageId"), text: string("text") ?? "")
+            guard !added.isEmpty else { return replyHandler(nil, "Impossible d'ajouter une tâche à cette page") }
+            result = added
         case "getPref":
             result = UserDefaults.standard.string(forKey: "pref." + (string("key") ?? "")) ?? NSNull()
         case "setPref":

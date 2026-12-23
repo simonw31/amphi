@@ -119,7 +119,7 @@ export function markAuthors(editor: any, blockIds: Set<string>, done: Set<string
     tr.addMark(r.from, r.to, bold.create());
     tr.addMark(r.from, r.to, color.create({ stringValue: "purple" }));
   }
-  // Un ⌘Z retire la mise en forme d'abord, sans toucher à ce qui a été tapé.
-  view.dispatch(tr);
+  // Hors de l'historique : ⌘Z annule ce qui a été tapé, jamais une mise en forme arrivée toute seule.
+  view.dispatch(tr.setMeta("addToHistory", false));
   return ranges.length;
 }

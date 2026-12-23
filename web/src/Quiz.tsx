@@ -3,6 +3,7 @@ import "./screens-study.css";
 import { useEffect, useState, type CSSProperties } from "react";
 import { Check, RotateCcw, X } from "lucide-react";
 import { call } from "./bridge";
+import { typingElsewhere } from "./keys";
 
 export type QuizData = {
   title: string;
@@ -47,7 +48,8 @@ export function QuizPlayer({ quiz, onClose }: { quiz: StoredQuiz; onClose(): voi
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey) return;
+      // Palette ou menu ouvert par-dessus le quiz : les lettres tapées là ne répondent pas aux questions.
+      if (e.metaKey || e.ctrlKey || e.altKey || typingElsewhere(e, ".palette-backdrop, .np-backdrop, .context-menu")) return;
       if (e.key === "Escape") return onClose();
       // ↵ sur un bouton : c'est le bouton qui agit, pas le raccourci.
       if ((e.key === "Enter" || e.key === " ") && (e.target as Element)?.tagName === "BUTTON") return;

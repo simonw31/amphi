@@ -15,18 +15,36 @@ export class CourseModel {
     this.learn(text);
   }
 
-  learn(text: string) {
+  /** `weight` : ce que compte chaque mot (le vocabulaire du cours pèse plus que le reste des notes). */
+  learn(text: string, weight = 1) {
     for (const sentence of text.split(/[.!?\n;:]+/)) {
       const words = sentence.match(WORD) ?? [];
       for (let i = 0; i < words.length; i++) {
         const w = words[i];
         const forms = this.unigrams.get(key(w)) ?? new Map<string, number>();
-        forms.set(w, (forms.get(w) ?? 0) + 1);
+        forms.set(w, (forms.get(w) ?? 0) + weight);
         this.unigrams.set(key(w), forms);
-        this.size += 1;
-        if (i >= 1) bump(this.next1, key(words[i - 1]), w);
-        if (i >= 2) bump(this.next2, `${key(words[i - 2])} ${key(words[i - 1])}`, w);
+        this.size += weight;
+        if (i >= 1) bump(this.next1, key(words[i - 1]), w, weight);
+        if (i >= 2) bump(this.next2, `${key(words[i - 2])} ${key(words[i - 1])}`, w, weight);
       }
+    }
+  }
+
+  /** Même apprentissage par petits morceaux : tout un semestre de notes ne bloque pas les premières frappes. */
+  async learnGently(text: string, weight = 1) {
+    const SLICE = 6000;
+    for (let from = 0; from < text.length; ) {
+      // On coupe entre deux lignes, sinon entre deux mots.
+      let to = Math.min(text.length, from + SLICE);
+      if (to < text.length) {
+        const line = text.lastIndexOf("\n", to);
+        const space = text.lastIndexOf(" ", to);
+        to = line > from ? line + 1 : space > from ? space + 1 : to;
+      }
+      this.learn(text.slice(from, to), weight);
+      from = to;
+      await new Promise((resolve) => setTimeout(resolve, 0));
     }
   }
 
@@ -72,9 +90,9 @@ export class CourseModel {
   }
 }
 
-function bump(table: Map<string, Map<string, number>>, context: string, word: string) {
+function bump(table: Map<string, Map<string, number>>, context: string, word: string, weight: number) {
   const options = table.get(context) ?? new Map<string, number>();
-  options.set(word, (options.get(word) ?? 0) + 1);
+  options.set(word, (options.get(word) ?? 0) + weight);
   table.set(context, options);
 }
 

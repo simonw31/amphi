@@ -16,7 +16,7 @@ const SCREEN_LABEL: Record<string, string> = { tasks: "Tâches", home: "Accueil"
 function Dropdown({ onClose, children }: { onClose(): void; children: React.ReactNode }) {
   useEffect(() => {
     const onDown = (e: MouseEvent) => !(e.target as Element).closest?.(".topbar-menu") && onClose();
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && onClose();
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
     return () => {
@@ -211,21 +211,21 @@ export function TopBar(props: {
             )}
             {quizzes.length > 0 && (
               <button className="topbar-button" onClick={props.onOpenQuiz} title="Lancer le dernier quiz de la page">
-                <Target size={15} /> Quiz{quizzes[0].best != null ? ` · ${Math.round(quizzes[0].best * 100)} %` : ""}
+                <Target size={15} /> <span className="topbar-label">Quiz{quizzes[0].best != null ? ` · ${Math.round(quizzes[0].best * 100)} %` : ""}</span>
               </button>
             )}
             {!isFolderView && current.view !== "board" && (
               <div className="topbar-menu">
-                <button className="topbar-button ai" onClick={() => props.onPageMenu((m) => !m)} aria-expanded={props.pageMenu}>
-                  <Sparkles size={15} /> Produire
+                <button className="topbar-button ai" onClick={() => props.onPageMenu((m) => !m)} aria-expanded={props.pageMenu} aria-label="Produire">
+                  <Sparkles size={15} /> <span className="topbar-label">Produire</span>
                 </button>
                 {props.pageMenu && (
                   <ProduceMenu onClose={() => props.onPageMenu(false)} onRework={props.onRework} onPageTask={props.onPageTask} onSlides={props.onSlides} />
                 )}
               </div>
             )}
-            <button className="topbar-button" onClick={props.onShare} title="Partager : Google Docs, Word, PDF…">
-              <Share2 size={15} /> Partager
+            <button className="topbar-button" onClick={props.onShare} title="Partager : Google Docs, Word, PDF…" aria-label="Partager">
+              <Share2 size={15} /> <span className="topbar-label">Partager</span>
             </button>
             <button className="icon-button" title="Plus d'options" onClick={(e) => props.onMore((e.currentTarget as HTMLElement).getBoundingClientRect())}>
               <MoreHorizontal size={17} />

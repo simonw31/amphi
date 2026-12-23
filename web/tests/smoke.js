@@ -1169,4 +1169,611 @@ scenario("Blocs", { url: "/?demo", local: { [MOCK_KEY]: JSON.stringify(blocsPage
   noNewErrors();
 });
 
+// ---------------------------------------------------------------------------
+// L'interface autour de l'éditeur : navigation, focus, palette, tâches, dates
+
+const interfaceDb = () => {
+  const now = Date.now() / 1000;
+  const page = (id, title, parentId, sort, more = {}) => ({
+    id,
+    parentId,
+    title,
+    icon: "",
+    content: JSON.stringify([{ id: `${id}-1`, type: "paragraph", props: {}, content: [{ type: "text", text: `Texte de ${title}`, styles: {} }], children: [] }]),
+    plain: `Texte de ${title}`,
+    sort,
+    updatedAt: now - sort,
+    view: "doc",
+    ...more,
+  });
+  const card = (n) => ({ id: `k${n}`, pageId: "a", front: `Question ${n}`, back: `Réponse ${n}`, due: now - 10, interval: 0, ease: 2.5, reps: 0, lapses: 0 });
+  return {
+    state: JSON.stringify({ currentId: "a", expanded: ["f"], sidebar: true }),
+    prefs: {},
+    pages: [
+      page("a", "Alpha", null, 1),
+      page("b", "Bravo", null, 2),
+      page("f", "Dossier", null, 3, { view: "folder", content: "", plain: "" }),
+      page("c", "Charlie", "f", 1),
+      page("z", "Zoé", "f", 2),
+    ],
+    files: [{ id: "x1", pageId: "f", name: "cours.pdf", ext: "pdf", size: 10, createdAt: now }],
+    cards: [card(1), card(2), card(3)],
+  };
+};
+
+scenario("Interface", { url: "/?demo", local: { [MOCK_KEY]: JSON.stringify(interfaceDb()) } }, () => {
+  const command = (name) => window.amphiNative({ type: "command", name });
+  const saved = (id) => mockDb().pages.find((p) => p.id === id);
+  const inEditor = () => document.activeElement?.closest(".scroll .bn-editor");
+
+  test("aller sur Tâches puis revenir garde ce qui vient d'être tapé", async () => {
+    await booted();
+    await openSidebarPage("Alpha");
+    await caretAtEnd();
+    await typeText(" AJOUT");
+    command("tasks");
+    await waitForSelector(".tk-new-input");
+    await openSidebarPage("Alpha");
+    assertIncludes(editorDom().textContent, "Texte de Alpha AJOUT", "au retour");
+    await caretAtEnd();
+    await typeText("!");
+    await waitFor(() => saved("a").content.includes("AJOUT!"), { message: "texte complet enregistré" });
+  });
+
+  test("Échap rend le curseur à la note (palette, recherche, réglages, nouvelle page)", async () => {
+    for (const [name, sel] of [["palette", ".palette"], ["quickSearch", ".quick-search"], ["settings", ".sx-dialog.st"], ["newPage", ".np-panel"]]) {
+      await caretAtEnd();
+      command(name);
+      const target = await waitForSelector(sel);
+      await waitFor(() => target.contains(document.activeElement), { message: `${name} reçoit le clavier` });
+      key("Escape");
+      await waitFor(() => !$(sel) && inEditor(), { message: `curseur rendu après ${name}` });
+    }
+  });
+
+  test("renommer une page ouverte : l'ancien titre ne revient pas à la frappe suivante", async () => {
+    const row = await waitForSelector(".tree-row", { text: "Alpha" });
+    row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 60, clientY: 200 }));
+    click(await waitForSelector(".menu-item", { text: "Renommer" }));
+    const input = await waitForSelector(".overlay input");
+    fill(input, "Omega");
+    click(await waitForSelector(".overlay button", { text: "Renommer" }));
+    await waitFor(() => $(".page-title").value === "Omega", { message: "titre dans l'éditeur" });
+    await waitFor(() => saved("a").title === "Omega", { message: "titre enregistré sans rien taper" });
+    await caretAtEnd();
+    await typeText("?");
+    await waitFor(() => saved("a").content.includes("AJOUT!?"), { message: "frappe enregistrée" });
+    assertEqual(saved("a").title, "Omega", "titre gardé");
+  });
+
+  test("la même page ne reste jamais ouverte des deux côtés", async () => {
+    const row = await waitForSelector(".tree-row", { text: "Bravo" });
+    row.dispatchEvent(new MouseEvent("click", { bubbles: true, altKey: true }));
+    await waitForSelector(".side-pane .bn-editor");
+    await openSidebarPage("Bravo");
+    await waitFor(() => !$(".side-pane"), { message: "volet refermé" });
+  });
+
+  test("palette : ↵ tapé avant la fin de la recherche ouvre la note trouvée", async () => {
+    const before = mockDb().pages.length;
+    command("palette");
+    const input = await waitForSelector(".palette input");
+    fill(input, "texte de char");
+    await sleep(10);
+    key("Enter", {}, input);
+    await waitFor(() => $(".page-title")?.value === "Charlie", { message: "Charlie ouverte" });
+    assertEqual(mockDb().pages.length, before, "aucune page créée");
+  });
+
+  test("palette : ↵ d'une saisie composée ne valide rien, la recherche ignore les accents", async () => {
+    command("palette");
+    const input = await waitForSelector(".palette input");
+    fill(input, "zoe");
+    await waitFor(() => $(".palette-item.selected")?.textContent.includes("Zoé"), { message: "Zoé trouvée" });
+    key("Enter", { isComposing: true }, input);
+    await sleep(100);
+    assert($(".palette"), "palette encore ouverte");
+    key("Escape", {}, input);
+    await waitFor(() => !$(".palette"), { message: "palette fermée" });
+  });
+
+  test("Réviser : taper dans la palette ne note pas les cartes", async () => {
+    command("review");
+    await waitForSelector(".rv-card");
+    command("palette");
+    const input = await waitForSelector(".palette input");
+    for (const k of [" ", "3", " ", "3"]) {
+      key(k, {}, input);
+      await sleep(40);
+    }
+    key("Escape", {}, input);
+    assertEqual(mockDb().cards.filter((c) => c.reps > 0).length, 0, "cartes notées");
+  });
+
+  test("tâches : double ↵ n'ajoute qu'une tâche, « demain » garde sa date, le compteur suit", async () => {
+    command("tasks");
+    const input = await waitForSelector(".tk-new-input");
+    fill(input, "Relire demain");
+    await sleep(10);
+    // Une touche ↵ simulée n'envoie pas le formulaire : on l'envoie deux fois, comme un double appui.
+    input.form.requestSubmit();
+    await sleep(0);
+    input.form.requestSubmit();
+    const row = await waitForSelector(".tk-row", { text: "Relire demain" });
+    await sleep(100);
+    assertEqual(input.value, "", "champ vidé");
+    assertEqual($$(".tk-row").length, 1, "une seule tâche");
+    assert(/Relire demain — \d\d\/\d\d/.test(row.textContent), "date écrite à côté");
+    await waitFor(() => $(".sidebar-nav .count")?.textContent === "1", { message: "compteur à 1" });
+    click($(".tk-row .tk-box"));
+    await waitFor(() => !$(".sidebar-nav .count"), { message: "compteur à zéro" });
+  });
+
+  test("dossier : Échap annule un renommage, plusieurs pages remontent ensemble", async () => {
+    click(await waitForSelector(".tree-row", { text: "Dossier" }));
+    click(await waitForSelector(".tile", { text: "cours.pdf" }));
+    await sleep(60);
+    key("F2", {}, $(".explorer-items"));
+    const input = await waitForSelector(".tile input");
+    fill(input, "autre");
+    key("Escape", {}, input);
+    await waitFor(() => !$(".tile input"), { message: "champ fermé" });
+    await sleep(80);
+    assertEqual(mockDb().files[0].name, "cours.pdf", "nom inchangé");
+    const values = { "text/amphi-items": JSON.stringify(["c", "z"]), "text/amphi-page": "c" };
+    const drop = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, "dataTransfer", { value: { getData: (type) => values[type] ?? "", types: Object.keys(values) } });
+    $(".sidebar-section").dispatchEvent(drop);
+    await waitFor(() => saved("c").parentId === null && saved("z").parentId === null, { message: "les deux pages à la racine" });
+  });
+
+  test("dates : changement d'heure, 29 février, fin d'année, dates impossibles", async () => {
+    const { dueDate, datedTask, shortDay } = await import("/src/dates.ts");
+    const day = (d) => (d ? [d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours()] : null);
+    assertEqual(day(dueDate("demain", new Date(2026, 9, 25, 12))), [2026, 10, 26, 0], "lendemain du passage à l'heure d'hiver");
+    assertEqual(day(dueDate("demain", new Date(2026, 2, 29, 12))), [2026, 3, 30, 0], "lendemain du passage à l'heure d'été");
+    assertEqual(day(dueDate("le 12/01", new Date(2026, 11, 31))), [2027, 1, 12, 0], "janvier vu de décembre");
+    assertEqual(day(dueDate("pour le 20/12", new Date(2027, 0, 5))), [2026, 12, 20, 0], "décembre vu de janvier : en retard");
+    assertEqual(day(dueDate("29/02", new Date(2026, 11, 1))), [2028, 2, 29, 0], "29 février");
+    assertEqual(day(dueDate("le 12 octobre 2027", new Date(2026, 11, 1))), [2027, 10, 12, 0], "année écrite");
+    assertEqual(day(dueDate("31/02", new Date(2026, 0, 5))), null, "31 février");
+    assertEqual(day(dueDate("j'ai eu 15/20", new Date(2026, 0, 5))), null, "une note n'est pas une date");
+    assertEqual(datedTask("Lire demain", null, new Date(2026, 11, 31)), "Lire demain — 01/01", "« demain » daté");
+    assertEqual(shortDay(new Date(2028, 8, 1), new Date(2026, 11, 1)), "01/09/2028", "année ajoutée si besoin");
+  });
+
+  noNewErrors();
+});
+
+// ---------------------------------------------------------------------------
+// Rien de ce qui est écrit ne se perd : chaque retour sur une page repart de ce qui est enregistré
+
+scenario("Notes gardées", { url: "/?demo", local: { [MOCK_KEY]: JSON.stringify(interfaceDb()) } }, () => {
+  const command = (name) => window.amphiNative({ type: "command", name });
+  const saved = (id) => mockDb().pages.find((p) => p.id === id);
+  /** Écrit dans la base derrière le dos de l'interface, comme un agent. */
+  const rewrite = (id, changes) => {
+    const db = mockDb();
+    Object.assign(db.pages.find((p) => p.id === id), changes);
+    localStorage.setItem(MOCK_KEY, JSON.stringify(db));
+  };
+  const main = () => $(".scroll .bn-editor");
+  /** Composant React (classe) au-dessus d'un élément, qui répond au critère. */
+  const component = (el, wanted) => {
+    let fiber = el[Object.keys(el).find((k) => k.startsWith("__reactFiber"))];
+    while (fiber && !(fiber.stateNode?.setState && wanted(fiber.stateNode))) fiber = fiber.return;
+    return fiber.stateNode;
+  };
+  /** Écran protégé en erreur, comme après un souci d'affichage : le bouton « Réessayer » apparaît. */
+  const crash = (el) => component(el, (c) => c.state && "error" in c.state).setState({ error: new Error("essai") });
+  let text = "Texte de Alpha";
+  const write = async (word) => {
+    // La page vient de s'ouvrir : elle prend le clavier avant qu'on place le curseur.
+    await sleep(300);
+    await caretAtEnd();
+    await typeText(word);
+    text += word;
+  };
+  const checkBack = async (where) => {
+    await waitFor(main, { message: `retour depuis ${where}` });
+    assertEqual(main().textContent, text, `retour depuis ${where}`);
+  };
+
+  test("aller-retour par le même raccourci, tout de suite après la frappe", async () => {
+    await booted();
+    await openSidebarPage("Alpha");
+    for (const name of ["home", "review", "tasks", "planning", "agents", "toggleView"]) {
+      await write(` ${name}`);
+      command(name);
+      await waitFor(() => !main(), { message: `${name} affiché` });
+      command(name);
+      await checkBack(name);
+    }
+    await write(" corbeille");
+    command("trash");
+    await waitFor(() => !main(), { message: "corbeille affichée" });
+    click(await waitForSelector(".crumb button"));
+    await checkBack("la corbeille");
+    await write(" fichier");
+    window.amphiNative({ type: "openFile", id: "x1" });
+    await waitFor(() => !main(), { message: "fichier affiché" });
+    click(await waitForSelector(".crumb button"));
+    await checkBack("un fichier");
+    await write(" fin");
+    await waitFor(() => saved("a").content.includes("agents toggleView corbeille fichier fin"), { message: "tout est enregistré" });
+  });
+
+  test("aller-retour après l'enregistrement : titre, icône et texte suivent", async () => {
+    fill($(".page-title"), "Alpha bis");
+    await write(" plus tard");
+    await waitFor(() => saved("a").content.includes("plus tard") && saved("a").title === "Alpha bis", { message: "enregistré" });
+    command("agents");
+    await waitFor(() => !main(), { message: "Agents affiché" });
+    // Un agent modifie la page pendant ce temps.
+    rewrite("a", { icon: "🧭", content: saved("a").content.replace("plus tard", "plus tard, vu par l'agent") });
+    text += ", vu par l'agent";
+    command("agents");
+    await checkBack("Agents");
+    assertEqual($(".page-title").value, "Alpha bis", "titre");
+    await write(".");
+    await waitFor(() => saved("a").content.includes("vu par l'agent."), { message: "enregistré" });
+    assertEqual([saved("a").title, saved("a").icon], ["Alpha bis", "🧭"], "titre et icône gardés");
+  });
+
+  test("« Réessayer » après un souci d'affichage repart de ce qui est enregistré", async () => {
+    await write(" avant");
+    crash($(".page-title"));
+    click(await waitForSelector(".scroll .guard button"));
+    await checkBack("l'erreur");
+    // Même chose dans le volet de droite.
+    const row = await waitForSelector(".tree-row", { text: "Bravo" });
+    row.dispatchEvent(new MouseEvent("click", { bubbles: true, altKey: true }));
+    const side = () => $(".side-pane .bn-editor");
+    await waitFor(side, { message: "Bravo à droite" });
+    const line = $$(".bn-inline-content", side()).findLast((el) => el.textContent);
+    side().focus();
+    window.getSelection().selectAllChildren(line);
+    window.getSelection().collapseToEnd();
+    await sleep(60);
+    await typeText(" À DROITE");
+    crash($(".side-pane .file-bar"));
+    click(await waitForSelector(".side-pane .guard button"));
+    await waitFor(side, { message: "volet revenu" });
+    assertEqual(side().textContent, "Texte de Bravo À DROITE", "volet");
+  });
+
+  test("volet de droite : la version écrite par un agent s'affiche", async () => {
+    rewrite("b", { content: saved("b").content.replace("Texte", "Nouveau texte") });
+    window.dispatchEvent(new CustomEvent("amphi:pages-edited", { detail: ["b"] }));
+    await waitFor(() => $(".side-pane .bn-editor")?.textContent === "Nouveau texte de Bravo À DROITE", { message: "volet rechargé" });
+    command("closeSide");
+    await waitFor(() => !$(".side-pane"), { message: "volet fermé" });
+  });
+
+  test("photo reçue après un changement de page : rangée dans la page où elle a été prise", async () => {
+    const url = (n) => `data:image/gif;base64,R0lGODlhAQABAAAAACw=#${n}`;
+    const photo = (n, pageId) => window.amphiNative({ type: "insertImage", url: url(n), pageId });
+    await openSidebarPage("Bravo");
+    await caretAtEnd();
+    photo(1, "a");
+    photo(2, "a");
+    await waitFor(() => saved("a").content.includes(url(1)) && saved("a").content.includes(url(2)), { message: "deux photos dans Alpha" });
+    assertIncludes(saved("a").content, "vu par l'agent. avant", "texte d'Alpha intact");
+    assert(!saved("b").content.includes("image/gif"), "rien dans Bravo");
+    assertEqual($(".page-title").value, "Bravo", "on reste sur Bravo");
+    photo(3, "b");
+    await waitFor(() => saved("b").content.includes(url(3)), { message: "photo de la page ouverte" });
+    // La page visée n'existe plus : une nouvelle page la reçoit.
+    const before = mockDb().pages.length;
+    photo(4, "disparue");
+    await waitFor(() => mockDb().pages.some((p) => p.content.includes(url(4))), { message: "photo gardée" });
+    assertEqual(mockDb().pages.length, before + 1, "une nouvelle page");
+    assertEqual($(".page-title").value, "Bravo", "toujours sur Bravo");
+  });
+
+  test("tableau blanc : dessin et titre gardés après un aller-retour, jamais remplacés par une tâche", async () => {
+    command("newPage");
+    click(await waitForSelector(".np-card", { text: "Tableau blanc" }));
+    await waitForSelector(".board .excalidraw canvas.interactive", { timeout: 15000, message: "Excalidraw chargé" });
+    const board = () => mockDb().pages.find((p) => p.view === "board");
+    const shapes = () => (board().content ? JSON.parse(board().content).elements.filter((e) => !e.isDeleted).length : 0);
+    // Excalidraw ignore les glissers simulés : on ajoute la forme par sa propre fonction, qui prévient comme un tracé.
+    const draw = async (x) => {
+      const canvas = await waitForSelector(".board canvas.interactive", { timeout: 15000 });
+      await sleep(400);
+      const app = component(canvas, (c) => c.updateScene);
+      const shape = { id: `forme-${x}`, type: "rectangle", x, y: 100, width: 80, height: 60, angle: 0, strokeColor: "#1e1e1e", backgroundColor: "transparent", fillStyle: "solid", strokeWidth: 2, strokeStyle: "solid", roughness: 1, opacity: 100, groupIds: [], frameId: null, roundness: null, seed: x, version: 1, versionNonce: x, index: `a${x % 10}`, isDeleted: false, boundElements: null, updated: 1, link: null, locked: false };
+      app.updateScene({ elements: [...app.getSceneElements(), shape] });
+      await sleep(60);
+    };
+    await draw(201);
+    fill($(".board-title"), "Schéma");
+    command("agents");
+    await waitFor(() => !$(".board"), { message: "Agents affiché" });
+    command("agents");
+    await draw(342);
+    assertEqual($(".board-title").value, "Schéma", "titre au retour");
+    await waitFor(() => shapes() === 2, { message: () => `deux formes (${shapes()})` });
+
+    command("tasks");
+    const input = await waitForSelector(".tk-new-input");
+    const select = $(".tk-new select");
+    assert(!byText("option", "Schéma", select), "tableau absent de la liste");
+    // La page choisie devient un tableau entre-temps : l'app refuse, on le dit et le texte reste.
+    select.value = "c";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    const content = board().content;
+    rewrite("c", { view: "board", content });
+    fill(input, "Relire");
+    await sleep(20);
+    input.form.requestSubmit();
+    await waitForSelector(".tk .sx-note.error, .tk-new + .sx-note.error");
+    assertEqual(input.value, "Relire", "texte gardé");
+    assertEqual(saved("c").content, content, "dessin intact");
+  });
+
+  noNewErrors();
+});
+
+const FRAPPE_DB = (() => {
+  const t = (text, styles = {}) => [{ type: "text", text, styles }];
+  const row = (...cells) => ({ cells: cells.map((c) => t(c)) });
+  const lignes = Array.from({ length: 40 }, (_, i) => ({ id: `n${i}`, type: "paragraph", content: t(`Ligne ${i} du cours de stratégie, avec un peu de texte.`) }));
+  const lexique = "La stratégie concurrentielle repose sur l'avantage. La stratégie concurrentielle vise les prix. Le tableau de bord aide. Le tableau de bord suit. ".repeat(3);
+  const page = (id, title, content, sort) => ({ id, parentId: null, title, icon: "", content: JSON.stringify(content), plain: "", sort, updatedAt: 1 });
+  return JSON.stringify({
+    state: JSON.stringify({ currentId: "f1", expanded: [], sidebar: true }),
+    prefs: { "ui.settings": JSON.stringify({ v: 3, openHome: false, prediction: "amphi" }) },
+    pages: [
+      page("f1", "Notes", [{ id: "a", type: "paragraph", content: t("Première ligne.") }, { id: "g", type: "chart", props: { title: "CA" } }, { id: "x", type: "paragraph", content: t(lexique) }, { id: "h", type: "heading", props: { level: 1 }, content: [] }, { id: "v", type: "paragraph", content: [] }], 1),
+      page("f2", "Tableau", [{ id: "t", type: "table", content: { type: "tableContent", rows: [row("A", "B"), row("C", "D")] } }, { id: "z", type: "paragraph", content: t("fin") }], 2),
+      page("f3", "Longue", lignes, 3),
+    ],
+    files: [],
+  });
+})();
+
+scenario("Frappe", { url: "/", local: { [MOCK_KEY]: FRAPPE_DB } }, () => {
+  const inlineIn = (id, root = ".scroll") => $(`${root} .bn-block-outer[data-id="${id}"] .bn-inline-content`);
+  const bar = () => $(".smooth-caret-bar");
+  async function caretIn(el, atEnd = true) {
+    el.closest(".bn-editor").focus();
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    range.collapse(!atEnd);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    await sleep(80);
+  }
+  /** Le trait n'est dessiné que dans une fenêtre active qui produit des images : hors écran, on ne peut pas le juger. */
+  const drawn = () => document.hasFocus() && Promise.race([new Promise((r) => requestAnimationFrame(() => r(true))), sleep(600).then(() => false)]);
+  /** Écart entre le trait dessiné et la fin du texte `el`. */
+  const gap = (el) => {
+    const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let last = null;
+    while (text.nextNode()) last = text.currentNode;
+    const range = document.createRange();
+    range.setStart(last, last.data.length - 1);
+    range.setEnd(last, last.data.length);
+    const end = range.getBoundingClientRect();
+    const at = bar().getBoundingClientRect();
+    return Math.max(Math.abs(at.left + 1 - end.right), Math.abs(at.top + at.height / 2 - end.top - end.height / 2));
+  };
+
+  test("le curseur suit le texte quand la page bouge sans frappe", async () => {
+    await booted();
+    const line = await waitFor(() => inlineIn("a"), { message: "page de notes" });
+    await caretIn(line);
+    if (!(await drawn())) return;
+    const root = document.documentElement.style;
+    await waitFor(async () => (await caretIn(line), bar().classList.contains("on") && gap(line) < 3), { message: () => `curseur au bout de la ligne (écart ${gap(line)})` });
+    root.setProperty("--editor-size", "22px");
+    await waitFor(() => gap(line) < 3, { timeout: 1500, message: () => `après un changement de police (écart ${gap(line)})` });
+    root.setProperty("--page-width", "600px");
+    await waitFor(() => gap(line) < 3, { timeout: 1500, message: () => `après un changement de largeur (écart ${gap(line)})` });
+    root.setProperty("--editor-size", "16px");
+    root.setProperty("--page-width", "820px");
+    await sleep(100);
+  });
+
+  test("un champ dans un graphique garde un curseur visible", async () => {
+    click(await waitForSelector(".chart-edit"));
+    const field = await waitForSelector(".chart-editor input");
+    field.focus();
+    await sleep(80);
+    const color = getComputedStyle(field).caretColor;
+    assert(color !== "transparent" && !/, 0\)$/.test(color), `curseur natif visible (${color})`);
+    assert(!bar().classList.contains("on"), "pas de trait dessiné ailleurs");
+    click($(".chart-edit"));
+  });
+
+  test("texte fantôme : à la taille du titre, absent quand le menu « / » est ouvert", async () => {
+    const heading = inlineIn("h");
+    await caretIn(heading);
+    await typeText("la concur");
+    const ghost = await waitForSelector(".ghost-text", { timeout: 3000 });
+    assertEqual(getComputedStyle(ghost).fontSize, getComputedStyle(heading).fontSize, "taille du fantôme");
+    key("Tab");
+    await waitFor(() => inlineIn("h").textContent === "la concurrentielle", { message: () => `suggestion acceptée (${inlineIn("h").textContent})` });
+    await caretIn(inlineIn("v"));
+    await typeText("/tab");
+    await waitForSelector(".bn-suggestion-menu");
+    await sleep(600);
+    assert(!$(".ghost-text"), "pas de fantôme sous le menu");
+    key("Escape");
+    for (let i = 0; i < 4; i++) document.execCommand("delete");
+    await sleep(100);
+  });
+
+  test("jamais deux suggestions, et aucune sous un menu, une bulle ou à côté du curseur", async () => {
+    const ghosts = () => $$(".ghost-text").length;
+    const line = () => inlineIn("v");
+    const empty = async () => {
+      await caretIn(line());
+      for (let i = 0; i < 20 && line().textContent; i++) document.execCommand("delete");
+    };
+    /** Tape un début de mot connu et attend la suggestion. */
+    const suggest = async () => {
+      await empty();
+      await typeText("la concur");
+      await waitFor(() => ghosts() === 1, { timeout: 3000, message: () => `une suggestion (${ghosts()})` });
+    };
+    const gone = (why) => waitFor(() => ghosts() === 0, { timeout: 300, message: `plus de suggestion : ${why}` });
+    const box = (css, className = "") => {
+      const el = document.createElement("div");
+      el.style.cssText = css;
+      el.className = className;
+      return el;
+    };
+
+    await suggest();
+    const bubble = box("position:fixed;inset:0;z-index:50");
+    document.body.append(bubble);
+    await gone("une bulle la recouvre");
+    bubble.remove();
+
+    await suggest();
+    const menu = box("", "bn-suggestion-menu");
+    document.body.append(menu);
+    await gone("un menu s'ouvre à côté");
+    menu.remove();
+
+    await suggest();
+    const push = box("height:26px");
+    $(".page-header").append(push);
+    await gone("le texte a bougé");
+    push.remove();
+
+    // Feuille réduite : la suggestion reste au bout du texte (elle partait à gauche, sur autre chose).
+    const page = line().closest(".page");
+    page.style.zoom = "0.6";
+    await suggest();
+    const end = document.createRange();
+    end.selectNodeContents(line());
+    const away = Math.abs($(".ghost-text").getBoundingClientRect().left - end.getBoundingClientRect().right);
+    page.style.zoom = "";
+    assert(away < 3, `suggestion collée au texte d'une feuille réduite (écart ${away})`);
+
+    // Une suggestion se prépare, puis on part écrire le titre : elle ne sort pas quand même.
+    await empty();
+    await typeText("la concur");
+    $(".page-title").focus();
+    await sleep(600);
+    assertEqual(ghosts(), 0, "rien pendant qu'on écrit le titre");
+
+    await empty();
+    await typeText("@");
+    await waitForSelector(".bn-suggestion-menu");
+    await sleep(600);
+    assertEqual(ghosts(), 0, "rien sous le menu « @ »");
+    key("Escape");
+    await empty();
+    await sleep(100);
+  });
+
+  test("la prédiction de macOS se tait quand celle d'Amphi est choisie", () => {
+    assertEqual(document.documentElement.getAttribute("writingsuggestions"), "false");
+  });
+
+  test("un auteur n'est mis en forme qu'une fois la ligne quittée, et ⌘Z n'y touche pas", async () => {
+    const styled = () => $$('.scroll [data-style-type="textColor"]').map((e) => e.textContent);
+    await caretIn(inlineIn("v"));
+    await typeText("Selon Mintzberg");
+    await sleep(2800);
+    assertEqual(styled(), [], "rien ne bouge sous le curseur");
+    await typeText(" et la suite");
+    assert(!inlineIn("v").querySelector("strong"), "la suite reste en texte normal");
+    await caretIn(inlineIn("a"));
+    await waitFor(() => styled().join() === "Mintzberg", { timeout: 4000, message: () => `auteur en couleur (${styled()})` });
+    document.execCommand("insertText", false, "Z");
+    await sleep(80);
+    const mac = /Mac/.test(navigator.platform);
+    key("z", { metaKey: mac, ctrlKey: !mac }, editorDom());
+    await waitFor(() => !inlineIn("a").textContent.includes("Z"), { message: "la frappe est annulée" });
+    assertEqual(styled(), ["Mintzberg"], "la mise en forme reste");
+  });
+
+  test("renommer la page ouverte tient, même si l'on continue à taper", async () => {
+    const row = byText(".tree-row", "Notes");
+    row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 80, clientY: 200 }));
+    click(await waitFor(() => $$("button").find((b) => /^Renommer/.test(b.textContent.trim())), { message: "menu Renommer" }));
+    const name = await waitForSelector('input[name="name"]', { message: "fenêtre Renommer" });
+    fill(name, "Notes du lundi");
+    name.form.requestSubmit();
+    await waitFor(() => $(".page-title").value === "Notes du lundi", { message: () => `titre affiché (${$(".page-title").value})` });
+    await caretIn(inlineIn("a"));
+    await typeText("!");
+    await sleep(700);
+    assertEqual(mockDb().pages.find((p) => p.id === "f1").title, "Notes du lundi", "titre enregistré");
+  });
+
+  test("↑ dans un tableau en tête de page ne saute pas au titre depuis la 2e ligne", async () => {
+    await openSidebarPage("Tableau");
+    const cells = await waitFor(() => { const c = $$(".scroll .bn-editor td, .scroll .bn-editor th"); return c.length === 4 && c; }, { message: "tableau" });
+    const cellText = (i) => cells[i].querySelector("p") ?? cells[i];
+    await caretIn(cellText(2), false);
+    key("ArrowUp");
+    await sleep(60);
+    assert(document.activeElement !== $(".page-title"), "on reste dans le tableau");
+    await caretIn(cellText(0), false);
+    key("ArrowUp");
+    await sleep(60);
+    assert(document.activeElement === $(".page-title"), "depuis la 1re ligne : le titre");
+  });
+
+  test("Entrée qui valide un accent dans le titre ne quitte pas le titre", async () => {
+    const title = $(".page-title");
+    title.focus();
+    key("Enter", { isComposing: true, keyCode: 229 }, title);
+    await sleep(60);
+    assert(document.activeElement === title, "toujours dans le titre");
+  });
+
+  test("taper en bas d'écran fait défiler sans cacher le curseur", async () => {
+    await openSidebarPage("Longue");
+    const scroll = $(".scroll");
+    const limit = scroll.getBoundingClientRect().bottom;
+    const lines = await waitFor(() => { const l = $$(".scroll .bn-inline-content"); return l.length > 30 && l; }, { message: "page longue" });
+    await caretIn(lines.filter((e) => e.getBoundingClientRect().bottom < limit - 6).pop());
+    await sleep(400);
+    if (!(await drawn())) return;
+    const top = scroll.scrollTop;
+    let hidden = 0;
+    for (let i = 0; i < 4; i++) {
+      key("Enter", {}, editorDom());
+      for (let k = 0; k < 6; k++) {
+        await sleep(20);
+        if (!bar().classList.contains("on") || document.documentElement.classList.contains("is-scrolling")) hidden++;
+      }
+    }
+    assert(scroll.scrollTop > top, "la page a défilé");
+    assertEqual(hidden, 0, "le curseur reste visible");
+  });
+
+  test("une page ouverte dans le volet de droite passe à gauche au lieu de s'ouvrir deux fois", async () => {
+    byText(".tree-row", "Tableau").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 80, clientY: 200 }));
+    click(await waitFor(() => $$("button").find((b) => /côté/.test(b.textContent) && b.closest("[class*=menu]")), { message: "menu « Ouvrir à côté »" }));
+    const right = await waitFor(() => inlineIn("z", ".side-pane"), { message: "page à droite" });
+    await caretIn(right);
+    await typeText(" droite");
+    await openSidebarPage("Tableau");
+    assert(!$(".side-pane"), "un seul éditeur pour cette page");
+    assertEqual(inlineIn("z").textContent, "fin droite", "ce qui vient d'être tapé à droite est là");
+  });
+
+  test("prédiction : l'apprentissage par morceaux donne les mêmes suggestions", async () => {
+    const { CourseModel } = await import("/src/prediction.ts");
+    const text = Array.from({ length: 400 }, (_, i) => `La stratégie concurrentielle numéro ${i} vise la valeur perçue.`).join("\n");
+    const whole = new CourseModel(text);
+    const slow = new CourseModel();
+    await slow.learnGently(text);
+    assertEqual(slow.size, whole.size, "autant de mots appris");
+    assertEqual(slow.suggest("la strat"), "égie", "mot complété");
+  });
+
+  noNewErrors();
+});
+
 runAll();

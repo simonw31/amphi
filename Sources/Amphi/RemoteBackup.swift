@@ -39,11 +39,21 @@ final class RemoteBackup {
     func sync(detached: Bool = false, completion: ((Bool) -> Void)? = nil) {
         guard isConfigured, !running else { completion?(false); return }
         running = true
-        let directory = store.directory
         // Instantané cohérent de la base du moment (la base vivante ne se copie pas telle quelle).
-        let latest = directory.appendingPathComponent("backups/amphi-latest.sqlite")
-        store.snapshot(to: latest)
+        let latest = store.directory.appendingPathComponent("backups/amphi-latest.sqlite")
+        if detached {
+            store.snapshot(to: latest)
+            return send(detached: true, completion: completion)
+        }
+        // App ouverte : l'instantané se fait hors du fil principal, pour ne pas figer la frappe.
+        DispatchQueue.global(qos: .utility).async { [store] in
+            store.snapshot(to: latest)
+            DispatchQueue.main.async { [weak self] in self?.send(detached: false, completion: completion) }
+        }
+    }
 
+    private func send(detached: Bool, completion: ((Bool) -> Void)?) {
+        let directory = store.directory
         let rsync = ["/opt/homebrew/bin/rsync", "/usr/local/bin/rsync", "/usr/bin/rsync"].first { FileManager.default.isExecutableFile(atPath: $0) } ?? "/usr/bin/rsync"
         let ssh = "ssh -i \(key.path) -p \(port) -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=12 -o ServerAliveInterval=15 -o StrictHostKeyChecking=accept-new"
         let sources = ["backups", "assets", "files", "markdown"].map { directory.appendingPathComponent($0).path }
