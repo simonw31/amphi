@@ -930,12 +930,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         panel.canCreateDirectories = true
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return completion(nil) }
-            try? FileManager.default.removeItem(at: url)
+            // Copie d'abord, remplace ensuite : si la copie échoue (disque plein…), l'ancien fichier est toujours là.
+            let temp = url.deletingLastPathComponent().appendingPathComponent(".amphi-\(UUID().uuidString).tmp")
             do {
-                try FileManager.default.copyItem(at: source, to: url)
+                try FileManager.default.copyItem(at: source, to: temp)
+                try? FileManager.default.removeItem(at: url)
+                try FileManager.default.moveItem(at: temp, to: url)
                 NSWorkspace.shared.activateFileViewerSelecting([url])
                 completion(url.path)
             } catch {
+                try? FileManager.default.removeItem(at: temp)
+                Log.info("Enregistrement impossible : \(error)")
+                let alert = NSAlert()
+                alert.messageText = "« \(url.lastPathComponent) » n'a pas pu être enregistré"
+                alert.informativeText = error.localizedDescription
+                alert.runModal()
                 completion(nil)
             }
         }
