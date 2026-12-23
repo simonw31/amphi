@@ -10,6 +10,7 @@ export function ImportDialog({ onDone, onClose }: { onDone(results: ImportResult
   const [options, setOptions] = useState<ImportOptions>({ images: "auto", ocr: true, format: false });
   const [progress, setProgress] = useState<{ file: string; done: number; total: number; fileIndex: number; files: number } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
 
   useEffect(
     () =>
@@ -21,10 +22,16 @@ export function ImportDialog({ onDone, onClose }: { onDone(results: ImportResult
 
   const start = async () => {
     setBusy(true);
-    const results = await call<ImportResult[]>("importDocuments", { images: options.images, ocr: options.ocr });
-    setBusy(false);
-    if (results?.length) onDone(results, options);
-    else setProgress(null);
+    setError("");
+    try {
+      const results = await call<ImportResult[]>("importDocuments", { images: options.images, ocr: options.ocr });
+      if (results?.length) return onDone(results, options);
+    } catch (e) {
+      setError(`L'import n'a pas abouti : ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setBusy(false);
+    }
+    setProgress(null);
   };
 
   return (
@@ -79,6 +86,11 @@ export function ImportDialog({ onDone, onClose }: { onDone(results: ImportResult
               <div style={{ width: `${(progress.done / progress.total) * 100}%` }} />
             </div>
           </div>
+        )}
+        {error && (
+          <p className="muted import-intro" role="alert">
+            {error}
+          </p>
         )}
         <div className="rename-actions">
           <button onClick={onClose} disabled={busy}>

@@ -13,22 +13,26 @@ import { markActive } from "./streak";
 
 const LIBRARY_KEY = "board.library";
 
+/** Tableaux dont le dernier enregistrement a échoué : gardés ici, même si on change de page, jusqu'à la réussite. */
+const unsaved = new Map<string, { title: string; content: string; plain: string }>();
+
 /**
  * Page « Tableau blanc » : Excalidraw complet (formes, flèches, texte, dessin libre, gomme, laser, cadres,
  * images, bibliothèque, export PNG/SVG, styles « à main levée »…), enregistré dans la page comme le reste.
  * Le texte du tableau est indexé : la recherche, les agents et l'export le voient.
  */
-export function BoardView({ page, dark, onSaving, onMetaChange }: { page: Page; dark: boolean; onSaving(state: "saving" | "saved"): void; onMetaChange?(id: string, title: string, icon: string): void }) {
+export function BoardView({ page, dark, onSaving, onMetaChange }: { page: Page; dark: boolean; onSaving(state: "saving" | "saved" | "error"): void; onMetaChange?(id: string, title: string, icon: string): void }) {
   const [api, setApi] = useState<any>(null);
-  const [title, setTitle] = useState(page.title);
+  const [title, setTitle] = useState(unsaved.get(page.id)?.title ?? page.title);
   const [library, setLibrary] = useState<any[] | null>(null);
   const lastView = useRef("");
   const pending = useRef<{ elements: readonly any[]; appState: any; files: any } | null>(null);
   const timer = useRef<number | undefined>(undefined);
-  const titleRef = useRef(page.title);
+  const titleRef = useRef(title);
+  const failures = useRef(0);
 
   const initial = useMemo(() => {
-    const scene = parseBoard(page.content);
+    const scene = parseBoard(unsaved.get(page.id)?.content ?? page.content);
     return {
       elements: scene?.elements ?? [],
       appState: { ...(scene?.appState ?? {}), collaborators: new Map() },
@@ -50,17 +54,34 @@ export function BoardView({ page, dark, onSaving, onMetaChange }: { page: Page; 
   const save = useCallback(async () => {
     window.clearTimeout(timer.current);
     const next = pending.current;
-    if (!next) return;
     pending.current = null;
-    const content = serializeAsJSON(next.elements, next.appState, next.files, "local");
-    const plain = boardText(parseBoard(content));
-    await call("savePage", { id: page.id, title: titleRef.current, icon: page.icon, content, plain });
-    onSaving("saved");
+    if (next) {
+      const content = serializeAsJSON(next.elements, next.appState, next.files, "local");
+      unsaved.set(page.id, { title: titleRef.current, content, plain: boardText(parseBoard(content)) });
+    }
+    const board = unsaved.get(page.id);
+    if (!board) return;
+    try {
+      await call("savePage", { id: page.id, icon: page.icon, ...board });
+    } catch {
+      // Disque plein, base occupée… : le dessin reste de côté et on réessaie bientôt, comme pour les notes.
+      failures.current += 1;
+      onSaving("error");
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => void save(), Math.min(10_000, 1000 * 2 ** failures.current));
+      return;
+    }
+    failures.current = 0;
+    // Un trait plus récent peut attendre son tour : on n'oublie que ce qui vient d'être écrit.
+    if (unsaved.get(page.id) === board) unsaved.delete(page.id);
+    if (!pending.current && !unsaved.has(page.id)) onSaving("saved");
     void markActive();
   }, [page.id, page.icon]);
 
   useEffect(() => {
     const unregister = registerFlusher(save);
+    // Rouvert après un échec : on reprend l'enregistrement en attente.
+    if (unsaved.has(page.id)) timer.current = window.setTimeout(() => void save(), 1000);
     return () => {
       unregister();
       void save();

@@ -1,7 +1,8 @@
 import { useCallback, type Dispatch, type RefObject, type SetStateAction } from "react";
-import { BlockNoteEditor } from "@blocknote/core";
 import { call, type FileMeta, type Page, type PageMeta } from "./bridge";
 import { cleanMarkdown, currentEngine, ENGINE_LABEL, PAGE_TASKS, pagePrompt, parseJsonReply, removeJob, startJob, type PageTask } from "./ai";
+import { withIds } from "./agentEdits";
+import { resultToBlocks } from "./importer";
 import type { EditorHandle } from "./PageEditor";
 import type { QuizData, StoredQuiz } from "./Quiz";
 
@@ -9,13 +10,6 @@ import type { QuizData, StoredQuiz } from "./Quiz";
 
 export type Task = PageTask | "notes";
 type Toast = { label: string; run(): void };
-
-/** Éditeur invisible, seulement pour convertir du Markdown en blocs. */
-let parser: BlockNoteEditor | null = null;
-function markdownToBlocks(markdown: string) {
-  parser ??= BlockNoteEditor.create();
-  return parser.tryParseMarkdownToBlocks(markdown);
-}
 
 const NOTES_TASK = {
   label: "Notes de cours",
@@ -69,7 +63,7 @@ export function useProduce(deps: {
         const text = await done;
         removeJob(id);
         if (task === "sheet" || task === "notes") {
-          const blocks = markdownToBlocks(cleanMarkdown(text));
+          const blocks = withIds(resultToBlocks({ name: "", kind: "markdown", text: cleanMarkdown(text) }));
           const page = await call<Page>("createPage", {
             parentId: source.pageId,
             title: `${task === "sheet" ? "Fiche" : "Notes"} — ${source.title || "Sans titre"}`,
@@ -90,6 +84,7 @@ export function useProduce(deps: {
         } else {
           const data = parseJsonReply<{ cards: { front: string; back: string }[] }>(text);
           const count = await call<number>("addCards", { pageId: source.pageId, cards: data.cards ?? [] });
+          if (!count) throw new Error("aucune carte n'a pu être tirée de ces notes.");
           await refreshCounts();
           flash(`${count} flashcards ajoutées`, { label: "Réviser", run: onReview });
         }

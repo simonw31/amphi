@@ -5,6 +5,11 @@ import { assistant, cancelJob, ENGINE_LABEL, removeJob, retryJob, useJobs, type 
 import { MiniMarkdown, ResultPreview } from "./AIJobs";
 import { EngineSwitch } from "./AIMenu";
 import { copyText } from "./agentsCore";
+import { composing } from "./bridge";
+import { useFollow } from "./useFollow";
+
+/** Question commencée : gardée si le panneau se ferme ou si on change d'écran. */
+let draft = "";
 
 /**
  * Panneau « Assistant », à droite de la page : chaque demande faite à l'IA sur une sélection (⌘J) y arrive,
@@ -23,7 +28,8 @@ export function AIPanel(props: {
   // Passages qui ont une réponse prête (plusieurs réponses sur un même passage comptent pour un).
   const ready = new Set(jobs.filter((j) => j.status === "done" && j.mode !== "answer").map((j) => j.blockIds[0])).size;
   const scroll = useRef<HTMLDivElement>(null);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(draft);
+  draft = text;
   const area = useRef<HTMLTextAreaElement>(null);
   const now = useNow(jobs.some((j) => j.status === "running"));
 
@@ -34,11 +40,8 @@ export function AIPanel(props: {
     };
   }, []);
 
-  // Une nouvelle demande arrive en bas : on la montre.
-  const count = jobs.length;
-  useEffect(() => {
-    scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: "smooth" });
-  }, [count]);
+  // Une nouvelle demande arrive en bas : on la montre, puis on suit la réponse qui s'écrit.
+  useFollow(scroll, jobs.length, jobs.map((j) => `${j.status}${j.partial?.length ?? 0}`).join());
 
   useLayoutEffect(() => {
     const el = area.current;
@@ -90,7 +93,7 @@ export function AIPanel(props: {
           placeholder={jobs.length ? "Demander autre chose sur ce passage…" : "Demander à l'IA sur la sélection…"}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            if (e.key === "Enter" && !e.shiftKey && !composing(e)) {
               e.preventDefault();
               ask();
             }
