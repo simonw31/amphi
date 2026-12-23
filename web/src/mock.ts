@@ -119,6 +119,10 @@ function fakeSlide(): string {
 }
 
 export async function mockCall(method: string, params: Record<string, any>): Promise<unknown> {
+  // Tests : window.amphiMockSpy voit chaque appel. Il peut le faire échouer en levant une erreur (disque plein…),
+  // ou répondre à la place du faux pont en renvoyant une valeur.
+  const answer = (window as any).amphiMockSpy?.(method, params);
+  if (answer !== undefined) return answer;
   const db = load();
   const now = Date.now() / 1000;
   switch (method) {
@@ -262,11 +266,6 @@ export async function mockCall(method: string, params: Record<string, any>): Pro
       return page;
     }
     case "savePage": {
-      // Pour les tests : les prochains enregistrements échouent, comme sur un disque plein.
-      if ((window as any).amphiMockFail > 0) {
-        (window as any).amphiMockFail--;
-        throw new Error("Enregistrement impossible");
-      }
       const page = db.pages.find((p) => p.id === params.id);
       if (page) Object.assign(page, { title: params.title, icon: params.icon, content: params.content, plain: params.plain, updatedAt: now });
       save(db);

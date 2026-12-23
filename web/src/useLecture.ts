@@ -18,6 +18,8 @@ export function useLecture(deps: {
 }) {
   const { currentId, recorderState, currentRef, editorRef, open, flash } = deps;
   const [recordings, setRecordings] = useState<RecordingMeta[]>([]);
+  // Le micro s'arrête avant que la durée et la transcription soient écrites : on relit une fois la fin confirmée.
+  const [ended, setEnded] = useState(0);
 
   // Relu à chaque changement d'état du micro : un enregistrement terminé apparaît tout de suite.
   useEffect(() => {
@@ -29,13 +31,14 @@ export function useLecture(deps: {
     return () => {
       alive = false;
     };
-  }, [currentId, recorderState]);
+  }, [currentId, recorderState, ended]);
 
   const completeFromLecture = useCallback(
     async (id: string) => {
       const rec = await call<{ segments: string; title: string; pageId: string | null } | null>("getRecording", { id });
       if (!rec) return;
-      if (rec.pageId && currentRef.current?.id !== rec.pageId) await open(rec.pageId);
+      // Autre page, ou autre écran (Accueil, Agents…) avec cette page en arrière-plan : on revient dessus.
+      if (rec.pageId && (currentRef.current?.id !== rec.pageId || !editorRef.current)) await open(rec.pageId);
       const segments: { start: number; text: string }[] = JSON.parse(rec.segments || "[]");
       if (!segments.length) return flash("La transcription est vide : rien à ajouter.");
       window.setTimeout(() => {
@@ -61,6 +64,7 @@ export function useLecture(deps: {
     if (recorderState === "preparing") return;
     const info = await stopRecording();
     if (!info) return;
+    setEnded((n) => n + 1);
     flash(`Cours enregistré · ${clock(info.duration)} · ${info.segments} phrases`, { label: "Compléter mes notes", run: () => void completeFromLecture(info.id) });
   }, [recorderState, flash, completeFromLecture, currentRef]);
 

@@ -9,6 +9,7 @@ import {
   RemoveBlockItem,
   SideMenu,
   SideMenuController,
+  type SideMenuProps,
   SuggestionMenuController,
   useBlockNoteEditor,
   useComponentsContext,
@@ -16,8 +17,7 @@ import {
   useExtensionState,
 } from "@blocknote/react";
 import { BlockNoteView } from "@blocknote/mantine";
-import { filterSuggestionItems } from "@blocknote/core";
-import { SideMenuExtension } from "@blocknote/core/extensions";
+import { FilePanelExtension, SideMenuExtension } from "@blocknote/core/extensions";
 import { fr } from "@blocknote/core/locales";
 import { syntaxHighlighter } from "@blocknote/code-block";
 import {
@@ -39,6 +39,8 @@ import {
   Type,
 } from "lucide-react";
 import { call, saveText, saveUnsaved, type Page } from "./bridge";
+import { blockKeys, copiedBlocks, continueAfter, replaceLine } from "./blockKeys";
+import { atWordStart, closesMenu, filterMenu, MENU_PLACE, passEmptyMenuKeys } from "./slashMenu";
 import { EmojiPicker } from "./EmojiPicker";
 import { AIMenu, type AIMenuTarget } from "./AIMenu";
 import { AIJobsLayer } from "./AIJobs";
@@ -55,6 +57,8 @@ import { markActive } from "./streak";
 import { markAuthors } from "./authors";
 import { MathInk } from "./MathInk";
 import { glowBlocks } from "./glow";
+import { liveEditor, newUndoStep, registerLiveEditor } from "./liveEditors";
+import { replaceBlock } from "./agentEdits";
 import { enrichBlocks } from "./richMarkdown";
 import { useGhost } from "./Ghost";
 import { CodeRunner, blockMenuItems, normalizeLanguage, type RunResult } from "./BlockTools";
@@ -107,6 +111,7 @@ import {
   isQuestion,
   CHART_ACTION,
   CODE_ACTIONS,
+  cleanLatex,
   cleanMarkdown,
   currentEngine,
   getAutoTranscribe,
@@ -250,11 +255,40 @@ export async function fileToBase64(file: Blob): Promise<string> {
   return btoa(binary);
 }
 
-const isEmptyBlock = (block: any) =>
-  block?.type === "paragraph" && (!Array.isArray(block.content) || block.content.every((c: any) => !c.text?.trim()));
+/** Rien d'écrit : ni texte, ni lien, ni page ou document cité. Un tableau (contenu d'une autre forme) n'est jamais vide. */
+const isBlank = (content: any) => Array.isArray(content) && content.every((c: any) => c.type === "text" && !c.text?.trim());
+/** Bloc sans texte ni bloc rangé dessous : on peut le remplacer sans rien perdre. */
+const isEmptyText = (block: any) => isBlank(block?.content) && !block.children?.length;
+const isEmptyBlock = (block: any) => block?.type === "paragraph" && isEmptyText(block);
 
 const LIST_TYPES = new Set(["bulletListItem", "numberedListItem", "checkListItem", "toggleListItem"]);
-const isEmptyText = (block: any) => !Array.isArray(block?.content) || block.content.every((c: any) => !c.text?.trim() && c.type !== "pageLink");
+
+/** Collage enrichi qui n'est que du texte : à l'endroit du curseur, à la place de la sélection. Faux : à insérer en blocs. */
+function pasteText(editor: any, blocks: any[]): boolean {
+  const all = allBlocks(blocks);
+  if (!all.every((b) => editor.schema.blockSchema[b.type]?.content === "inline")) return false;
+  const { selection } = editor.prosemirrorState;
+  if ("node" in selection) return false;
+  if (selection.$from.parent.type.spec.code) {
+    const line = (b: any) => (typeof b.content === "string" ? b.content : (b.content ?? []).map((c: any) => c.text ?? c.content?.map((t: any) => t.text).join("") ?? "").join(""));
+    return editor.prosemirrorView.pasteText(all.map(line).join("\n").replace(/\u00a0/g, " "));
+  }
+  if (blocks.some((b) => LIST_TYPES.has(b.type))) return false;
+  // Sur une puce, plusieurs paragraphes se rangent dessous (insertAtCursor) ; un mot ou une phrase s'écrit dedans.
+  const current = editor.getTextCursorPosition().block;
+  if (LIST_TYPES.has(current.type) && blocks.length > 1) return false;
+  if (current.type !== "paragraph" && blocks.length > 1 && isEmptyText(current)) {
+    // Titre ou encadré vide : le premier paragraphe le remplit, les autres suivent.
+    editor.transact(() => {
+      editor.updateBlock(current, { content: blocks[0].content });
+      const added = editor.insertBlocks(blocks.slice(1), current, "after");
+      editor.setTextCursorPosition(added[added.length - 1], "end");
+    });
+    return true;
+  }
+  editor.pasteHTML(editor.blocksToFullHTML(blocks), true);
+  return true;
+}
 
 /**
  * Insère des blocs au curseur sans casser une liste. Dans une liste, une photo ou un collage qui n'est pas
@@ -264,6 +298,8 @@ const isEmptyText = (block: any) => !Array.isArray(block?.content) || block.cont
 function insertAtCursor(editor: any, blocks: any[]): any[] {
   const current = editor.getTextCursorPosition().block as any;
   const allList = blocks.every((b) => LIST_TYPES.has(b.type));
+  // Une liste collée sur une puce vide prend sa place.
+  if (allList && LIST_TYPES.has(current?.type) && isEmptyText(current)) return editor.replaceBlocks([current], blocks).insertedBlocks;
   if (LIST_TYPES.has(current?.type) && !allList) {
     // Puce vide (on vient d'appuyer sur Entrée) : sous la puce précédente, et la puce vide reste pour continuer.
     const previous = editor.getTextCursorPosition().prevBlock as any;
@@ -276,6 +312,39 @@ function insertAtCursor(editor: any, blocks: any[]): any[] {
   }
   if (isEmptyBlock(current)) return editor.replaceBlocks([current], blocks).insertedBlocks;
   return editor.insertBlocks(blocks, current, "after");
+}
+
+/**
+ * Insère les blocs choisis dans le menu « / », curseur là où l'on continue à écrire. La ligne où l'on a tapé « / »
+ * est remplacée si elle est vide ; ce qui est rangé dessous est gardé. Dans une liste, voir insertAtCursor.
+ */
+function insertFromMenu(editor: any, blocks: any[]): any[] {
+  return editor.transact(() => {
+    const { block: current, prevBlock } = editor.getTextCursorPosition() as any;
+    const blank = isBlank(current.content);
+    const inList = LIST_TYPES.has(current.type) && !(blank && !LIST_TYPES.has(prevBlock?.type));
+    const inserted = inList ? insertAtCursor(editor, blocks) : blank ? replaceLine(editor, current, blocks) : editor.insertBlocks(blocks, current, "after");
+    const last = inserted[inserted.length - 1];
+    // Graphique, formule… sous une puce : on continue sur la puce.
+    if (inList && editor.schema.blockSchema[last?.type]?.content === "none") editor.setTextCursorPosition(editor.getBlock(current.id) ?? current, "end");
+    else continueAfter(editor, inserted);
+    return inserted;
+  });
+}
+
+/** Entrées d'origine qui posent un bloc sans texte : celles de BlockNote rendent ⌘Z inopérant pour toute la suite. */
+const FILE_KEYS = new Set(["image", "video", "audio", "file"]);
+function defaultMenuItems(editor: any) {
+  return getDefaultReactSlashMenuItems(editor).map((item: any) => {
+    if (item.key !== "divider" && !FILE_KEYS.has(item.key)) return item;
+    return {
+      ...item,
+      onItemClick: () => {
+        const [block] = insertFromMenu(editor, [{ type: item.key }]);
+        if (block && FILE_KEYS.has(item.key)) editor.getExtension(FilePanelExtension)?.showMenu(block.id);
+      },
+    };
+  });
 }
 
 const cell = (text: string, bold = false) => [{ type: "text", text, styles: bold ? { bold: true } : {} }];
@@ -307,6 +376,20 @@ const PESTEL_TABLE = {
     ],
   },
 };
+
+/** Poignée ⋮⋮ : une fois le menu fermé ou le bloc déposé, le curseur revient dans la page (⌘Z et la frappe étaient perdus). */
+function backToPage(editor: any) {
+  window.setTimeout(() => {
+    const focus = document.activeElement;
+    if (!focus || focus === document.body || focus.closest(".bn-side-menu, .bn-menu-dropdown")) editor.focus();
+  }, 30);
+}
+
+function BackToPageOnClose() {
+  const editor = useBlockNoteEditor<any, any, any>();
+  useEffect(() => () => backToPage(editor), [editor]);
+  return null;
+}
 
 /** Entrées IA dans le menu de la poignée ⋮⋮ d'un bloc. */
 function AIDragHandleItems({ onOpen }: { onOpen(blockId: string, action?: AIAction): void }) {
@@ -425,7 +508,10 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
   const editor = useCreateBlockNote(
     {
       schema,
-      extensions: [syntaxHighlighter],
+      extensions: [syntaxHighlighter, blockKeys],
+      // ⇥ décale les blocs même quand la barre de mise en forme est affichée (plusieurs puces sélectionnées).
+      tabBehavior: "prefer-indent",
+      _tiptapOptions: { editorProps: { transformCopied: copiedBlocks } },
       initialContent: parseContent(page.content) as any,
       dictionary: { ...fr, placeholders: { ...fr.placeholders, default: "Écris, ou tape « / » pour les outils et « @ » pour citer une page" } },
       tables: { splitCells: true, cellBackgroundColor: true, cellTextColor: true, headers: true },
@@ -669,6 +755,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
         custom,
         label: custom,
         target: single.type,
+        source: JSON.stringify(single.props),
         excerpt: single.type === "chart" ? `Graphique ${single.props?.title ?? ""}`.trim() : single.type === "diagram" ? "Schéma" : "Formule",
         engine: currentEngine(),
         request: { ...request, images: [], attachImages: false },
@@ -703,6 +790,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
       kind: "block",
       blockIds,
       excerpt: blocksToText(blocks).replace(/\s+/g, " ").trim().slice(0, 280),
+      source: editor.blocksToMarkdownLossy(blocks),
       mode: action.id === "slide" || action.id === "chart" ? "insert" : "replace",
       action,
       custom,
@@ -742,26 +830,61 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     });
   };
 
+  // Barre de mise en forme et poignée : toujours les mêmes composants. Recréés à chaque changement de la page,
+  // ils se refermaient dès la première lettre tapée dans la légende d'une image.
+  const openAIRef = useRef(openAI);
+  openAIRef.current = openAI;
+  const [{ Toolbar, BlockHandle }] = useState(() => {
+    const HandleMenu = () => (
+      <DragHandleMenu>
+        <AIDragHandleItems onOpen={(blockId, action) => openAIRef.current({ blockIds: [blockId], action })} />
+        <RemoveBlockItem>Supprimer</RemoveBlockItem>
+        <BlockColorsItem>Couleurs</BlockColorsItem>
+        <BackToPageOnClose />
+      </DragHandleMenu>
+    );
+    return {
+      Toolbar: () => (
+        <FormattingToolbar>
+          <AIToolbarButton key="ai" onOpen={() => openAIRef.current()} />
+          {getFormattingToolbarItems()}
+        </FormattingToolbar>
+      ),
+      BlockHandle: (props: SideMenuProps) => <SideMenu {...props} dragHandleMenu={HandleMenu} />,
+    };
+  });
+
+  // Page ouverte : un agent qui la modifie passe par cet éditeur (curseur gardé, ⌘Z possible).
+  useEffect(() => registerLiveEditor(page.id, { editor, flush: () => save(true) }), [editor]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const applyJob = (job: Job, how: "replace" | "insert" | "answer") => {
     if (how === "answer" || job.mode === "answer") return;
     let parsed: any[];
     if (job.action.id === "structured") {
       snapshotBeforeAI(page.id);
       const block = editor.getBlock(job.blockIds[0]) as any;
-      if (block) {
-        const text = cleanMarkdown(job.result ?? "").replace(/^```\w*\n?|```$/g, "").trim();
-        try {
-          if (job.target === "chart") {
-            const spec = parseJsonReply<Record<string, string>>(text);
-            editor.updateBlock(block, { props: { kind: spec.kind ?? block.props.kind, title: spec.title ?? "", unit: spec.unit ?? "", data: spec.data ?? block.props.data } } as any);
-          } else if (job.target === "diagram") {
-            editor.updateBlock(block, { props: { code: text } } as any);
-          } else {
-            editor.updateBlock(block, { props: { latex: text } } as any);
-          }
-        } catch {
-          onToast("Réponse illisible, rien n'a été changé.");
+      if (!block) return onToast("Cet élément n'existe plus dans la page : copie la réponse depuis le panneau.");
+      const text = cleanMarkdown(job.result ?? "").replace(/^```\w*\n?|```$/g, "").trim();
+      try {
+        let props: Record<string, string>;
+        if (job.target === "chart") {
+          const spec = parseJsonReply<Record<string, string>>(text);
+          props = { kind: spec.kind ?? block.props.kind, title: spec.title ?? "", unit: spec.unit ?? "", data: spec.data ?? block.props.data };
+        } else {
+          const code = job.target === "diagram" ? text : cleanLatex(text);
+          if (!code) throw new Error("vide");
+          props = job.target === "diagram" ? { code } : { latex: code };
         }
+        editor.transact((tr) => {
+          newUndoStep(tr);
+          if (job.source === undefined || job.source === JSON.stringify(block.props)) editor.updateBlock(block, { props } as any);
+          else {
+            editor.insertBlocks([{ type: block.type, props } as any], block, "after");
+            onToast("Tu as modifié cet élément entre-temps : la version de l'IA est ajoutée dessous.");
+          }
+        });
+      } catch {
+        onToast("Réponse illisible, rien n'a été changé.");
       }
       return removeJob(job.id);
     }
@@ -776,18 +899,26 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     } else {
       parsed = enrichBlocks(editor.tryParseMarkdownToBlocks(cleanMarkdown(job.result ?? "")) as any[]);
     }
-    if (!parsed.length) return removeJob(job.id);
-    const existing = job.blockIds.map((id) => editor.getBlock(id)).filter(Boolean) as any[];
+    if (!parsed.length) {
+      onToast("La réponse est vide, rien n'a été changé.");
+      return removeJob(job.id);
+    }
+    const existing = job.atEnd ? editor.document.slice(-1) as any[] : job.blockIds.map((id) => editor.getBlock(id)).filter(Boolean) as any[];
     if (!existing.length) {
       // Le passage a été supprimé entre-temps : on ne colle pas la réponse au hasard, elle reste disponible.
       onToast("Ce passage n'existe plus dans la page : copie la réponse depuis le panneau et colle-la où tu veux.");
       return;
     }
     snapshotBeforeAI(page.id);
-    const inserted: any[] =
-      how === "replace"
+    // Passage modifié depuis la demande : la réponse va dessous, ce qui a été tapé n'est jamais effacé.
+    const changed = how === "replace" && job.source !== undefined && job.source !== editor.blocksToMarkdownLossy(existing);
+    if (changed) onToast("Tu as modifié ce passage entre-temps : la réponse est ajoutée dessous.");
+    const inserted: any[] = editor.transact((tr) => {
+      newUndoStep(tr);
+      return how === "replace" && !changed
         ? (editor.replaceBlocks(existing, parsed) as any).insertedBlocks ?? []
         : (editor.insertBlocks(parsed, existing[existing.length - 1], "after") as any[]) ?? [];
+    });
     removeJob(job.id);
     playSound("apply");
     glowBlocks(inserted.map((b: any) => b.id));
@@ -859,11 +990,14 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     // Une réponse retirée entre-temps (autre réponse appliquée sur le même passage) est sautée.
     // La plus récente d'abord : sur un même passage, c'est elle qui s'applique.
     let applied = 0;
-    [...done].reverse().forEach((job) => {
-      if (!getJobs().some((j) => j.id === job.id)) return;
-      applyJob(job, job.mode);
-      applied++;
-    });
+    // Tout accepter est un seul geste : un seul ⌘Z le défait.
+    editor.transact(() =>
+      [...done].reverse().forEach((job) => {
+        if (!getJobs().some((j) => j.id === job.id)) return;
+        applyJob(job, job.mode);
+        applied++;
+      }),
+    );
     return applied;
   };
 
@@ -883,7 +1017,8 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
   // Clic droit sur un bloc spécial : menu avec l'IA. Le texte garde le menu de macOS (suggestions d'orthographe).
   const onContextMenu = (e: React.MouseEvent) => {
     const outer = (e.target as Element).closest?.(".bn-block-outer");
-    const content = outer?.querySelector(":scope > .bn-block > .bn-block-content");
+    // Le premier contenu trouvé est celui du bloc (graphique, schéma et formule ont un conteneur de plus).
+    const content = outer?.querySelector(".bn-block-content");
     const type = content?.getAttribute("data-content-type") ?? "";
     if (!outer || !["chart", "diagram", "math", "image", "codeBlock"].includes(type)) return;
     e.preventDefault();
@@ -927,13 +1062,20 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
       paste: ({ html, images, source }) => {
         const blocks = htmlToBlocks(html);
         if (!blocks.length) return onToast("Rien à coller.");
-        const current = editor.getTextCursorPosition().block as any;
-        const inList = LIST_TYPES.has(current?.type) && !blocks.every((b: any) => LIST_TYPES.has(b.type));
-        const inserted = insertAtCursor(editor, blocks);
-        // Dans une liste, le curseur reste sur la puce pour continuer à écrire.
-        const last = inserted[inserted.length - 1];
-        if (inList) editor.setTextCursorPosition(editor.getBlock(current.id) ?? current, "end");
-        else if (last) editor.setTextCursorPosition(last, last.type === "image" ? "start" : "end");
+        if (pasteText(editor, blocks)) return;
+        // Ce qui est collé remplace le texte sélectionné (un bloc sélectionné, lui, reste).
+        if (!("node" in editor.prosemirrorState.selection)) editor._tiptapEditor.commands.deleteSelection();
+        const inserted = editor.transact(() => {
+          const current = editor.getTextCursorPosition().block as any;
+          const inList = LIST_TYPES.has(current?.type) && !blocks.every((b: any) => LIST_TYPES.has(b.type));
+          const added = insertAtCursor(editor, blocks);
+          // Dans une liste, le curseur reste sur la puce pour continuer à écrire.
+          const last = added[added.length - 1];
+          if (inList) editor.setTextCursorPosition(editor.getBlock(current.id) ?? current, "end");
+          else if (last && (schema.blockSchema as any)[last.type]?.content === "none") continueAfter(editor, added);
+          else if (last) editor.setTextCursorPosition(last, "end");
+          return added;
+        });
         const imageIds = allBlocks(inserted).filter((b) => b.type === "image").map((b) => b.id);
         if (!images && !imageIds.length) return;
         const label = source === "rtf" ? "Pages" : source === "webarchive" || source === "html" ? "le document" : "le presse-papiers";
@@ -954,6 +1096,16 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor]);
+
+  useEffect(() => {
+    if (!container) return;
+    const onDragEnd = (e: DragEvent) => (e.target as Element).closest?.(".bn-side-menu") && backToPage(editor);
+    container.addEventListener("dragend", onDragEnd);
+    return () => container.removeEventListener("dragend", onDragEnd);
+  }, [editor, container]);
+
+  // « / » ou « @ » sans résultat : Entrée et les flèches vont au texte, comme si le menu n'était pas là.
+  useEffect(() => (container ? passEmptyMenuKeys(editor, container) : undefined), [editor, container]);
 
   // --- Prédiction du mot suivant --------------------------------------------
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -1019,6 +1171,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
         pageId: page.id,
         kind: "block",
         blockIds: [last.id],
+        atEnd: true,
         mode: "insert",
         action: { id: "write", label: "Compléter avec le cours", icon: "🎙", instruction: "" },
         custom: "",
@@ -1147,9 +1300,15 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
    * et le LaTeX remplace l'attente. En cas d'échec, le dessin reste dans la page en image : rien n'est perdu.
    */
   const convertDrawing = async (png: string) => {
+    let url: string;
+    try {
+      url = await call<string>("uploadImage", { pageId: page.id, data: png });
+    } catch {
+      // Le pad reste ouvert : le dessin n'est pas perdu.
+      return onToast("Ton dessin n'a pas pu être enregistré. Réessaie.");
+    }
     setInking(false);
-    const url = await call<string>("uploadImage", { pageId: page.id, data: png });
-    const [placeholder] = insertAfterCursor([{ type: "math", props: { latex: "\\text{Lecture de ta formule…}" } }]);
+    const [placeholder] = insertAfterCursor([{ type: "image", props: { url } }]); // le dessin reste dans la page si l'app se ferme avant la réponse
     if (!placeholder) return;
     onToast("Conversion de ta formule en LaTeX…");
     const job = startJob({
@@ -1173,20 +1332,20 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
       },
     });
     try {
-      const raw = await job.done;
-      const latex = cleanMarkdown(raw)
-        .replace(/^```(?:latex|tex)?\s*|```\s*$/g, "")
-        .replace(/^\$+|\$+$/g, "")
-        .replace(/^\\\[|\\\]$/g, "")
-        .trim();
+      const latex = cleanLatex(await job.done);
+      // Page quittée entre-temps : cet éditeur n'enregistre plus, la formule va dans la page elle-même.
+      if (liveEditor(page.id)?.editor !== editor) {
+        if (!latex) throw new Error("vide");
+        await replaceBlock(page.id, placeholder.id, { type: "math", props: { latex } });
+        return;
+      }
       const block = editor.getBlock(placeholder.id);
-      if (!block || !latex) throw new Error("vide");
-      editor.updateBlock(block, { props: { latex } } as any);
+      if (!block) return; // supprimé pendant la conversion
+      if (!latex) throw new Error("vide");
+      editor.updateBlock(block, { type: "math", props: { latex } } as any);
       playSound("apply");
       glowBlocks([placeholder.id]);
     } catch {
-      const block = editor.getBlock(placeholder.id);
-      if (block) editor.replaceBlocks([block], [{ type: "image", props: { url } } as any]);
       onToast("Formule non convertie : ton dessin est gardé en image. Réessaie ou écris-la en LaTeX.");
     } finally {
       removeJob(job.id);
@@ -1280,31 +1439,14 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
           field?.setSelectionRange(0, 0);
         }}
       >
-        <FormattingToolbarController
-          formattingToolbar={() => (
-            <FormattingToolbar>
-              <AIToolbarButton key="ai" onOpen={() => openAI()} />
-              {getFormattingToolbarItems()}
-            </FormattingToolbar>
-          )}
-        />
-        <SideMenuController
-          sideMenu={(props) => (
-            <SideMenu
-              {...props}
-              dragHandleMenu={() => (
-                <DragHandleMenu>
-                  <AIDragHandleItems onOpen={(blockId, action) => openAI({ blockIds: [blockId], action })} />
-                  <RemoveBlockItem>Supprimer</RemoveBlockItem>
-                  <BlockColorsItem>Couleurs</BlockColorsItem>
-                </DragHandleMenu>
-              )}
-            />
-          )}
-        />
+        <FormattingToolbarController formattingToolbar={Toolbar} />
+        <SideMenuController sideMenu={BlockHandle} />
         <SuggestionMenuController
           triggerCharacter="@"
+          shouldOpen={atWordStart}
+          floatingUIOptions={MENU_PLACE}
           getItems={async (query) => {
+            if (closesMenu(editor, query)) return [];
             await loadFiles();
             // Pages d'abord, puis les documents (PDF…) : « Créer la page » reste en dernier.
             const pages = pageLinkItems(editor, query, page.id);
@@ -1314,8 +1456,11 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
         />
         <SuggestionMenuController
           triggerCharacter="/"
+          shouldOpen={atWordStart}
+          floatingUIOptions={MENU_PLACE}
           getItems={async (query) =>
-            filterSuggestionItems(
+            filterMenu(
+              editor,
               [
                 {
                   title: "Demander à l'IA",
@@ -1331,7 +1476,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
                   aliases: ["chart", "graph", "diagramme", "courbe", "camembert", "histogramme"],
                   group: "Outils de cours",
                   icon: <BarChart3 size={18} />,
-                  onItemClick: () => insertAfterCursor([{ type: "chart" }]),
+                  onItemClick: () => insertFromMenu(editor, [{ type: "chart" }]),
                 },
                 {
                   title: "Schéma",
@@ -1339,7 +1484,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
                   aliases: ["schema", "diagramme", "mermaid", "mindmap", "gantt", "flowchart", "frise", "organigramme"],
                   group: "Outils de cours",
                   icon: <Network size={18} />,
-                  onItemClick: () => insertAfterCursor([{ type: "diagram" }]),
+                  onItemClick: () => insertFromMenu(editor, [{ type: "diagram" }]),
                 },
                 {
                   title: "Formule",
@@ -1347,7 +1492,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
                   aliases: ["math", "latex", "equation", "formule", "katex"],
                   group: "Outils de cours",
                   icon: <Sigma size={18} />,
-                  onItemClick: () => insertAfterCursor([{ type: "math" }]),
+                  onItemClick: () => insertFromMenu(editor, [{ type: "math" }]),
                 },
                 {
                   title: "Formule à la main",
@@ -1363,7 +1508,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
                   aliases: ["python", "py", "code"],
                   group: "Outils de cours",
                   icon: <Braces size={18} />,
-                  onItemClick: () => insertAfterCursor([{ type: "codeBlock", props: { language: "python" } }]),
+                  onItemClick: () => insertFromMenu(editor, [{ type: "codeBlock", props: { language: "python" } }]),
                 },
                 {
                   title: "Code R",
@@ -1371,7 +1516,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
                   aliases: ["r", "rstats", "code"],
                   group: "Outils de cours",
                   icon: <Braces size={18} />,
-                  onItemClick: () => insertAfterCursor([{ type: "codeBlock", props: { language: "r" } }]),
+                  onItemClick: () => insertFromMenu(editor, [{ type: "codeBlock", props: { language: "r" } }]),
                 },
                 {
                   title: "Encadré",
@@ -1379,7 +1524,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
                   aliases: ["callout", "note", "info", "encadre", "remarque"],
                   group: "Outils de cours",
                   icon: <Lightbulb size={18} />,
-                  onItemClick: () => insertAfterCursor([{ type: "callout" }]),
+                  onItemClick: () => insertFromMenu(editor, [{ type: "callout" }]),
                 },
                 {
                   title: "Définition",
@@ -1387,7 +1532,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
                   aliases: ["definition", "notion", "concept"],
                   group: "Outils de cours",
                   icon: <BookOpen size={18} />,
-                  onItemClick: () => insertAfterCursor([{ type: "callout", props: { icon: "📖", tone: "purple" } }]),
+                  onItemClick: () => insertFromMenu(editor, [{ type: "callout", props: { icon: "📖", tone: "purple" } }]),
                 },
                 {
                   title: "Matrice SWOT",
@@ -1395,7 +1540,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
                   aliases: ["swot", "ffom", "matrice"],
                   group: "Outils de cours",
                   icon: <Grid2x2 size={18} />,
-                  onItemClick: () => insertAfterCursor([SWOT_TABLE]),
+                  onItemClick: () => insertFromMenu(editor, [SWOT_TABLE]),
                 },
                 {
                   title: "Analyse PESTEL",
@@ -1403,7 +1548,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
                   aliases: ["pestel", "pest", "macro"],
                   group: "Outils de cours",
                   icon: <TableProperties size={18} />,
-                  onItemClick: () => insertAfterCursor([PESTEL_TABLE]),
+                  onItemClick: () => insertFromMenu(editor, [PESTEL_TABLE]),
                 },
                 {
                   title: "Saut de page",
@@ -1414,13 +1559,15 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
                   onItemClick: () => {
                     // Le saut remplace la ligne vide où l'on a tapé « / », et l'on continue à écrire juste après.
                     const current = editor.getTextCursorPosition().block as any;
-                    const blocks = [{ type: "pageBreak" }, { type: "paragraph" }] as any[];
-                    const inserted = isEmptyText(current) ? editor.replaceBlocks([current], blocks).insertedBlocks : editor.insertBlocks(blocks, current, "after");
+                    // Ce qui était rangé sous la ligne vide passe avec elle sur la feuille suivante.
+                    const blank = isBlank(current.content);
+                    const blocks = [{ type: "pageBreak" }, { type: "paragraph", children: blank ? current.children : [] }] as any[];
+                    const inserted = blank ? editor.replaceBlocks([current], blocks).insertedBlocks : editor.insertBlocks(blocks, current, "after");
                     const next = inserted[inserted.length - 1];
                     if (next) editor.setTextCursorPosition(next, "start");
                   },
                 },
-                ...getDefaultReactSlashMenuItems(editor),
+                ...defaultMenuItems(editor),
               ],
               query,
             )
@@ -1431,10 +1578,16 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
       {recordings && recordings.length > 0 && onPlayRecording && <BlockTimes container={container} recordings={recordings} onPlay={onPlayRecording} />}
       <CodeRunner container={container} editor={editor} onInsertOutput={(id, result) => void insertRunOutput(id, result)} />
       {ghost.element}
-      {blockMenu && <ContextMenu {...blockMenu} onClose={() => setBlockMenu(null)} />}
+      {blockMenu && <ContextMenu {...blockMenu} onClose={() => {
+            setBlockMenu(null);
+            backToPage(editor);
+          }} />}
       <ImageActions container={container} recent={recentImage} onTranscribe={transcribe} onRaw={(id) => void transcribeRaw(id)} />
       <AIJobsLayer pageId={page.id} container={container} onApply={applyJob} onApplyAll={() => acceptAll()} cards={!aiPanel} />
-      {inking && <MathInk onClose={() => setInking(false)} onConvert={(png) => void convertDrawing(png)} />}
+      {inking && <MathInk onClose={() => {
+            setInking(false);
+            backToPage(editor);
+          }} onConvert={(png) => void convertDrawing(png)} />}
       {aiTarget && (
         <AIMenu
           target={aiTarget}

@@ -73,7 +73,20 @@ export async function startRecording(pageId: string | null, title: string) {
 export const pauseRecording = () => call("recPause");
 export const resumeRecording = () => call("recResume");
 
+let stopping: ReturnType<typeof finishRecording> | null = null;
+
+/** Termine l'enregistrement. Un second appel pendant la fin (double clic sur « Terminer ») ne refait rien. */
 export async function stopRecording() {
+  if (stopping) return null;
+  stopping = finishRecording();
+  try {
+    return await stopping;
+  } finally {
+    stopping = null;
+  }
+}
+
+async function finishRecording() {
   const id = rec.id;
   await flushMarks();
   const info = await call<{ id: string; duration: number; segments: number } | null>("recStop");

@@ -2,7 +2,7 @@ import "@excalidraw/excalidraw/index.css";
 import "./board.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Excalidraw, MainMenu, TTDDialog, TTDDialogTrigger, WelcomeScreen, serializeAsJSON, getSceneVersion } from "@excalidraw/excalidraw";
-import { call, saveText, type Page } from "./bridge";
+import { call, saveText, saveUnsaved, type Page } from "./bridge";
 import { boardText, parseBoard } from "./boardData";
 import { registerFlusher } from "./PageEditor";
 import { currentEngine, removeJob, startJob, cleanMarkdown } from "./ai";
@@ -25,7 +25,7 @@ export function BoardView({ page, dark, onSaving, onMetaChange }: { page: Page; 
   const lastView = useRef("");
   const pending = useRef<{ elements: readonly any[]; appState: any; files: any } | null>(null);
   const timer = useRef<number | undefined>(undefined);
-  const titleRef = useRef(page.title);
+  const titleRef = useRef(title);
 
   const initial = useMemo(() => {
     const scene = parseBoard(page.content);
@@ -50,13 +50,14 @@ export function BoardView({ page, dark, onSaving, onMetaChange }: { page: Page; 
   const save = useCallback(async () => {
     window.clearTimeout(timer.current);
     const next = pending.current;
-    if (!next) return;
+    if (!next) return void (await saveUnsaved(page.id));
     pending.current = null;
     const content = serializeAsJSON(next.elements, next.appState, next.files, "local");
     const plain = boardText(parseBoard(content));
-    // Échec : le dessin est gardé et réessayé tout seul (bridge.ts).
+    // Disque plein, base occupée… : le dessin est gardé et réessayé tout seul, comme les notes (bridge.ts).
     if (!(await saveText({ id: page.id, title: titleRef.current, icon: page.icon, content, plain }))) return onSaving("error");
-    onSaving("saved");
+    // Un trait plus récent peut attendre son tour.
+    if (!pending.current) onSaving("saved");
     void markActive();
   }, [page.id, page.icon]);
 

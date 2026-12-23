@@ -143,7 +143,14 @@ export const DiagramBlock = createReactBlockSpec(
       const update = (value: string) => editor.updateBlock(block, { props: { code: value } } as any);
       return (
         <div className="diagram-block" contentEditable={false} data-amphi-block="diagram" onKeyDown={(e) => editing && e.stopPropagation()}>
-          <button className="block-edit" onClick={() => setEditing((v) => !v)}>
+          <button
+            className="block-edit"
+            onClick={() => {
+              setEditing((v) => !v);
+              // Terminé : le curseur revient dans la page (⌘Z et la frappe étaient perdus).
+              if (editing) editor.focus();
+            }}
+          >
             <Pencil size={13} /> {editing ? "Terminer" : "Modifier"}
           </button>
           <Guard label="Ce schéma">
@@ -204,7 +211,14 @@ export const MathBlock = createReactBlockSpec(
       const [editing, setEditing] = useState(false);
       return (
         <div className="math-block" contentEditable={false} data-amphi-block="math" onKeyDown={(e) => editing && e.stopPropagation()}>
-          <button className="block-edit" onClick={() => setEditing((v) => !v)}>
+          <button
+            className="block-edit"
+            onClick={() => {
+              setEditing((v) => !v);
+              // Terminé : le curseur revient dans la page (⌘Z et la frappe étaient perdus).
+              if (editing) editor.focus();
+            }}
+          >
             <Pencil size={13} /> {editing ? "Terminer" : "Modifier"}
           </button>
           <MathView latex={latex} display />

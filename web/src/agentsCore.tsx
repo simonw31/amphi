@@ -9,7 +9,7 @@ import { resultToBlocks } from "./importer";
 import { RICH_FORMAT_GUIDE } from "./richMarkdown";
 import { markStep } from "./onboardingStore";
 import { markWorking } from "./working";
-import { anchoredSource, applyEdits, EDIT_PROMPT, editablePages, parseEdits, summaryOnly, wantsEdit, type EditedPage } from "./agentEdits";
+import { anchoredSource, applyEdits, EDIT_PROMPT, editablePages, parseEdits, summaryOnly, wantsEdit, withIds, type EditedPage, type ReadPrints } from "./agentEdits";
 
 // ---------------------------------------------------------------------------
 // Missions
@@ -325,10 +325,10 @@ export function coveredBy(id: string, scope: { pages: ScopePage[] }, pages: Page
   return scope.pages.find((p) => p.children && p.id !== id && subtree(p.id, pages).some((x) => x.id === id)) ?? null;
 }
 
-export async function loadSources(scope: Scope, pages: PageMeta[], kind?: MissionId): Promise<Source[]> {
+export async function loadSources(scope: Scope, pages: PageMeta[], kind?: MissionId, read?: ReadPrints): Promise<Source[]> {
   if (kind === "edit") {
     // Une source par page (sous-pages comprises), avec un repère devant chaque bloc pour pouvoir le cibler.
-    const fromPages = await Promise.all(editablePages(scope, pages).map((p) => anchoredSource(p)));
+    const fromPages = await Promise.all(editablePages(scope, pages).map((p) => anchoredSource(p, read)));
     const fromFiles = await Promise.all(scope.files.map(async (f) => ({ title: `${f.name} (document, lecture seule)`, text: await fileText(f) })));
     return [...fromPages, ...fromFiles];
   }
@@ -505,7 +505,7 @@ export function pageFallbackTitle(run: Run, scope: Scope) {
 
 export async function createPageFrom(markdown: string, fallbackTitle: string, emoji: string, scope: Scope) {
   const { title, body } = splitTitle(markdown, fallbackTitle);
-  const blocks = resultToBlocks({ name: title, kind: "markdown", text: body });
+  const blocks = withIds(resultToBlocks({ name: title, kind: "markdown", text: body }));
   const page = await call<{ id: string }>("createPage", { parentId: firstPageId(scope), title, icon: emoji, content: JSON.stringify(blocks) });
   hooks.onPagesChanged();
   return { id: page.id, title };
@@ -514,7 +514,7 @@ export async function createPageFrom(markdown: string, fallbackTitle: string, em
 export type QuizData = { title: string; questions: { question: string; choices: string[]; answer: number; explanation: string }[] };
 
 /** Traite la réponse : page créée, quiz enregistré, ou simple texte. */
-export async function finish(run: Run, text: string): Promise<Partial<Run>> {
+export async function finish(run: Run, text: string, read?: ReadPrints): Promise<Partial<Run>> {
   const scope = parseScope(run.scope);
   const mission = MISSION[run.kind];
   if (mission.output === "quiz") {
@@ -527,15 +527,23 @@ export async function finish(run: Run, text: string): Promise<Partial<Run>> {
     return { result: JSON.stringify(data), scope: JSON.stringify({ ...scope, quiz: { pageId, title, count: data.questions.length } }) };
   }
   if (mission.output === "edits") {
-    const { summary, edits } = parseEdits(text);
-    if (!edits.length) return { result: cleanMarkdown(summary || text), error: "Aucune modification proposée : rien n'a été changé dans tes pages." };
-    const edited = await applyEdits(edits, hooks.pages);
+    const { summary, edits, cut } = parseEdits(text);
+    const unfinished = cut ? "La réponse s'est arrêtée avant la fin : la dernière modification n'a pas été appliquée." : "";
+    if (!edits.length) return { result: cleanMarkdown(summary || text), error: unfinished || "Aucune modification proposée : rien n'a été changé dans tes pages." };
+    const edited = await applyEdits(edits, hooks.pages, read);
     hooks.onPagesChanged();
     const missed = edited.reduce((n, p) => n + p.missed, 0);
+    const kept = edited.reduce((n, p) => n + (p.kept ?? 0), 0);
     return {
       result: cleanMarkdown(summary),
       scope: JSON.stringify({ ...scope, edited }),
-      error: missed ? `${missed} modification${missed > 1 ? "s" : ""} n'ont pas pu être placée${missed > 1 ? "s" : ""} (bloc introuvable).` : "",
+      error: [
+        missed > 1 ? `${missed} modifications n'ont pas pu être placées (bloc introuvable).` : missed ? "1 modification n'a pas pu être placée (bloc introuvable)." : "",
+        kept ? `Tu avais changé ${kept > 1 ? `${kept} passages` : "un passage"} entre-temps : ton texte est resté, la proposition de l'agent est juste dessous.` : "",
+        unfinished,
+      ]
+        .filter(Boolean)
+        .join(" "),
     };
   }
   const md = cleanMarkdown(text);
@@ -550,15 +558,25 @@ export async function finish(run: Run, text: string): Promise<Partial<Run>> {
   return { result: md };
 }
 
+/** Tour en cours de chaque mission : arrêtée puis relancée aussitôt, l'ancienne préparation ne lance pas un second agent. */
+const turns = new Map<string, symbol>();
+
 export async function execute(id: string) {
   const run = runs.find((r) => r.id === id);
   if (!run) return;
   aborted.delete(id);
+  const turn = Symbol(id);
+  turns.set(id, turn);
   const scope = parseScope(run.scope);
+  const read: ReadPrints = new Map();
   // Les pages lues (et modifiées) s'animent dans la barre latérale le temps de la mission.
   const release = markWorking(editablePages(scope, hooks.pages).map((p) => p.id));
   try {
-    const all = await loadSources(scope, hooks.pages, run.kind);
+    // Ce qui vient d'être tapé part d'abord en base, et les dates des pages sont relues : l'agent lit les notes du moment.
+    await (window as any).amphiFlush?.().catch(() => undefined);
+    hooks.pages = (await call<PageMeta[] | null>("listPages").catch(() => null)) ?? hooks.pages;
+    const all = await loadSources(scope, hooks.pages, run.kind, read);
+    if (turns.get(id) !== turn) return;
     if (aborted.has(id)) throw new Error("Annulé.");
     const { sources, total, truncated } = fitSources(all);
     const previous = runs
@@ -587,9 +605,10 @@ export async function execute(id: string) {
     }
     const current = runs.find((r) => r.id === id);
     if (!current) return;
-    const extra = await finish(current, text);
+    const extra = await finish(current, text, read);
     patchRun(id, { status: "done", error: "", ...extra, finishedAt: Date.now() / 1000 });
   } catch (error) {
+    if (turns.get(id) !== turn) return;
     const message = error instanceof Error ? error.message : String(error);
     if (message === "Annulé.") patchRun(id, { status: "cancelled", error: "", finishedAt: Date.now() / 1000 });
     else patchRun(id, { status: "error", error: message || "Erreur inconnue.", finishedAt: Date.now() / 1000 });

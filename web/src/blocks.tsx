@@ -28,7 +28,14 @@ export const ChartBlock = createReactBlockSpec(
       const kindInfo = CHART_KINDS.find((k) => k.id === props.kind);
       return (
         <div className="chart-block" contentEditable={false} onKeyDown={(e) => editing && e.stopPropagation()}>
-          <button className="chart-edit" onClick={() => setEditing((v) => !v)}>
+          <button
+            className="chart-edit"
+            onClick={() => {
+              setEditing((v) => !v);
+              // Terminé : le curseur revient dans la page (⌘Z et la frappe étaient perdus).
+              if (editing) editor.focus();
+            }}
+          >
             <Pencil size={13} /> {editing ? "Terminer" : "Modifier"}
           </button>
           <Guard label="Ce graphique">
@@ -104,7 +111,7 @@ export const CalloutBlock = createReactBlockSpec(
       };
       return (
         <div className={`callout tone-${props.tone}`}>
-          <button className="callout-icon" contentEditable={false} onClick={next} title="Changer le style">
+          <button className="callout-icon" contentEditable={false} onMouseDown={(e) => e.preventDefault()} onClick={next} title="Changer le style">
             {props.icon}
           </button>
           <div className="callout-text" ref={contentRef} />
