@@ -1080,4 +1080,264 @@ scenario("Interface", { url: "/?demo", local: { [MOCK_KEY]: JSON.stringify(inter
   noNewErrors();
 });
 
+const FRAPPE_DB = (() => {
+  const t = (text, styles = {}) => [{ type: "text", text, styles }];
+  const row = (...cells) => ({ cells: cells.map((c) => t(c)) });
+  const lignes = Array.from({ length: 40 }, (_, i) => ({ id: `n${i}`, type: "paragraph", content: t(`Ligne ${i} du cours de stratégie, avec un peu de texte.`) }));
+  const lexique = "La stratégie concurrentielle repose sur l'avantage. La stratégie concurrentielle vise les prix. Le tableau de bord aide. Le tableau de bord suit. ".repeat(3);
+  const page = (id, title, content, sort) => ({ id, parentId: null, title, icon: "", content: JSON.stringify(content), plain: "", sort, updatedAt: 1 });
+  return JSON.stringify({
+    state: JSON.stringify({ currentId: "f1", expanded: [], sidebar: true }),
+    prefs: { "ui.settings": JSON.stringify({ v: 3, openHome: false, prediction: "amphi" }) },
+    pages: [
+      page("f1", "Notes", [{ id: "a", type: "paragraph", content: t("Première ligne.") }, { id: "g", type: "chart", props: { title: "CA" } }, { id: "x", type: "paragraph", content: t(lexique) }, { id: "h", type: "heading", props: { level: 1 }, content: [] }, { id: "v", type: "paragraph", content: [] }], 1),
+      page("f2", "Tableau", [{ id: "t", type: "table", content: { type: "tableContent", rows: [row("A", "B"), row("C", "D")] } }, { id: "z", type: "paragraph", content: t("fin") }], 2),
+      page("f3", "Longue", lignes, 3),
+    ],
+    files: [],
+  });
+})();
+
+scenario("Frappe", { url: "/", local: { [MOCK_KEY]: FRAPPE_DB } }, () => {
+  const inlineIn = (id, root = ".scroll") => $(`${root} .bn-block-outer[data-id="${id}"] .bn-inline-content`);
+  const bar = () => $(".smooth-caret-bar");
+  async function caretIn(el, atEnd = true) {
+    el.closest(".bn-editor").focus();
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    range.collapse(!atEnd);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    await sleep(80);
+  }
+  /** Le trait n'est dessiné que dans une fenêtre active qui produit des images : hors écran, on ne peut pas le juger. */
+  const drawn = () => document.hasFocus() && Promise.race([new Promise((r) => requestAnimationFrame(() => r(true))), sleep(600).then(() => false)]);
+  /** Écart entre le trait dessiné et la fin du texte `el`. */
+  const gap = (el) => {
+    const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let last = null;
+    while (text.nextNode()) last = text.currentNode;
+    const range = document.createRange();
+    range.setStart(last, last.data.length - 1);
+    range.setEnd(last, last.data.length);
+    const end = range.getBoundingClientRect();
+    const at = bar().getBoundingClientRect();
+    return Math.max(Math.abs(at.left + 1 - end.right), Math.abs(at.top + at.height / 2 - end.top - end.height / 2));
+  };
+
+  test("le curseur suit le texte quand la page bouge sans frappe", async () => {
+    await booted();
+    const line = await waitFor(() => inlineIn("a"), { message: "page de notes" });
+    await caretIn(line);
+    if (!(await drawn())) return;
+    const root = document.documentElement.style;
+    await waitFor(async () => (await caretIn(line), bar().classList.contains("on") && gap(line) < 3), { message: () => `curseur au bout de la ligne (écart ${gap(line)})` });
+    root.setProperty("--editor-size", "22px");
+    await waitFor(() => gap(line) < 3, { timeout: 1500, message: () => `après un changement de police (écart ${gap(line)})` });
+    root.setProperty("--page-width", "600px");
+    await waitFor(() => gap(line) < 3, { timeout: 1500, message: () => `après un changement de largeur (écart ${gap(line)})` });
+    root.setProperty("--editor-size", "16px");
+    root.setProperty("--page-width", "820px");
+    await sleep(100);
+  });
+
+  test("un champ dans un graphique garde un curseur visible", async () => {
+    click(await waitForSelector(".chart-edit"));
+    const field = await waitForSelector(".chart-editor input");
+    field.focus();
+    await sleep(80);
+    const color = getComputedStyle(field).caretColor;
+    assert(color !== "transparent" && !/, 0\)$/.test(color), `curseur natif visible (${color})`);
+    assert(!bar().classList.contains("on"), "pas de trait dessiné ailleurs");
+    click($(".chart-edit"));
+  });
+
+  test("texte fantôme : à la taille du titre, absent quand le menu « / » est ouvert", async () => {
+    const heading = inlineIn("h");
+    await caretIn(heading);
+    await typeText("la concur");
+    const ghost = await waitForSelector(".ghost-text", { timeout: 3000 });
+    assertEqual(getComputedStyle(ghost).fontSize, getComputedStyle(heading).fontSize, "taille du fantôme");
+    key("Tab");
+    await waitFor(() => inlineIn("h").textContent === "la concurrentielle", { message: () => `suggestion acceptée (${inlineIn("h").textContent})` });
+    await caretIn(inlineIn("v"));
+    await typeText("/tab");
+    await waitForSelector(".bn-suggestion-menu");
+    await sleep(600);
+    assert(!$(".ghost-text"), "pas de fantôme sous le menu");
+    key("Escape");
+    for (let i = 0; i < 4; i++) document.execCommand("delete");
+    await sleep(100);
+  });
+
+  test("jamais deux suggestions, et aucune sous un menu, une bulle ou à côté du curseur", async () => {
+    const ghosts = () => $$(".ghost-text").length;
+    const line = () => inlineIn("v");
+    const empty = async () => {
+      await caretIn(line());
+      for (let i = 0; i < 20 && line().textContent; i++) document.execCommand("delete");
+    };
+    /** Tape un début de mot connu et attend la suggestion. */
+    const suggest = async () => {
+      await empty();
+      await typeText("la concur");
+      await waitFor(() => ghosts() === 1, { timeout: 3000, message: () => `une suggestion (${ghosts()})` });
+    };
+    const gone = (why) => waitFor(() => ghosts() === 0, { timeout: 300, message: `plus de suggestion : ${why}` });
+    const box = (css, className = "") => {
+      const el = document.createElement("div");
+      el.style.cssText = css;
+      el.className = className;
+      return el;
+    };
+
+    await suggest();
+    const bubble = box("position:fixed;inset:0;z-index:50");
+    document.body.append(bubble);
+    await gone("une bulle la recouvre");
+    bubble.remove();
+
+    await suggest();
+    const menu = box("", "bn-suggestion-menu");
+    document.body.append(menu);
+    await gone("un menu s'ouvre à côté");
+    menu.remove();
+
+    await suggest();
+    const push = box("height:26px");
+    $(".page-header").append(push);
+    await gone("le texte a bougé");
+    push.remove();
+
+    // Feuille réduite : la suggestion reste au bout du texte (elle partait à gauche, sur autre chose).
+    const page = line().closest(".page");
+    page.style.zoom = "0.6";
+    await suggest();
+    const end = document.createRange();
+    end.selectNodeContents(line());
+    const away = Math.abs($(".ghost-text").getBoundingClientRect().left - end.getBoundingClientRect().right);
+    page.style.zoom = "";
+    assert(away < 3, `suggestion collée au texte d'une feuille réduite (écart ${away})`);
+
+    // Une suggestion se prépare, puis on part écrire le titre : elle ne sort pas quand même.
+    await empty();
+    await typeText("la concur");
+    $(".page-title").focus();
+    await sleep(600);
+    assertEqual(ghosts(), 0, "rien pendant qu'on écrit le titre");
+
+    await empty();
+    await typeText("@");
+    await waitForSelector(".bn-suggestion-menu");
+    await sleep(600);
+    assertEqual(ghosts(), 0, "rien sous le menu « @ »");
+    key("Escape");
+    await empty();
+    await sleep(100);
+  });
+
+  test("la prédiction de macOS se tait quand celle d'Amphi est choisie", () => {
+    assertEqual(document.documentElement.getAttribute("writingsuggestions"), "false");
+  });
+
+  test("un auteur n'est mis en forme qu'une fois la ligne quittée, et ⌘Z n'y touche pas", async () => {
+    const styled = () => $$('.scroll [data-style-type="textColor"]').map((e) => e.textContent);
+    await caretIn(inlineIn("v"));
+    await typeText("Selon Mintzberg");
+    await sleep(2800);
+    assertEqual(styled(), [], "rien ne bouge sous le curseur");
+    await typeText(" et la suite");
+    assert(!inlineIn("v").querySelector("strong"), "la suite reste en texte normal");
+    await caretIn(inlineIn("a"));
+    await waitFor(() => styled().join() === "Mintzberg", { timeout: 4000, message: () => `auteur en couleur (${styled()})` });
+    document.execCommand("insertText", false, "Z");
+    await sleep(80);
+    const mac = /Mac/.test(navigator.platform);
+    key("z", { metaKey: mac, ctrlKey: !mac }, editorDom());
+    await waitFor(() => !inlineIn("a").textContent.includes("Z"), { message: "la frappe est annulée" });
+    assertEqual(styled(), ["Mintzberg"], "la mise en forme reste");
+  });
+
+  test("renommer la page ouverte tient, même si l'on continue à taper", async () => {
+    const row = byText(".tree-row", "Notes");
+    row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 80, clientY: 200 }));
+    click(await waitFor(() => $$("button").find((b) => /^Renommer/.test(b.textContent.trim())), { message: "menu Renommer" }));
+    const name = await waitForSelector('input[name="name"]', { message: "fenêtre Renommer" });
+    fill(name, "Notes du lundi");
+    name.form.requestSubmit();
+    await waitFor(() => $(".page-title").value === "Notes du lundi", { message: () => `titre affiché (${$(".page-title").value})` });
+    await caretIn(inlineIn("a"));
+    await typeText("!");
+    await sleep(700);
+    assertEqual(mockDb().pages.find((p) => p.id === "f1").title, "Notes du lundi", "titre enregistré");
+  });
+
+  test("↑ dans un tableau en tête de page ne saute pas au titre depuis la 2e ligne", async () => {
+    await openSidebarPage("Tableau");
+    const cells = await waitFor(() => { const c = $$(".scroll .bn-editor td, .scroll .bn-editor th"); return c.length === 4 && c; }, { message: "tableau" });
+    const cellText = (i) => cells[i].querySelector("p") ?? cells[i];
+    await caretIn(cellText(2), false);
+    key("ArrowUp");
+    await sleep(60);
+    assert(document.activeElement !== $(".page-title"), "on reste dans le tableau");
+    await caretIn(cellText(0), false);
+    key("ArrowUp");
+    await sleep(60);
+    assert(document.activeElement === $(".page-title"), "depuis la 1re ligne : le titre");
+  });
+
+  test("Entrée qui valide un accent dans le titre ne quitte pas le titre", async () => {
+    const title = $(".page-title");
+    title.focus();
+    key("Enter", { isComposing: true, keyCode: 229 }, title);
+    await sleep(60);
+    assert(document.activeElement === title, "toujours dans le titre");
+  });
+
+  test("taper en bas d'écran fait défiler sans cacher le curseur", async () => {
+    await openSidebarPage("Longue");
+    const scroll = $(".scroll");
+    const limit = scroll.getBoundingClientRect().bottom;
+    const lines = await waitFor(() => { const l = $$(".scroll .bn-inline-content"); return l.length > 30 && l; }, { message: "page longue" });
+    await caretIn(lines.filter((e) => e.getBoundingClientRect().bottom < limit - 6).pop());
+    await sleep(400);
+    if (!(await drawn())) return;
+    const top = scroll.scrollTop;
+    let hidden = 0;
+    for (let i = 0; i < 4; i++) {
+      key("Enter", {}, editorDom());
+      for (let k = 0; k < 6; k++) {
+        await sleep(20);
+        if (!bar().classList.contains("on") || document.documentElement.classList.contains("is-scrolling")) hidden++;
+      }
+    }
+    assert(scroll.scrollTop > top, "la page a défilé");
+    assertEqual(hidden, 0, "le curseur reste visible");
+  });
+
+  test("une page ouverte dans le volet de droite passe à gauche au lieu de s'ouvrir deux fois", async () => {
+    byText(".tree-row", "Tableau").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 80, clientY: 200 }));
+    click(await waitFor(() => $$("button").find((b) => /côté/.test(b.textContent) && b.closest("[class*=menu]")), { message: "menu « Ouvrir à côté »" }));
+    const right = await waitFor(() => inlineIn("z", ".side-pane"), { message: "page à droite" });
+    await caretIn(right);
+    await typeText(" droite");
+    await openSidebarPage("Tableau");
+    assert(!$(".side-pane"), "un seul éditeur pour cette page");
+    assertEqual(inlineIn("z").textContent, "fin droite", "ce qui vient d'être tapé à droite est là");
+  });
+
+  test("prédiction : l'apprentissage par morceaux donne les mêmes suggestions", async () => {
+    const { CourseModel } = await import("/src/prediction.ts");
+    const text = Array.from({ length: 400 }, (_, i) => `La stratégie concurrentielle numéro ${i} vise la valeur perçue.`).join("\n");
+    const whole = new CourseModel(text);
+    const slow = new CourseModel();
+    await slow.learnGently(text);
+    assertEqual(slow.size, whole.size, "autant de mots appris");
+    assertEqual(slow.suggest("la strat"), "égie", "mot complété");
+  });
+
+  noNewErrors();
+});
+
 runAll();

@@ -209,6 +209,24 @@ export function blocksToText(blocks: any[]): string {
   return out.filter(Boolean).join("\n");
 }
 
+/** Titre : ↓ passe au texte depuis la dernière ligne ; sur un titre de plusieurs lignes, il descend d'abord dans le titre. */
+function titleAtEnd(el: HTMLTextAreaElement): boolean {
+  const lines = Math.round(el.scrollHeight / (parseFloat(getComputedStyle(el).lineHeight) || el.scrollHeight));
+  return lines <= 1 || (el.selectionStart === el.value.length && el.selectionEnd === el.value.length);
+}
+
+/** Vrai si le curseur est au tout début du premier bloc. Dans un tableau : au début d'une cellule de la première ligne. */
+function atPageStart(state: any): boolean {
+  const { $from, empty } = state.selection;
+  if (!(empty || state.selection.node) || $from.parentOffset !== 0) return false;
+  for (let depth = $from.depth; depth > 0; depth--) {
+    // La position dans une ligne de tableau (la cellule) est libre ; partout ailleurs, il ne doit rien y avoir avant.
+    if ($from.node(depth - 1).type.name === "tableRow") continue;
+    if ($from.index(depth - 1) > 0) return false;
+  }
+  return true;
+}
+
 function allBlocks(blocks: any[]): any[] {
   return blocks.flatMap((b) => [b, ...allBlocks(b.children ?? [])]);
 }
@@ -424,19 +442,28 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     [page.id],
   );
 
-  const lastMarkdown = useRef(0);
+  const lastMarkdown = useRef(Date.now());
+  /** Contenu du dernier enregistrement, quand sa copie Markdown reste à faire. */
+  const markdownDue = useRef<string | null>(null);
+  const markdownTimer = useRef<number | undefined>(undefined);
   const saving = useRef<Promise<void> | null>(null);
   const failures = useRef(0);
 
-  /** Enregistre si besoin. `force` : copie Markdown aussi (sinon au plus toutes les 15 s, c'est le plus coûteux). */
+  /**
+   * Enregistre si besoin. `force` : copie Markdown aussi. C'est le plus coûteux (à-coup sensible sur une longue page) :
+   * sinon elle attend une vraie pause, ou au plus une minute de frappe continue.
+   */
   const save = async (force = false): Promise<void> => {
     window.clearTimeout(timer.current);
-    if (saving.current) await saving.current;
-    if (!dirty.current) return;
+    // Boucle : un autre appel en attente a pu lancer son enregistrement juste avant nous, il faut l'attendre aussi
+    // (sinon l'app quittait ou changeait de page en croyant la dernière frappe enregistrée).
+    while (saving.current) await saving.current;
+    if (!dirty.current) return force ? copyMarkdown() : undefined;
     dirty.current = false;
+    window.clearTimeout(markdownTimer.current);
     const blocks = editor.document;
     let markdown: string | undefined;
-    if (force || Date.now() - lastMarkdown.current > 15_000) {
+    if (force || Date.now() - lastMarkdown.current > 60_000) {
       try {
         markdown = editor.blocksToMarkdownLossy(blocks);
         lastMarkdown.current = Date.now();
@@ -444,11 +471,14 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
         markdown = undefined;
       }
     }
+    const content = JSON.stringify(blocks);
+    markdownDue.current = !force && markdown === undefined ? content : null;
+    if (markdownDue.current) markdownTimer.current = window.setTimeout(() => void save(true), 3000);
     const attempt = call("savePage", {
       id: page.id,
       title: latest.current.title,
       icon: latest.current.icon,
-      content: JSON.stringify(blocks),
+      content,
       plain: blocksToText(blocks as any[]),
       markdown,
     })
@@ -461,22 +491,65 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
       .catch(() => {
         // Échec : on garde la page « à enregistrer » et on réessaie bientôt.
         dirty.current = true;
+        window.clearTimeout(markdownTimer.current);
         failures.current += 1;
         onSaving("error");
         if (failures.current === 1) onToast("Enregistrement impossible pour l'instant, nouvelle tentative…");
         window.clearTimeout(timer.current);
-        timer.current = window.setTimeout(() => void save(), Math.min(10_000, 1000 * 2 ** failures.current));
+        timer.current = window.setTimeout(() => void save(true), Math.min(10_000, 1000 * 2 ** failures.current));
       });
     saving.current = attempt;
     await attempt;
     saving.current = null;
   };
 
+  /** Copie Markdown d'une version déjà enregistrée. Rien n'est écrit si la page a changé entre-temps (agent, restauration, renommage…). */
+  const copyMarkdown = async (): Promise<void> => {
+    window.clearTimeout(markdownTimer.current);
+    const content = markdownDue.current;
+    if (!content) return;
+    markdownDue.current = null;
+    try {
+      const blocks = editor.document;
+      const { title, icon } = latest.current;
+      const stored = await call<Page | null>("getPage", { id: page.id });
+      if (dirty.current || saving.current || stored?.content !== content || stored.title !== title || stored.icon !== icon) return;
+      const markdown = editor.blocksToMarkdownLossy(blocks);
+      lastMarkdown.current = Date.now();
+      await call("savePage", { id: page.id, title, icon, content, plain: blocksToText(blocks as any[]), markdown });
+    } catch {
+      // La copie se refera au prochain enregistrement.
+    }
+  };
+
   // Auteurs cités : repérés quelques secondes après la dernière frappe, sur les blocs qu'on vient d'écrire.
+  // Le bloc où se trouve le curseur attend qu'on en sorte : le texte ne bouge jamais sous la frappe.
   const touched = useRef(new Set<string>());
   const authorsDone = useRef(new Set<string>());
   const authorsTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(authorsTimer.current), []);
+  const authorsSoon = () => {
+    window.clearTimeout(authorsTimer.current);
+    if (!touched.current.size) return;
+    authorsTimer.current = window.setTimeout(() => {
+      if (editor.prosemirrorView?.composing) return authorsSoon();
+      try {
+        const current = editor.prosemirrorView?.hasFocus() ? editor.getTextCursorPosition().block.id : null;
+        const ready = new Set([...touched.current].filter((id) => id !== current));
+        ready.forEach((id) => touched.current.delete(id));
+        markAuthors(editor, ready, authorsDone.current);
+      } catch {
+        // Une passe ratée ne doit jamais gêner la frappe.
+      }
+    }, 2500);
+  };
+  useEffect(() => {
+    const stops = [editor.onSelectionChange(authorsSoon), editor.onFocusChange(authorsSoon)];
+    return () => {
+      stops.forEach((stop) => stop?.());
+      window.clearTimeout(authorsTimer.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editor]);
 
   const schedule = () => {
     // Pendant l'enregistrement du cours, le bloc où l'on écrit reçoit l'instant du cours.
@@ -487,19 +560,11 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     } catch {
       // Pas de curseur (changement venu d'ailleurs) : rien à marquer.
     }
-    window.clearTimeout(authorsTimer.current);
-    authorsTimer.current = window.setTimeout(() => {
-      const blocks = touched.current;
-      touched.current = new Set();
-      try {
-        markAuthors(editor, blocks, authorsDone.current);
-      } catch {
-        // Une passe ratée ne doit jamais gêner la frappe.
-      }
-    }, 2500);
+    authorsSoon();
     dirty.current = true;
     onSaving("saving");
     window.clearTimeout(timer.current);
+    window.clearTimeout(markdownTimer.current);
     timer.current = window.setTimeout(() => void save(), 400);
   };
 
@@ -514,12 +579,13 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     document.addEventListener("visibilitychange", onVisibility);
     const interval = window.setInterval(() => dirty.current && void save(), 5000);
     return () => {
-      flushers.delete(flush);
       window.removeEventListener("pagehide", onHide);
       window.removeEventListener("blur", onHide);
       document.removeEventListener("visibilitychange", onVisibility);
       window.clearInterval(interval);
-      void save(true);
+      // Le dernier enregistrement part maintenant, mais peut en attendre un autre : jusqu'à ce qu'il soit écrit,
+      // quitter l'app ou relire la page (amphiFlush) doit encore l'attendre.
+      void save(true).finally(() => void flushers.delete(flush));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page.id]);
@@ -1140,7 +1206,10 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
           value={title}
           onChange={(e) => updateMeta({ title: e.target.value.replace(/\n/g, "") })}
           onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === "ArrowDown") {
+            // Entrée qui valide une saisie composée (accent, japonais…) : elle appartient au titre.
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+            const plainDown = e.key === "ArrowDown" && !e.shiftKey && titleAtEnd(e.currentTarget);
+            if (e.key === "Enter" || plainDown) {
               e.preventDefault();
               editor.setTextCursorPosition(editor.document[0], "start");
               editor.focus();
@@ -1185,11 +1254,13 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
             e.stopPropagation();
             return;
           }
-          // ↑ au début du premier bloc : retour au titre.
-          if (e.key !== "ArrowUp") return;
-          const pos = editor.getTextCursorPosition();
-          const sel = window.getSelection();
-          if (!pos.prevBlock && sel && sel.anchorOffset === 0) titleRef.current?.focus();
+          // ↑ au tout début de la page : retour au titre (dans un tableau, depuis sa première ligne seulement).
+          if (e.key !== "ArrowUp" || e.shiftKey || !atPageStart(editor.prosemirrorState)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const field = titleRef.current;
+          field?.focus();
+          field?.setSelectionRange(0, 0);
         }}
       >
         <FormattingToolbarController
