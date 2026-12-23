@@ -32,6 +32,7 @@ export function SidePane(props: {
   editorRef: Ref<EditorHandle>;
   onResize(width: number | ((width: number) => number)): void;
   onClose(): void;
+  onRetry(): Promise<unknown>;
   onOpenFull(id: string): void;
   onFileTask(file: FileMeta, task: PageTask | "notes"): void;
   onMetaChange(id: string, title: string, icon: string): void;
@@ -70,7 +71,7 @@ export function SidePane(props: {
         title="Glisser pour redimensionner, double-clic pour centrer"
       />
       <div className="side-pane">
-        <Safe>
+        <Safe onRetry={props.onRetry}>
           {side.kind === "file" ? (
             <FileView
               file={side.file}

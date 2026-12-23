@@ -186,27 +186,32 @@ export function App() {
   }, [refreshCounts]);
 
   // Une page modifiée hors de l'éditeur (par un agent, ou une annulation) : on recharge la page ouverte.
+  const reloadPages = useCallback(async (ids: string[]) => {
+    const id = currentRef.current?.id;
+    if (id && ids.includes(id)) {
+      const fresh = await call<Page | null>("getPage", { id });
+      if (fresh && currentRef.current?.id === id) {
+        setCurrent(fresh);
+        setEditorRev((r) => r + 1);
+      }
+    }
+    // Même chose pour la page ouverte à droite.
+    const beside = sideRef.current;
+    if (beside?.kind === "page" && ids.includes(beside.page.id)) {
+      const fresh = await call<Page | null>("getPage", { id: beside.page.id });
+      if (fresh) setSide((s) => (s?.kind === "page" && s.page.id === fresh.id ? { ...s, page: fresh, rev: (s.rev ?? 0) + 1 } : s));
+    }
+  }, []);
   useEffect(() => {
-    const onEdited = async (event: Event) => {
-      const ids = (event as CustomEvent<string[]>).detail ?? [];
-      const id = currentRef.current?.id;
-      if (id && ids.includes(id)) {
-        const fresh = await call<Page | null>("getPage", { id });
-        if (fresh && currentRef.current?.id === id) {
-          setCurrent(fresh);
-          setEditorRev((r) => r + 1);
-        }
-      }
-      // Même chose pour la page ouverte à droite.
-      const beside = sideRef.current;
-      if (beside?.kind === "page" && ids.includes(beside.page.id)) {
-        const fresh = await call<Page | null>("getPage", { id: beside.page.id });
-        if (fresh) setSide((s) => (s?.kind === "page" && s.page.id === fresh.id ? { ...s, page: fresh, rev: (s.rev ?? 0) + 1 } : s));
-      }
-    };
+    const onEdited = (event: Event) => void reloadPages((event as CustomEvent<string[]>).detail ?? []);
     window.addEventListener("amphi:pages-edited", onEdited);
     return () => window.removeEventListener("amphi:pages-edited", onEdited);
-  }, []);
+  }, [reloadPages]);
+  /** « Réessayer » après une erreur d'affichage : les pages ouvertes repartent de ce qui est enregistré. */
+  const reloadOpen = useCallback(async () => {
+    await flushNotes();
+    await reloadPages([currentRef.current?.id, sideRef.current?.kind === "page" ? sideRef.current.page.id : undefined].filter((id) => id !== undefined));
+  }, [reloadPages]);
 
   // Numéro de la dernière navigation : si l'on clique vite, seule la dernière demande s'affiche.
   const trip = useRef(0);
@@ -831,7 +836,7 @@ export function App() {
   });
 
   const editor = current && (
-    <Guard label="Cette page" key={`guard-${current.id}:${editorRev}`}>
+    <Guard label="Cette page" key={`guard-${current.id}:${editorRev}`} onRetry={reloadOpen}>
     <PageEditor
       key={`${current.id}:${editorRev}`}
       ref={editorRef}
@@ -950,7 +955,7 @@ export function App() {
             />
           )}
           <div className="scroll">
-            <Safe>
+            <Safe onRetry={reloadOpen}>
             {view === "home" && (
               <Home
                 pages={pages}
@@ -1041,6 +1046,7 @@ export function App() {
               editorRef={sideEditorRef}
               onResize={setSideWidth}
               onClose={() => setSide(null)}
+              onRetry={reloadOpen}
               onOpenFull={(id) => {
                 setSide(null);
                 void open(id);
@@ -1108,9 +1114,12 @@ export function App() {
             else await open(page.id);
           }}
           onCreateTask={async (text) => {
-            const done = await addTask(datedTask(text));
-            flash("Tâche ajoutée", { label: "Voir", run: () => void goTo("tasks") });
-            return done;
+            try {
+              await addTask(datedTask(text));
+              flash("Tâche ajoutée", { label: "Voir", run: () => void goTo("tasks") });
+            } catch {
+              flash(`La tâche « ${text} » n'a pas pu être ajoutée.`);
+            }
           }}
           onAsk={(text) => setQuickSearch({ initial: text })}
           onClose={() => {

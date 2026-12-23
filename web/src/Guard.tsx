@@ -21,7 +21,8 @@ export async function reloadInterface() {
   return true;
 }
 
-type GuardProps = { children: ReactNode; label?: string; full?: boolean };
+/** `onRetry` : relit les données avant de réafficher (sinon un éditeur repartirait du contenu lu à l'ouverture). */
+type GuardProps = { children: ReactNode; label?: string; full?: boolean; onRetry?(): Promise<unknown> };
 
 /**
  * Filet de sécurité : une erreur dans un écran ou un bloc n'emporte plus toute l'app.
@@ -43,7 +44,14 @@ export class Guard extends Component<GuardProps, { error: Error | null }> {
   render() {
     const { error } = this.state;
     if (!error) return this.props.children;
-    const retry = () => this.setState({ error: null });
+    const retry = async () => {
+      try {
+        await this.props.onRetry?.();
+      } catch {
+        return; // Relecture impossible : on ne réaffiche pas un contenu peut-être périmé.
+      }
+      this.setState({ error: null });
+    };
     if (this.props.full)
       return (
         <div className="guard-full">
@@ -57,16 +65,16 @@ export class Guard extends Component<GuardProps, { error: Error | null }> {
     return (
       <div className="guard" contentEditable={false}>
         <span>{this.props.label ? `${this.props.label} n'a pas pu s'afficher.` : "Cet élément n'a pas pu s'afficher."}</span>
-        <button onClick={retry}>Réessayer</button>
+        <button onClick={() => void retry()}>Réessayer</button>
       </div>
     );
   }
 }
 
 /** Écran chargé à la demande, protégé. */
-export function Safe({ children, label, full }: { children: ReactNode; label?: string; full?: boolean }) {
+export function Safe({ children, ...guard }: GuardProps) {
   return (
-    <Guard label={label} full={full}>
+    <Guard {...guard}>
       <Suspense fallback={null}>{children}</Suspense>
     </Guard>
   );

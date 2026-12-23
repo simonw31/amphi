@@ -42,6 +42,7 @@ export function Tasks({ onOpenPage, pages = [] }: { onOpenPage(id: string): void
   const [leaving, setLeaving] = useState<Set<string>>(() => new Set());
   const today = useToday();
   const input = useRef<HTMLInputElement>(null);
+  const [failed, setFailed] = useState(false);
   const timers = useRef<number[]>([]);
 
   const reload = () => call<Task[]>("allTasks").then(setTasks);
@@ -64,11 +65,13 @@ export function Tasks({ onOpenPage, pages = [] }: { onOpenPage(id: string): void
     const chosen = date ? new Date(`${date}T12:00:00`) : null;
     setDraft("");
     setDate("");
+    setFailed(false);
     try {
       await addTask(datedTask(text, chosen), target);
     } catch {
       setDraft((now) => now || text);
       setDate((now) => now || date);
+      setFailed(true);
       return;
     }
     await reload();
@@ -168,6 +171,11 @@ export function Tasks({ onOpenPage, pages = [] }: { onOpenPage(id: string): void
             </button>
           </div>
         </form>
+        {failed && (
+          <p className="sx-note error" role="alert">
+            La tâche n'a pas pu être ajoutée{target ? " à cette page. Choisis-en une autre, puis réessaie." : ". Réessaie dans un instant."}
+          </p>
+        )}
         <p className="tk-hint">
           Une date dans le texte planifie la tâche : « 12/10 », « demain », « vendredi », « le 3 novembre ». Dans une page, tape « [] » pour créer une case.
         </p>
