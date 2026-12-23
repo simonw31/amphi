@@ -15,6 +15,8 @@ final class LectureRecorder {
     var state: State = .idle
     private(set) var recordingId: String?
     private let engine = AVAudioEngine()
+    /// Le micro est branché (une seule écoute permise à la fois).
+    private var tapped = false
     private var file: AVAudioFile?
     private var fileFormat: AVAudioFormat?
     private var toFile: AVAudioConverter?
@@ -64,12 +66,16 @@ final class LectureRecorder {
             inputNode.installTap(onBus: 0, bufferSize: 4096, format: micFormat) { [weak self] buffer, _ in
                 self?.audioQueue.async { self?.process(buffer) }
             }
+            tapped = true
             engine.prepare()
             try engine.start()
             state = .recording
             emitState()
             Log.info("Enregistrement du cours démarré")
         } catch {
+            // Micro branché mais moteur refusé : sans le débrancher, le prochain essai ferait planter l'app.
+            if tapped { engine.inputNode.removeTap(onBus: 0) }
+            tapped = false
             state = .idle
             cleanUp()
             emitState()
@@ -121,6 +127,7 @@ final class LectureRecorder {
     func stop() async -> (segments: [[String: Any]], duration: Double) {
         guard state == .recording || state == .paused else { return ([], 0) }
         engine.inputNode.removeTap(onBus: 0)
+        tapped = false
         engine.stop()
         // Laisse passer les derniers morceaux d'audio avant de clore l'entrée.
         await withCheckedContinuation { done in audioQueue.async { done.resume() } }
