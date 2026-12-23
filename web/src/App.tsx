@@ -984,7 +984,7 @@ export function App() {
               current &&
               (isFolderView && currentMeta ? (
                 <div className="folder-page">
-                  <FolderHeader page={currentMeta} onChange={(title, icon) => void renamePage(current.id, title, icon)} />
+                  <FolderHeader key={current.id} page={currentMeta} onChange={(title, icon) => void renamePage(current.id, title, icon)} />
                   <Explorer
                     folder={currentMeta}
                     pages={pages}

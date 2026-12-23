@@ -16,7 +16,7 @@ const SCREEN_LABEL: Record<string, string> = { tasks: "Tâches", home: "Accueil"
 function Dropdown({ onClose, children }: { onClose(): void; children: React.ReactNode }) {
   useEffect(() => {
     const onDown = (e: MouseEvent) => !(e.target as Element).closest?.(".topbar-menu") && onClose();
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && onClose();
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
     return () => {
