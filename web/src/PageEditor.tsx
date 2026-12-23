@@ -124,6 +124,8 @@ import {
 export type EditorHandle = {
   insertImage(url: string): void;
   flush(): Promise<void>;
+  /** Titre ou icône changés ailleurs (barre latérale, palette) : l'éditeur les prend, sinon la frappe suivante remettrait l'ancien. */
+  setMeta(id: string, title: string, icon: string): void;
   markdown(): string;
   imageUrls(): string[];
   openAI(customOnly?: boolean): void;
@@ -1035,6 +1037,12 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     revealBlocks: (blockIds: string[]) => {
       const el = container?.querySelector(`.bn-block-outer[data-id="${CSS.escape(blockIds[0] ?? "")}"]`);
       el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    setMeta: (id, nextTitle, nextIcon) => {
+      if (id !== page.id) return;
+      latest.current = { title: nextTitle, icon: nextIcon };
+      setTitle(nextTitle);
+      setIcon(nextIcon);
+    },
     },
     markdown: () => editor.blocksToMarkdownLossy(editor.document),
     imageUrls: () => allBlocks(editor.document).filter((b) => b.type === "image" && b.props?.url).map((b) => b.props.url),

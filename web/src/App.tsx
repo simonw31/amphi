@@ -186,8 +186,11 @@ export function App() {
   const open = useCallback(
     async (id: string, fromHistory = false) => {
       await editorRef.current?.flush();
+      await sideEditorRef.current?.flush();
       const page = await call<Page | null>("getPage", { id });
       if (!page) return;
+      // Déjà ouverte dans le volet de droite : elle passe à gauche. Ouverte deux fois, chaque éditeur écraserait l'autre.
+      setSide((s) => (s?.kind === "page" && s.page.id === id ? null : s));
       const previous = currentRef.current?.id;
       if (!fromHistory && previous && previous !== id) {
         history.current.back.push(previous);
@@ -368,6 +371,7 @@ export function App() {
     async (id: string, title: string, icon?: string) => {
       const page = pagesRef.current.find((p) => p.id === id);
       if (!page) return;
+      [editorRef, sideEditorRef].forEach((ref) => ref.current?.setMeta(id, title, icon ?? page.icon));
       if (currentRef.current?.id === id && currentRef.current.view !== "folder") {
         // Page ouverte en document : on recharge pour que l'éditeur affiche le nouveau titre.
         await editorRef.current?.flush();
