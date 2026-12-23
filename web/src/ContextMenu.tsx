@@ -1,9 +1,26 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { composing, useRealHover } from "./keys";
 
 export type MenuItem =
   | { label: string; icon?: ReactNode; hint?: string; danger?: boolean; disabled?: boolean; run(): void }
   | "separator"
   | { section: string };
+
+// Menus ouverts : l'aperçu natif d'un document (posé au-dessus de l'interface) se masque pendant ce temps.
+let openMenus = 0;
+const listeners = new Set<() => void>();
+const count = (delta: number) => {
+  openMenus += delta;
+  listeners.forEach((l) => l());
+};
+export const useMenuOpen = () =>
+  useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => void listeners.delete(l);
+    },
+    () => openMenus > 0,
+  );
 
 /** Menu contextuel (clic droit ou bouton ⋯), navigable au clavier. */
 export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; items: MenuItem[]; onClose(): void }) {
@@ -11,23 +28,30 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
   const [pos, setPos] = useState({ x, y });
   const actionable = items.filter((i): i is Extract<MenuItem, { run(): void }> => typeof i === "object" && "run" in i && !i.disabled);
   const [index, setIndex] = useState(-1);
+  const hovered = useRealHover();
+
+  useEffect(() => {
+    count(1);
+    return () => count(-1);
+  }, []);
 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
-    setPos({ x: Math.min(x, window.innerWidth - r.width - 8), y: Math.min(y, window.innerHeight - r.height - 8) });
+    setPos({ x: Math.max(8, Math.min(x, window.innerWidth - r.width - 8)), y: Math.max(8, Math.min(y, window.innerHeight - r.height - 8)) });
   }, [x, y]);
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && onClose();
     const onKey = (e: KeyboardEvent) => {
+      if (composing(e)) return;
       if (e.key === "Escape") {
         e.preventDefault();
         onClose();
       } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
-        setIndex((i) => (e.key === "ArrowDown" ? (i + 1) % actionable.length : (i - 1 + actionable.length) % actionable.length));
+        setIndex((i) => (e.key === "ArrowDown" ? (i + 1) % actionable.length : i <= 0 ? actionable.length - 1 : i - 1));
       } else if (e.key === "Enter" && index >= 0) {
         e.preventDefault();
         onClose();
@@ -56,7 +80,7 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
             role="menuitem"
             className={`menu-item${item.danger ? " danger" : ""}${active ? " active" : ""}`}
             disabled={item.disabled}
-            onMouseEnter={() => setIndex(actionable.indexOf(item))}
+            onMouseMove={(e) => hovered(e) && setIndex(actionable.indexOf(item))}
             onClick={() => {
               onClose();
               item.run();

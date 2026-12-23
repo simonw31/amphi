@@ -3,6 +3,7 @@ import { Columns2, Eye, ExternalLink, Quote, Highlighter, ListPlus, MessageSquar
 import { call, fileUrl, isNative, onNative, thumbUrl, type FileMeta } from "./bridge";
 import { resultToBlocks } from "./importer";
 import { openPage } from "./pageLinks";
+import { typingElsewhere } from "./keys";
 import { FileGlyph, fileKind, formatSize, hasText } from "./icons";
 import type { PageTask } from "./ai";
 
@@ -27,13 +28,18 @@ export function PreviewSurface({
   pageKey?: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const coveredRef = useRef(covered);
+  coveredRef.current = covered;
+  const placeRef = useRef<() => void>(() => undefined);
 
   // Aller à la page demandée, une fois le document posé (et à chaque nouveau clic sur un lien).
   useEffect(() => {
-    if (!isNative || !page || covered) return;
+    if (!isNative || !page) return;
     const t = window.setTimeout(() => void call("pdfGoTo", { page }), 80);
     return () => window.clearTimeout(t);
-  }, [fileId, page, pageKey, covered]);
+    // Pas de `covered` ici : refermer la palette ne doit pas ramener à la page du lien.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fileId, page, pageKey]);
 
   useEffect(() => {
     const el = ref.current;
@@ -43,16 +49,17 @@ export function PreviewSurface({
     const place = () => {
       frame = 0;
       const r = el.getBoundingClientRect();
-      const key = `${r.x}|${r.y}|${r.width}|${r.height}|${covered}`;
+      const key = `${r.x}|${r.y}|${r.width}|${r.height}|${coveredRef.current}`;
       if (key === last) return;
       last = key;
-      if (covered || !r.width) call("hidePDF");
+      if (coveredRef.current || !r.width) call("hidePDF");
       else call("showPreview", { id: fileId, path, rect: { x: r.x, y: r.y, width: r.width, height: r.height } });
     };
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(place);
     };
     place();
+    placeRef.current = place;
     const observer = new ResizeObserver(schedule);
     observer.observe(el);
     observer.observe(document.body);
@@ -64,9 +71,13 @@ export function PreviewSurface({
       cancelAnimationFrame(frame);
       observer.disconnect();
       window.removeEventListener("resize", schedule);
+      placeRef.current = () => undefined;
       call("closePDF");
     };
-  }, [fileId, path, covered]);
+  }, [fileId, path]);
+
+  // Une fenêtre passe par-dessus : l'aperçu se masque sans se refermer (rouvert, il repartait à la première page).
+  useEffect(() => placeRef.current(), [covered]);
 
   return (
     <div className="pdf-surface" ref={ref}>
@@ -228,7 +239,7 @@ export function FileView({
 }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === " " && !side && (e.target as Element)?.tagName !== "INPUT" && !(e.target as HTMLElement).isContentEditable) {
+      if (e.key === " " && !side && (e.target as Element)?.tagName !== "BUTTON" && !typingElsewhere(e)) {
         e.preventDefault();
         call("quickLook", { ids: [file.id] });
       }

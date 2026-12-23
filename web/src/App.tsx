@@ -19,7 +19,10 @@ import { useWorkingPages } from "./working";
 import { Sparkles } from "lucide-react";
 import { currentEngine, ENGINE_LABEL, getAutoTranscribe, setAutoTranscribe, setEngine, useJobs } from "./ai";
 import type { StoredQuiz } from "./Quiz";
-import { ContextMenu } from "./ContextMenu";
+import { ContextMenu, useMenuOpen } from "./ContextMenu";
+import { useOverlayFocus } from "./overlayFocus";
+import { addTask, flushNotes } from "./notesSync";
+import { datedTask } from "./dates";
 import { applySettings, DEFAULT_SETTINGS, type UiSettings } from "./settingsCore";
 import type { ExportFormat } from "./ExportDialog";
 import { TopBar, type View } from "./TopBar";
@@ -94,6 +97,10 @@ export function App() {
   const [editorRev, setEditorRev] = useState(0);
   const sideEditorRef = useRef<EditorHandle>(null);
   const [view, setView] = useState<View>("page");
+  const viewRef = useRef<View>("page");
+  viewRef.current = view;
+  const sideRef = useRef<Side | null>(null);
+  sideRef.current = side;
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [sidebar, setSidebar] = useState(true);
   const [focusMode, setFocusMode] = useState(false);
@@ -155,9 +162,13 @@ export function App() {
     };
   }, [refresh]);
 
+  // Page dont on a demandé les fichiers en dernier : une réponse en retard ne remplace pas la bonne liste.
+  const filesOf = useRef<string | undefined>(undefined);
   const refreshFiles = useCallback(async (pageId?: string) => {
     const id = pageId ?? currentRef.current?.id;
-    setFiles(id ? await call<FileMeta[]>("listFiles", { pageId: id }) : []);
+    filesOf.current = id;
+    const list = id ? await call<FileMeta[]>("listFiles", { pageId: id }) : [];
+    if (filesOf.current === id) setFiles(list);
   }, []);
 
   const refreshCounts = useCallback(async () => {
@@ -166,34 +177,78 @@ export function App() {
     const tasks = await call<{ checked: boolean }[]>("allTasks");
     setOpenTasks((tasks ?? []).filter((t) => !t.checked).length);
   }, []);
+  // Une tâche cochée ou ajoutée, où que ce soit : le compteur de la barre latérale suit.
+  useEffect(() => {
+    const onTasks = () => void refreshCounts();
+    window.addEventListener("amphi-tasks-changed", onTasks);
+    return () => window.removeEventListener("amphi-tasks-changed", onTasks);
+  }, [refreshCounts]);
 
   // Une page modifiée hors de l'éditeur (par un agent, ou une annulation) : on recharge la page ouverte.
   useEffect(() => {
     const onEdited = async (event: Event) => {
       const ids = (event as CustomEvent<string[]>).detail ?? [];
       const id = currentRef.current?.id;
-      if (!id || !ids.includes(id)) return;
-      const fresh = await call<Page | null>("getPage", { id });
-      if (fresh && currentRef.current?.id === id) {
-        setCurrent(fresh);
-        setEditorRev((r) => r + 1);
+      if (id && ids.includes(id)) {
+        const fresh = await call<Page | null>("getPage", { id });
+        if (fresh && currentRef.current?.id === id) {
+          setCurrent(fresh);
+          setEditorRev((r) => r + 1);
+        }
+      }
+      // Même chose pour la page ouverte à droite.
+      const beside = sideRef.current;
+      if (beside?.kind === "page" && ids.includes(beside.page.id)) {
+        const fresh = await call<Page | null>("getPage", { id: beside.page.id });
+        if (fresh) setSide((s) => (s?.kind === "page" && s.page.id === fresh.id ? { ...s, page: fresh, rev: (s.rev ?? 0) + 1 } : s));
       }
     };
     window.addEventListener("amphi:pages-edited", onEdited);
     return () => window.removeEventListener("amphi:pages-edited", onEdited);
   }, []);
 
+  // Numéro de la dernière navigation : si l'on clique vite, seule la dernière demande s'affiche.
+  const trip = useRef(0);
+  // Enregistrement lancé en quittant la page, à attendre avant de la relire.
+  const leaving = useRef<Promise<unknown>>(Promise.resolve());
+
+  /**
+   * Change d'écran. L'éditeur est démonté quand on quitte la page : au retour, on relit la page enregistrée.
+   * (Remonté avec le contenu lu à l'ouverture, il effaçait à la frappe suivante tout ce qui avait été écrit entre-temps.)
+   */
+  const goTo = useCallback(async (next: View) => {
+    const from = viewRef.current;
+    const ticket = ++trip.current;
+    if (from === next) return;
+    if (from === "page") leaving.current = flushNotes();
+    const id = currentRef.current?.id;
+    if (next === "page" && id) {
+      await leaving.current;
+      const fresh = await call<Page | null>("getPage", { id });
+      if (ticket !== trip.current) return;
+      setCurrent(fresh);
+    }
+    viewRef.current = next;
+    setView(next);
+  }, []);
+  const toggleTo = useCallback((v: View) => goTo(viewRef.current === v ? "page" : v), [goTo]);
+
   const open = useCallback(
     async (id: string, fromHistory = false) => {
-      await editorRef.current?.flush();
+      const ticket = ++trip.current;
+      await leaving.current;
+      await flushNotes();
       const page = await call<Page | null>("getPage", { id });
-      if (!page) return;
+      if (!page || ticket !== trip.current) return;
       const previous = currentRef.current?.id;
       if (!fromHistory && previous && previous !== id) {
         history.current.back.push(previous);
         history.current.forward = [];
       }
+      // Jamais la même page des deux côtés : chaque éditeur effacerait ce que l'autre écrit.
+      if (sideRef.current?.kind === "page" && sideRef.current.page.id === id) setSide(null);
       setCurrent(page);
+      viewRef.current = "page";
       setView("page");
       setOpenFile(null);
       call("setCurrentPage", { id });
@@ -216,10 +271,9 @@ export function App() {
   const showFile = useCallback(async (file: FileMeta | string) => {
     const meta = typeof file === "string" ? await call<FileMeta | null>("getFile", { id: file }) : file;
     if (!meta) return;
-    await editorRef.current?.flush();
     setOpenFile(meta);
-    setView("file");
-  }, []);
+    await goTo("file");
+  }, [goTo]);
 
   const create = useCallback(
     async (parentId: string | null, folder = false) => {
@@ -268,6 +322,24 @@ export function App() {
     [create, open, refresh],
   );
 
+  /** La page affichée vient de partir à la corbeille : on ouvre sa page parente, sans quitter l'écran où l'on est. */
+  const leaveDeleted = useCallback(
+    async (list: PageMeta[], parentId: string | null | undefined) => {
+      const id = currentRef.current?.id;
+      if (!id || list.some((p) => p.id === id)) return;
+      const fallback = list.find((p) => p.id === parentId) ?? list[0];
+      if (!fallback) return setCurrent(null);
+      if (viewRef.current === "page" || viewRef.current === "file") return open(fallback.id, true);
+      setCurrent(await call<Page | null>("getPage", { id: fallback.id }));
+    },
+    [open],
+  );
+
+  // La page (ou le document) de droite n'existe plus : le volet se ferme, on n'écrit pas dans une page supprimée.
+  useEffect(() => {
+    if (ready && side?.kind === "page" && !pages.some((p) => p.id === side.page.id)) setSide(null);
+  }, [ready, pages, side]);
+
   const remove = useCallback(
     async (id: string) => {
       const page = pages.find((p) => p.id === id);
@@ -279,14 +351,9 @@ export function App() {
       });
       if (!ok) return;
       await call("deletePage", { id });
-      const list = await refresh();
-      if (currentRef.current && !list.some((p) => p.id === currentRef.current!.id)) {
-        const fallback = list.find((p) => p.id === page?.parentId) ?? list[0];
-        if (fallback) await open(fallback.id, true);
-        else setCurrent(null);
-      }
+      await leaveDeleted(await refresh(), page?.parentId);
     },
-    [pages, refresh, open],
+    [pages, refresh, leaveDeleted],
   );
 
   // Glisser vers la corbeille : pas de question (comme dans le Finder), mais « Annuler » pendant quelques secondes.
@@ -308,12 +375,8 @@ export function App() {
       playSound("apply");
       const list = await refresh();
       await refreshFiles();
-      if (currentRef.current && !list.some((p) => p.id === currentRef.current!.id)) {
-        const gone = all.find((p) => p.id === currentRef.current!.id);
-        const fallback = list.find((p) => p.id === gone?.parentId) ?? list[0];
-        if (fallback) await open(fallback.id, true);
-        else setCurrent(null);
-      }
+      if (sideRef.current?.kind === "file" && fileIds.includes(sideRef.current.file.id)) setSide(null);
+      await leaveDeleted(list, all.find((p) => p.id === currentRef.current?.id)?.parentId);
       const names = [...topPages.map((id) => all.find((p) => p.id === id)?.title || "Sans titre"), ...files.map((f) => f.name)];
       flash(names.length === 1 ? `« ${names[0]} » mis à la corbeille` : `${names.length} éléments mis à la corbeille`, {
         label: "Annuler",
@@ -326,11 +389,13 @@ export function App() {
         },
       });
     },
-    [refresh, refreshFiles, open, flash],
+    [refresh, refreshFiles, leaveDeleted, flash],
   );
 
   const move = useCallback(
     async (id: string, parentId: string | null) => {
+      // Jamais dans elle-même ni dans une de ses sous-pages : la branche entière disparaîtrait de la barre latérale.
+      for (let at = parentId; at; at = pagesRef.current.find((p) => p.id === at)?.parentId ?? null) if (at === id) return;
       const siblings = pagesRef.current.filter((p) => p.parentId === parentId && p.id !== id);
       const sort = Math.max(0, ...siblings.map((p) => p.sort)) + 1;
       await call("movePage", { id, parentId, sort });
@@ -356,10 +421,14 @@ export function App() {
 
   const setPageView = useCallback(
     async (id: string, mode: "doc" | "folder") => {
-      await editorRef.current?.flush();
+      if (currentRef.current?.id === id && (currentRef.current.view ?? "doc") === mode) return;
+      await flushNotes();
       await call("setPageView", { id, view: mode });
       await refresh();
-      if (currentRef.current?.id === id) setCurrent((p) => (p ? { ...p, view: mode } : p));
+      if (currentRef.current?.id !== id) return;
+      // Relue : de retour en document, l'éditeur repart de ce qui vient d'être écrit.
+      const fresh = await call<Page | null>("getPage", { id });
+      if (fresh && currentRef.current?.id === id) setCurrent(fresh);
     },
     [refresh],
   );
@@ -368,31 +437,49 @@ export function App() {
     async (id: string, title: string, icon?: string) => {
       const page = pagesRef.current.find((p) => p.id === id);
       if (!page) return;
-      if (currentRef.current?.id === id && currentRef.current.view !== "folder") {
-        // Page ouverte en document : on recharge pour que l'éditeur affiche le nouveau titre.
-        await editorRef.current?.flush();
-        await call("renamePage", { id, title, icon: icon ?? page.icon });
+      const next = { title, icon: icon ?? page.icon };
+      const beside = sideRef.current?.kind === "page" && sideRef.current.page.id === id;
+      const here = currentRef.current?.id === id;
+      const editor = beside ? sideEditorRef.current : here && viewRef.current === "page" ? editorRef.current : null;
+      if (editor) {
+        // Page ouverte dans un éditeur : c'est lui qui enregistre, titre compris. Le curseur ne bouge pas.
+        editor.setMeta(next);
+        await editor.flush();
         await refresh();
-        const fresh = await call<Page | null>("getPage", { id });
-        if (fresh) setCurrent(fresh);
+        if (here) setCurrent((p) => (p?.id === id ? { ...p, ...next } : p));
         return;
       }
-      await call("renamePage", { id, title, icon: icon ?? page.icon });
+      await flushNotes();
+      await call("renamePage", { id, ...next });
       await refresh();
-      if (currentRef.current?.id === id) setCurrent((p) => (p ? { ...p, title, icon: icon ?? p.icon } : p));
+      // Tableau blanc ouvert : il se recharge avec son nouveau titre.
+      const board = (p: Page) => p.view === "board";
+      if (here) {
+        const fresh = await call<Page | null>("getPage", { id });
+        if (fresh && currentRef.current?.id === id) {
+          setCurrent(fresh);
+          if (board(fresh)) setEditorRev((r) => r + 1);
+        }
+      } else if (beside) window.dispatchEvent(new CustomEvent("amphi:pages-edited", { detail: [id] }));
     },
     [refresh],
   );
 
+  /** Dernière page de la pile qui existe encore (une page supprimée ne bloque pas le retour). */
+  const lastAlive = (stack: string[]) => {
+    for (let id = stack.pop(); id; id = stack.pop()) if (id !== currentRef.current?.id && pagesRef.current.some((p) => p.id === id)) return id;
+    return null;
+  };
+
   const goBack = useCallback(() => {
-    const id = history.current.back.pop();
+    const id = lastAlive(history.current.back);
     if (!id) return;
     if (currentRef.current) history.current.forward.push(currentRef.current.id);
     void open(id, true);
   }, [open]);
 
   const goForward = useCallback(() => {
-    const id = history.current.forward.pop();
+    const id = lastAlive(history.current.forward);
     if (!id) return;
     if (currentRef.current) history.current.back.push(currentRef.current.id);
     void open(id, true);
@@ -408,21 +495,25 @@ export function App() {
     open,
     renamePage,
     setExpanded,
+    onFilesDeleted: (ids) => {
+      if (sideRef.current?.kind === "file" && ids.includes(sideRef.current.file.id)) setSide(null);
+    },
     flash,
   });
 
   // --- Production avec l'IA ----------------------------------------------------
 
   const loadQuizzes = useCallback(async (pageId: string) => {
-    setQuizzes(await call<StoredQuiz[]>("listQuizzes", { pageId }));
+    const list = await call<StoredQuiz[]>("listQuizzes", { pageId });
+    if (!currentRef.current || currentRef.current.id === pageId) setQuizzes(list);
   }, []);
 
   useEffect(() => {
     if (current?.id) void loadQuizzes(current.id);
   }, [current?.id, loadQuizzes]);
 
-  const showReview = useCallback(() => setView("review"), []);
-  const showHome = useCallback(() => setView("home"), []);
+  const showReview = useCallback(() => void goTo("review"), [goTo]);
+  const showHome = useCallback(() => void goTo("home"), [goTo]);
   const { runPageTask, runFileTask, slidesToNotes } = useProduce({
     currentRef,
     pagesRef,
@@ -440,8 +531,14 @@ export function App() {
   useBoot({ ready, currentId: current?.id ?? null, expanded, sidebar, refresh, open, refreshCounts, setSettings, setExpanded, setSidebar, onHome: showHome, setReady });
 
   useEffect(() => {
-    if (view === "page" || view === "home") void refreshCounts();
+    void refreshCounts();
   }, [view, refreshCounts]);
+
+  // Passage en clair ou en sombre (au coucher du soleil par exemple) : la couleur d'accent suit.
+  useEffect(() => {
+    if (ready) applySettings(settings);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dark]);
 
   const pageJobs = jobs.filter((j) => j.kind === "page");
   const running = jobs.filter((j) => j.status === "running").length;
@@ -469,9 +566,10 @@ export function App() {
     }
     if (!target.pageId) return;
     if (target.pageId === currentRef.current?.id) return flash("Cette page est déjà ouverte à gauche.");
-    await sideEditorRef.current?.flush();
+    await flushNotes();
     const page = await call<Page | null>("getPage", { id: target.pageId });
-    if (page) setSide({ kind: "page", page });
+    // Entre-temps, cette page a pu s'ouvrir à gauche.
+    if (page && page.id !== currentRef.current?.id) setSide({ kind: "page", page });
   }, [flash]);
 
   // Liens « 📄 document · p. 12 » des notes : ouvrir le document à côté, à la bonne page.
@@ -503,7 +601,7 @@ export function App() {
     async (format: ExportFormat) => {
       if (!currentRef.current) return flash("Ouvre une page à exporter.");
       markStep("share");
-      await editorRef.current?.flush();
+      await flushNotes();
       setExporting(format);
     },
     [flash],
@@ -534,7 +632,6 @@ export function App() {
     flash,
   });
 
-  const onboarding = useOnboarding();
   const completeWelcome = useCallback(
     async (courses: { title: string; icon: string }[]) => {
       const list = pagesRef.current;
@@ -557,13 +654,20 @@ export function App() {
   const toggleRecordingRef = useRef(toggleRecording);
   toggleRecordingRef.current = toggleRecording;
 
+  /** Une seule petite fenêtre de choix à la fois : la palette, « Nouvelle page » et « Ouvrir à côté » se remplacent. */
+  const closePickers = useCallback(() => {
+    setPalette(false);
+    setPicker(null);
+    setSidePicker(false);
+  }, []);
+
   const commands = useMemo<Record<string, () => void>>(
     () => ({
-      newPage: () => askCreate(null),
-      newSubpage: () => askCreate(currentRef.current?.id ?? null),
+      newPage: () => (closePickers(), askCreate(null)),
+      newSubpage: () => (closePickers(), askCreate(currentRef.current?.id ?? null)),
       newFolder: () => create(currentRef.current?.view === "folder" ? currentRef.current.id : currentRef.current?.parentId ?? null, true),
       importFiles: () => void importFiles(),
-      palette: () => setPalette((o) => !o),
+      palette: () => (setPicker(null), setSidePicker(false), setPalette((o) => !o)),
       deletePage: () => currentRef.current && remove(currentRef.current.id),
       toggleSidebar: () => setSidebar((s) => !s),
       focusMode: () => setFocusMode((f) => !f),
@@ -603,8 +707,8 @@ export function App() {
       },
       engineClaude: () => setEngine("claude"),
       engineCodex: () => setEngine("codex"),
-      review: () => setView((v) => (v === "review" ? "page" : "review")),
-      tasks: () => setView((v) => (v === "tasks" ? "page" : "tasks")),
+      review: () => void toggleTo("review"),
+      tasks: () => void toggleTo("tasks"),
       openQuiz: openLatestQuiz,
       quickSearch: () => setQuickSearch({}),
       importAsPage: () => setImporting(true),
@@ -621,10 +725,14 @@ export function App() {
         const n = editorRef.current?.transcribeAll("raw") ?? 0;
         if (!n) flash("Aucune image dans cette page.");
       },
-      newTask: () => setView("tasks"),
-      openSide: () => setSidePicker(true),
+      newTask: () => {
+        void goTo("tasks");
+        // Déjà sur l'écran Tâches : le curseur revient quand même dans « Nouvelle tâche ».
+        window.dispatchEvent(new CustomEvent("amphi-new-task"));
+      },
+      openSide: () => (closePickers(), setSidePicker(true)),
       closeSide: () => setSide(null),
-      home: () => setView((v) => (v === "home" ? "page" : "home")),
+      home: () => void toggleTo("home"),
       settings: () => setSettingsOpen(true),
       fixPage: () => rework("fix"),
       formatPage: () => rework("format"),
@@ -635,15 +743,15 @@ export function App() {
       exportMd: () => void doExport("md"),
       exportHtml: () => void doExport("html"),
       share: () => void doExport("google"),
-      history: () => currentRef.current && setHistoryOpen(true),
-      trash: () => setView("trash"),
-      planning: () => setView((v) => (v === "planning" ? "page" : "planning")),
-      agents: () => setView((v) => (v === "agents" ? "page" : "agents")),
+      history: () => currentRef.current && void flushNotes().then(() => setHistoryOpen(true)),
+      trash: () => void goTo("trash"),
+      planning: () => void toggleTo("planning"),
+      agents: () => void toggleTo("agents"),
     }),
-    [create, importFiles, remove, setPageView, goBack, goForward, runPageTask, slidesToNotes, openLatestQuiz, flash, rework, doExport],
+    [create, importFiles, remove, setPageView, goTo, toggleTo, askCreate, closePickers, goBack, goForward, runPageTask, slidesToNotes, openLatestQuiz, flash, rework, doExport],
   );
 
-  useNativeEvents({ commands, view, currentRef, editorRef, setView, create, open, refresh, showFile, setPageView, flash });
+  useNativeEvents({ commands, view, currentRef, editorRef, goTo, create, open, refresh, showFile, setPageView, flash });
   useBrowserShortcuts(commands, requestPhoto);
 
   const onMetaChange = useCallback((id: string, title: string, icon: string) => {
@@ -682,17 +790,25 @@ export function App() {
     folder: isFolderView,
     focusMode,
     flash,
-    onHome: () => setView("home"),
-    onReview: () => setView("review"),
-    onTasks: () => setView("tasks"),
+    onHome: () => void goTo("home"),
+    onReview: () => void goTo("review"),
+    onTasks: () => void goTo("tasks"),
     onRecord: () => void toggleRecording(),
     onPhoto: () => void requestPhoto(),
   });
 
   const showSidebar = sidebar && !focusMode;
   const currentPageJobs = pageJobs.filter((j) => j.pageId === current?.id);
-  const covered =
-    palette || pageMenu || Boolean(playing) || Boolean(renaming) || Boolean(quickSearch) || settingsOpen || importing || oneNote || Boolean(exporting) || historyOpen;
+  const onboarding = useOnboarding();
+  const welcome = onboarding.loaded && !onboarding.welcomed;
+  const menuOpen = useMenuOpen();
+  // Fenêtres ouvertes par-dessus la page : le clavier va dedans, puis revient dans la note.
+  const overlay =
+    palette || pageMenu || Boolean(playing) || Boolean(renaming) || Boolean(quickSearch) || settingsOpen || importing || oneNote || Boolean(exporting) || historyOpen ||
+    Boolean(picker) || sidePicker || welcome;
+  useOverlayFocus(overlay || Boolean(moreMenu));
+  // L'aperçu natif (PDF…) est posé au-dessus de l'interface : il se masque sous une fenêtre ou un menu.
+  const covered = overlay || menuOpen;
 
   const attachments = attachmentsHeader({
     recordings,
@@ -759,12 +875,12 @@ export function App() {
           onSetView={(id, mode) => void setPageView(id, mode)}
           onSearch={() => setPalette(true)}
           onPhoto={() => void requestPhoto()}
-          onTasks={() => setView("tasks")}
-          onReview={() => setView("review")}
-          onHome={() => setView("home")}
-          onPlanning={() => setView("planning")}
-          onAgents={() => setView("agents")}
-          onTrash={() => setView("trash")}
+          onTasks={() => void goTo("tasks")}
+          onReview={() => void goTo("review")}
+          onHome={() => void goTo("home")}
+          onPlanning={() => void goTo("planning")}
+          onAgents={() => void goTo("agents")}
+          onTrash={() => void goTo("trash")}
           onOpenSide={(id) => void openSide({ pageId: id })}
           onSettings={() => setSettingsOpen(true)}
         />
@@ -789,7 +905,7 @@ export function App() {
           onBack={goBack}
           onForward={goForward}
           onOpenPage={(id) => void open(id)}
-          onLeaveScreen={() => setView("page")}
+          onLeaveScreen={() => void goTo("page")}
           onSetPageView={setPageView}
           sheet={sheet}
           onSheet={setSheet}
@@ -830,8 +946,8 @@ export function App() {
                 pages={pages}
                 running={running}
                 onOpenPage={(id) => void open(id)}
-                onOpenTasks={() => setView("tasks")}
-                onOpenReview={() => setView("review")}
+                onOpenTasks={() => void goTo("tasks")}
+                onOpenReview={() => void goTo("review")}
                 onQuickSearch={() => setQuickSearch({})}
                 onNewPage={() => askCreate(null)}
               />
@@ -848,17 +964,17 @@ export function App() {
               />
             )}
             {view === "planning" && <Planning pages={pages} onOpenPage={(id) => void open(id)} />}
-            {view === "trash" && <Trash onRestored={() => void refresh()} onOpenPage={(id) => void open(id)} />}
-            {view === "tasks" && <Tasks onOpenPage={(id) => void open(id)} pages={pages} onChanged={() => void refreshCounts()} />}
-            {view === "review" && <Review onDone={() => setView("page")} onOpenPage={(id) => void open(id)} />}
+            {view === "trash" && <Trash onRestored={refresh} onOpenPage={(id) => void open(id)} />}
+            {view === "tasks" && <Tasks onOpenPage={(id) => void open(id)} pages={pages} />}
+            {view === "review" && <Review onDone={() => void goTo("page")} onOpenPage={(id) => void open(id)} />}
             {view === "file" && openFile && (
               <FileView
                 file={openFile}
                 covered={covered}
-                onClose={() => setView("page")}
+                onClose={() => void goTo("page")}
                 onSide={() => {
                   setSide({ kind: "file", file: openFile });
-                  setView("page");
+                  void goTo("page");
                   if (current?.view === "folder") void setPageView(current.id, "doc");
                 }}
                 onTask={(task) => void runFileTask(openFile, task)}
@@ -982,9 +1098,8 @@ export function App() {
             else await open(page.id);
           }}
           onCreateTask={async (text) => {
-            const done = await call<{ pageId: string }>("addTask", { text });
-            await refreshCounts();
-            flash("Tâche ajoutée", { label: "Voir", run: () => setView("tasks") });
+            const done = await addTask(datedTask(text));
+            flash("Tâche ajoutée", { label: "Voir", run: () => void goTo("tasks") });
             return done;
           }}
           onAsk={(text) => setQuickSearch({ initial: text })}
@@ -1091,7 +1206,7 @@ export function App() {
       {moreMenu && (
         <ContextMenu x={moreMenu.x} y={moreMenu.y} onClose={() => setMoreMenu(null)} items={moreMenuItems(commands, { folder: isFolderView, focusMode })} />
       )}
-      {onboarding.loaded && !onboarding.welcomed && <Welcome onDone={(courses) => void completeWelcome(courses)} />}
+      {welcome && <Welcome onDone={(courses) => void completeWelcome(courses)} />}
       <RecorderBar onStop={() => void toggleRecording()} onOpen={(id) => setTranscriptId(id)} hidden={Boolean(transcriptId && transcriptId === recorder.id)} />
       {toast && (
         <div className="toast">
