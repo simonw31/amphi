@@ -92,7 +92,8 @@ export function OneNoteImport({ pages, onClose, onDone }: { pages: PageMeta[]; o
     setBusy(true);
     cancelled.current = false;
     const todo = only ?? jobs;
-    const known = [...pages];
+    // Relu à chaque passage : « Réessayer les échecs » doit voir ce que le premier vient de créer.
+    const known = [...((await call<PageMeta[] | null>("listPages").catch(() => null)) ?? pages)];
     let map: Record<string, string> = {};
     try {
       map = JSON.parse((await call<string | null>("getPref", { key: MAP_KEY })) ?? "{}") ?? {};
@@ -106,8 +107,12 @@ export function OneNoteImport({ pages, onClose, onDone }: { pages: PageMeta[]; o
       : await ensureFolder(null, "Cours", "🎓", known, "folder");
     const containers = new Map<string, string>();
     const out: Result[] = only ? results.filter((r) => !only.some((j) => j.page.id === r.job.page.id)) : [];
-    // Sous-pages OneNote (niveaux 1, 2) : rangées sous la page qui les précède.
-    const parents = new Map<string, string[]>();
+    const saveMap = () => call("setPref", { key: MAP_KEY, value: JSON.stringify(map) });
+    // Sous-pages OneNote (niveaux 1, 2) : rangées sous la page qui les précède, importée à l'instant ou auparavant.
+    const parentOf = (job: Job) => {
+      const above = job.section.pages.slice(0, job.index).reverse().find((p) => p.level < job.page.level);
+      return above && known.some((p) => p.id === map[above.id]) ? map[above.id] : null;
+    };
 
     for (const job of todo) {
       if (cancelled.current) break;
@@ -130,38 +135,38 @@ export function OneNoteImport({ pages, onClose, onDone }: { pages: PageMeta[]; o
           sectionId = await ensureFolder(parent, job.section.name, courseIcon(job.section.name), known);
           containers.set(key, sectionId);
         }
-        const stack = parents.get(job.section.id) ?? [];
-        stack.length = Math.min(stack.length, job.page.level);
-        const parentId = job.page.level > 0 && stack[job.page.level - 1] ? stack[job.page.level - 1] : sectionId;
+        const parentId = parentOf(job) ?? sectionId;
 
         // Déjà importée (et toujours là) : mise à jour au lieu d'un doublon.
         let pageId = map[job.page.id];
         if (!pageId || !known.some((p) => p.id === pageId)) {
           const created = await call<{ id: string }>("createPage", { parentId, title: job.page.title || "Sans titre", icon: "", content: "" });
           pageId = created.id;
+          // Noté tout de suite : si la lecture échoue, un nouvel essai remplit cette page au lieu d'en créer une autre.
+          map[job.page.id] = pageId;
           known.push({ id: pageId, parentId, title: job.page.title, icon: "", sort: 0, updatedAt: Date.now() / 1000, view: "doc" } as PageMeta);
         } else {
           await call("snapshot", { pageId });
         }
-        stack[job.page.level] = pageId;
-        parents.set(job.section.id, stack);
 
         const fetched = await call<{ html: string; images: number; failedImages: number; attachments: number }>("onenotePage", { token: token.trim(), id: job.page.id, pageId });
         const { blocks, kept, lost } = onenoteToBlocks(fetched.html);
         await call("savePage", { id: pageId, title: job.page.title || "Sans titre", icon: "", content: JSON.stringify(blocks), plain: blocksToText(blocks) });
-        map[job.page.id] = pageId;
         out.push({ job, status: "ok", images: fetched.images, failedImages: fetched.failedImages, attachments: fetched.attachments, blocks: blocks.length, kept, lost, pageId });
       } catch (e) {
         out.push({ job, status: "error", images: 0, failedImages: 0, attachments: 0, blocks: 0, error: e instanceof Error ? e.message : String(e) });
         // Jeton expiré : inutile de continuer, on le dit tout de suite.
         if (/expir|401/i.test(String(e))) {
           setResults([...out]);
+          await saveMap();
           break;
         }
       }
       setResults([...out]);
-      await call("setPref", { key: MAP_KEY, value: JSON.stringify(map) });
+      await saveMap();
     }
+    // La liste des pages se met à jour même si on ferme ce bilan sans « Voir mes cours ».
+    window.dispatchEvent(new CustomEvent("amphi-pages-changed"));
     setBusy(false);
     setCurrent("");
     setStep("report");
