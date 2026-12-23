@@ -350,6 +350,20 @@ const PESTEL_TABLE = {
   },
 };
 
+/** Poignée ⋮⋮ : une fois le menu fermé ou le bloc déposé, le curseur revient dans la page (⌘Z et la frappe étaient perdus). */
+function backToPage(editor: any) {
+  window.setTimeout(() => {
+    const focus = document.activeElement;
+    if (!focus || focus === document.body || focus.closest(".bn-side-menu, .bn-menu-dropdown")) editor.focus();
+  }, 30);
+}
+
+function BackToPageOnClose() {
+  const editor = useBlockNoteEditor<any, any, any>();
+  useEffect(() => () => backToPage(editor), [editor]);
+  return null;
+}
+
 /** Entrées IA dans le menu de la poignée ⋮⋮ d'un bloc. */
 function AIDragHandleItems({ onOpen }: { onOpen(blockId: string, action?: AIAction): void }) {
   const Components = useComponentsContext()!;
@@ -945,6 +959,13 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor]);
 
+  useEffect(() => {
+    if (!container) return;
+    const onDragEnd = (e: DragEvent) => (e.target as Element).closest?.(".bn-side-menu") && backToPage(editor);
+    container.addEventListener("dragend", onDragEnd);
+    return () => container.removeEventListener("dragend", onDragEnd);
+  }, [editor, container]);
+
   // « / » ou « @ » sans résultat : Entrée et les flèches vont au texte, comme si le menu n'était pas là.
   useEffect(() => (container ? passEmptyMenuKeys(editor, container) : undefined), [editor, container]);
 
@@ -1284,6 +1305,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
                   <AIDragHandleItems onOpen={(blockId, action) => openAI({ blockIds: [blockId], action })} />
                   <RemoveBlockItem>Supprimer</RemoveBlockItem>
                   <BlockColorsItem>Couleurs</BlockColorsItem>
+                  <BackToPageOnClose />
                 </DragHandleMenu>
               )}
             />
