@@ -223,10 +223,12 @@ final class Store {
 
     /// Réindexe une page : titre, texte, et texte lu (OCR) sur les images encore présentes dans la page.
     private func reindex(pageId: String) {
-        guard let row = query("SELECT title, plain, content FROM pages WHERE id = ?", [pageId]).first else { return }
-        let content = row["content"] as? String ?? ""
-        let ocr = query("SELECT file, ocr FROM assets WHERE page_id = ? AND ocr != ''", [pageId])
-            .filter { content.contains($0["file"] as? String ?? "\u{0}") }
+        guard let row = query("SELECT title, plain FROM pages WHERE id = ?", [pageId]).first else { return }
+        // SQLite cherche lui-même si l'image est encore dans la page : bien plus rapide que `contains` sur un long contenu.
+        let ocr = query("""
+            SELECT a.ocr FROM assets a JOIN pages p ON p.id = a.page_id
+            WHERE a.page_id = ? AND a.ocr != '' AND instr(p.content, a.file) > 0
+            """, [pageId])
             .compactMap { $0["ocr"] as? String }
             .joined(separator: "\n")
         run("DELETE FROM search WHERE page_id = ?", [pageId])
