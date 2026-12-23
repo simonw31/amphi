@@ -501,7 +501,9 @@ export async function mockCall(method: string, params: Record<string, any>): Pro
       save(db);
       return true;
     case "addTask": {
-      let page = params.pageId ? db.pages.find((p) => p.id === params.pageId) : db.pages.find((p) => p.title === "Tâches" && !p.parentId && !p.deleted);
+      let page = params.pageId ? db.pages.find((p) => p.id === params.pageId) : db.pages.find((p) => p.title === "Tâches" && !p.parentId && !p.deleted && p.view !== "board");
+      // Comme l'app Mac : jamais de tâche dans un tableau blanc, elle remplacerait le dessin.
+      if (page?.view === "board") throw new Error("Impossible d'ajouter une tâche à cette page");
       if (!page) {
         page = { id: crypto.randomUUID(), parentId: null, title: "Tâches", icon: "✅", content: "[]", plain: "", sort: 99, updatedAt: now };
         db.pages.push(page);
