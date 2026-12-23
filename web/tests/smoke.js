@@ -141,8 +141,10 @@ const mockDb = () => JSON.parse(localStorage.getItem(MOCK_KEY) ?? "null");
  *  « ResizeObserver loop » est bénin (une mise en page relancée dans la même image), on l'ignore. */
 const pageErrors = () => (window.__webtestErrors ?? []).filter((e) => !/Download the React DevTools|ResizeObserver loop/.test(e));
 
-/** Attend que l'app ait démarré (barre latérale ou accueil du premier lancement). */
-const booted = () => waitFor(() => $(".sidebar .tree, .ob"), { timeout: 10000, message: "démarrage de l'app" });
+/** Attend que l'app ait démarré (barre latérale ou accueil du premier lancement) et que l'écran de lancement soit
+ *  parti : sous WebKitGTK, les raccourcis clavier ne sont pas encore écoutés avant. */
+const booted = () =>
+  waitFor(() => $(".sidebar .tree, .ob") && !document.documentElement.classList.contains("booting"), { timeout: 10000, message: "démarrage de l'app" });
 
 const openSidebarPage = async (title) => {
   const row = await waitForSelector(".tree-row", { text: title });
