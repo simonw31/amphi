@@ -88,7 +88,11 @@ async function webkit() {
         res.end(html);
       });
     });
-    up.on("error", () => res.writeHead(502).end());
+    up.on("error", (e) => {
+      console.error(`relais : ${req.url} : ${e.message}`);
+      if (res.headersSent) res.destroy();
+      else res.writeHead(502).end();
+    });
     req.pipe(up);
   });
   await new Promise((r) => relay.listen(0, "127.0.0.1", r));

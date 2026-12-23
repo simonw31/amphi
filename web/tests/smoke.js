@@ -176,6 +176,10 @@ async function runAll() {
       state.next = i;
       publish();
       sessionStorage.setItem("webtest-prep", JSON.stringify({ clear: true, local: t.scenario.local ?? {} }));
+      // Page encore en plein chargement (tout premier scénario) : la recharger trop tôt fait échouer des imports
+      // sous WebKitGTK (« Importing a module script failed », code non coloré).
+      await booted().catch(() => undefined);
+      await sleep(500);
       location.href = t.scenario.url;
       return;
     }
