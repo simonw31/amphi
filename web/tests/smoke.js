@@ -995,6 +995,76 @@ scenario("Frappe", { url: "/", local: { [MOCK_KEY]: FRAPPE_DB } }, () => {
     await sleep(100);
   });
 
+  test("jamais deux suggestions, et aucune sous un menu, une bulle ou à côté du curseur", async () => {
+    const ghosts = () => $$(".ghost-text").length;
+    const line = () => inlineIn("v");
+    const empty = async () => {
+      await caretIn(line());
+      for (let i = 0; i < 20 && line().textContent; i++) document.execCommand("delete");
+    };
+    /** Tape un début de mot connu et attend la suggestion. */
+    const suggest = async () => {
+      await empty();
+      await typeText("la concur");
+      await waitFor(() => ghosts() === 1, { timeout: 3000, message: () => `une suggestion (${ghosts()})` });
+    };
+    const gone = (why) => waitFor(() => ghosts() === 0, { timeout: 300, message: `plus de suggestion : ${why}` });
+    const box = (css, className = "") => {
+      const el = document.createElement("div");
+      el.style.cssText = css;
+      el.className = className;
+      return el;
+    };
+
+    await suggest();
+    const bubble = box("position:fixed;inset:0;z-index:50");
+    document.body.append(bubble);
+    await gone("une bulle la recouvre");
+    bubble.remove();
+
+    await suggest();
+    const menu = box("", "bn-suggestion-menu");
+    document.body.append(menu);
+    await gone("un menu s'ouvre à côté");
+    menu.remove();
+
+    await suggest();
+    const push = box("height:26px");
+    $(".page-header").append(push);
+    await gone("le texte a bougé");
+    push.remove();
+
+    // Feuille réduite : la suggestion reste au bout du texte (elle partait à gauche, sur autre chose).
+    const page = line().closest(".page");
+    page.style.zoom = "0.6";
+    await suggest();
+    const end = document.createRange();
+    end.selectNodeContents(line());
+    const away = Math.abs($(".ghost-text").getBoundingClientRect().left - end.getBoundingClientRect().right);
+    page.style.zoom = "";
+    assert(away < 3, `suggestion collée au texte d'une feuille réduite (écart ${away})`);
+
+    // Une suggestion se prépare, puis on part écrire le titre : elle ne sort pas quand même.
+    await empty();
+    await typeText("la concur");
+    $(".page-title").focus();
+    await sleep(600);
+    assertEqual(ghosts(), 0, "rien pendant qu'on écrit le titre");
+
+    await empty();
+    await typeText("@");
+    await waitForSelector(".bn-suggestion-menu");
+    await sleep(600);
+    assertEqual(ghosts(), 0, "rien sous le menu « @ »");
+    key("Escape");
+    await empty();
+    await sleep(100);
+  });
+
+  test("la prédiction de macOS se tait quand celle d'Amphi est choisie", () => {
+    assertEqual(document.documentElement.getAttribute("writingsuggestions"), "false");
+  });
+
   test("un auteur n'est mis en forme qu'une fois la ligne quittée, et ⌘Z n'y touche pas", async () => {
     const styled = () => $$('.scroll [data-style-type="textColor"]').map((e) => e.textContent);
     await caretIn(inlineIn("v"));
