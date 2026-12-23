@@ -437,7 +437,9 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
         case "corpus":
             result = store.corpus(rootId: string("rootId"))
         case "addTask":
-            result = store.addTask(pageId: string("pageId"), text: string("text") ?? "")
+            let added = store.addTask(pageId: string("pageId"), text: string("text") ?? "")
+            guard !added.isEmpty else { return replyHandler(nil, "Impossible d'ajouter une tâche à cette page") }
+            result = added
         case "getPref":
             result = UserDefaults.standard.string(forKey: "pref." + (string("key") ?? "")) ?? NSNull()
         case "setPref":
