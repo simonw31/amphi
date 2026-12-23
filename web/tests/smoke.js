@@ -710,8 +710,8 @@ scenario("Écran divisé", { url: "/?demo" }, () => {
     await openSidebarPage("Stratégie — séance 4");
     click(await waitForSelector(".split-button", { message: "bouton « Ouvrir à côté »" }));
     const panel = await waitForSelector(".sp-panel", { message: "sélecteur « Ouvrir à côté »" });
-    await waitFor(() => $$(".sp-row").length > 0, { message: "documents proposés" });
-    assertEqual($(".sp-panel .np-label").textContent, "Documents de ce cours", "les documents du cours d'abord");
+    // Les pages s'affichent tout de suite, les documents un instant après, au-dessus.
+    await waitFor(() => $(".sp-panel .np-label")?.textContent === "Documents de ce cours", { message: "les documents du cours d'abord" });
     assert($(".sp-row .np-title").textContent.endsWith(".pdf"), "un PDF en premier");
     key("Enter", {}, panel);
     const cite = await waitForSelector(".side-pane .cite", { message: "PDF à côté, avec « Citer dans mes notes »" });
