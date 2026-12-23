@@ -441,6 +441,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     /// Envoie un événement à l'interface : `window.amphiNative(objet)`.
     func emit(_ event: [String: Any]) {
+        // L'enregistreur de cours change d'état hors du fil principal ; la WebView n'accepte que celui-ci.
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.emit(event) }
+            return
+        }
         let json = Bridge.json(event)
         webView.evaluateJavaScript("window.amphiNative && window.amphiNative(\(json).v)")
     }
