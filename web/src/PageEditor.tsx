@@ -209,6 +209,24 @@ export function blocksToText(blocks: any[]): string {
 
 function allBlocks(blocks: any[]): any[] {
   return blocks.flatMap((b) => [b, ...allBlocks(b.children ?? [])]);
+/** Titre : ↓ passe au texte depuis la dernière ligne ; sur un titre de plusieurs lignes, il descend d'abord dans le titre. */
+function titleAtEnd(el: HTMLTextAreaElement): boolean {
+  const lines = Math.round(el.scrollHeight / (parseFloat(getComputedStyle(el).lineHeight) || el.scrollHeight));
+  return lines <= 1 || (el.selectionStart === el.value.length && el.selectionEnd === el.value.length);
+}
+
+/** Vrai si le curseur est au tout début du premier bloc. Dans un tableau : au début d'une cellule de la première ligne. */
+function atPageStart(state: any): boolean {
+  const { $from, empty } = state.selection;
+  if (!(empty || state.selection.node) || $from.parentOffset !== 0) return false;
+  for (let depth = $from.depth; depth > 0; depth--) {
+    // La position dans une ligne de tableau (la cellule) est libre ; partout ailleurs, il ne doit rien y avoir avant.
+    if ($from.node(depth - 1).type.name === "tableRow") continue;
+    if ($from.index(depth - 1) > 0) return false;
+  }
+  return true;
+}
+
 }
 
 function parseContent(content: string): any[] | undefined {
@@ -1171,7 +1189,10 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
           value={title}
           onChange={(e) => updateMeta({ title: e.target.value.replace(/\n/g, "") })}
           onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === "ArrowDown") {
+            // Entrée qui valide une saisie composée (accent, japonais…) : elle appartient au titre.
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+            const plainDown = e.key === "ArrowDown" && !e.shiftKey && titleAtEnd(e.currentTarget);
+            if (e.key === "Enter" || plainDown) {
               e.preventDefault();
               editor.setTextCursorPosition(editor.document[0], "start");
               editor.focus();
@@ -1216,11 +1237,13 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
             e.stopPropagation();
             return;
           }
-          // ↑ au début du premier bloc : retour au titre.
-          if (e.key !== "ArrowUp") return;
-          const pos = editor.getTextCursorPosition();
-          const sel = window.getSelection();
-          if (!pos.prevBlock && sel && sel.anchorOffset === 0) titleRef.current?.focus();
+          // ↑ au tout début de la page : retour au titre (dans un tableau, depuis sa première ligne seulement).
+          if (e.key !== "ArrowUp" || e.shiftKey || !atPageStart(editor.prosemirrorState)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const field = titleRef.current;
+          field?.focus();
+          field?.setSelectionRange(0, 0);
         }}
       >
         <FormattingToolbarController
