@@ -275,8 +275,9 @@ final class AgentRunner {
             }
         }
         output.fileHandleForReading.readabilityHandler = { handle in
-            let chunk = handle.availableData
+            // Lu sous le verrou : la fin du processus ne peut pas passer devant un morceau déjà pris.
             outputLock.lock()
+            let chunk = handle.availableData
             stdout.append(chunk)
             lineBuffer.append(chunk)
             while let newline = lineBuffer.firstIndex(of: 0x0A) {
@@ -295,11 +296,14 @@ final class AgentRunner {
             output.fileHandleForReading.readabilityHandler = nil
             errors.fileHandleForReading.readabilityHandler = nil
             outputLock.lock()
-            stdout.append(output.fileHandleForReading.readDataToEndOfFile())
+            let rest = output.fileHandleForReading.readDataToEndOfFile()
+            stdout.append(rest)
+            lineBuffer.append(rest)
             stderr.append(errors.fileHandleForReading.readDataToEndOfFile())
             outputLock.unlock()
             let cancelled = self?.finish(id) ?? false
-            if !lineBuffer.isEmpty { parse(lineBuffer) }
+            // Les dernières lignes (dont la réponse complète) arrivent souvent avec la fin du processus.
+            for line in lineBuffer.split(separator: 0x0A) { parse(Data(line)) }
             var text = finalText ?? (streamed.isEmpty ? (String(data: stdout, encoding: .utf8) ?? "") : streamed)
             if let outputFile, let fromFile = try? String(contentsOf: outputFile, encoding: .utf8) {
                 text = fromFile
