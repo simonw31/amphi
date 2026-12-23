@@ -50,3 +50,35 @@ export function passEmptyMenuKeys(editor: any, container: HTMLElement) {
   container.addEventListener("keydown", onKey, true);
   return () => container.removeEventListener("keydown", onKey, true);
 }
+
+/** Hauteur voulue pour un menu, en pixels : environ six entrées. */
+const MENU_HEIGHT = 320;
+
+/**
+ * Place du menu : sous le curseur s'il y a la hauteur, sinon au-dessus. D'origine, le côté est choisi pendant que
+ * le menu est encore vide : dans le bas de l'écran, il restait tassé sur une ou deux entrées.
+ */
+export const MENU_PLACE = {
+  useFloatingOptions: {
+    middleware: [
+      {
+        name: "place",
+        fn({ x, y, rects, elements }: any) {
+          const menu: HTMLElement = elements.floating;
+          const line: DOMRect = elements.reference.getBoundingClientRect();
+          const area = menu.closest(".scroll")?.getBoundingClientRect();
+          // Mise en page réduite : l'écran se mesure en vrais pixels, le menu dans ceux de la feuille.
+          const zoom = menu.getBoundingClientRect().width / menu.offsetWidth || 1;
+          const below = (Math.min(window.innerHeight, area?.bottom ?? Infinity) - line.bottom) / zoom - 20;
+          const above = (line.top - Math.max(0, area?.top ?? 0)) / zoom - 20;
+          const up = below < Math.min(MENU_HEIGHT, above);
+          menu.style.maxHeight = `${Math.max(0, up ? above : below)}px`;
+          const tooWide = (line.left - Math.min(window.innerWidth, area?.right ?? Infinity)) / zoom + menu.offsetWidth + 10;
+          // Au-dessus, le menu tient par le bas : il reste collé à la ligne quand la liste raccourcit.
+          menu.style.translate = up ? "0 -100%" : "";
+          return { x: x - Math.max(0, tooWide), y: up ? y - rects.reference.height - 10 : y + 10 };
+        },
+      },
+    ],
+  },
+};

@@ -39,7 +39,7 @@ import {
 } from "lucide-react";
 import { call, type Page } from "./bridge";
 import { blockKeys, copiedBlocks, continueAfter, replaceLine } from "./blockKeys";
-import { atWordStart, closesMenu, filterMenu, passEmptyMenuKeys } from "./slashMenu";
+import { atWordStart, closesMenu, filterMenu, MENU_PLACE, passEmptyMenuKeys } from "./slashMenu";
 import { EmojiPicker } from "./EmojiPicker";
 import { AIMenu, type AIMenuTarget } from "./AIMenu";
 import { AIJobsLayer } from "./AIJobs";
@@ -1315,6 +1315,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
         <SuggestionMenuController
           triggerCharacter="@"
           shouldOpen={atWordStart}
+          floatingUIOptions={MENU_PLACE}
           getItems={async (query) => {
             if (closesMenu(editor, query)) return [];
             await loadFiles();
@@ -1327,6 +1328,7 @@ export const PageEditor = forwardRef<EditorHandle, Props>(function PageEditor(
         <SuggestionMenuController
           triggerCharacter="/"
           shouldOpen={atWordStart}
+          floatingUIOptions={MENU_PLACE}
           getItems={async (query) =>
             filterMenu(
               editor,
