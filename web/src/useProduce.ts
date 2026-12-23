@@ -84,6 +84,7 @@ export function useProduce(deps: {
         } else {
           const data = parseJsonReply<{ cards: { front: string; back: string }[] }>(text);
           const count = await call<number>("addCards", { pageId: source.pageId, cards: data.cards ?? [] });
+          if (!count) throw new Error("aucune carte n'a pu être tirée de ces notes.");
           await refreshCounts();
           flash(`${count} flashcards ajoutées`, { label: "Réviser", run: onReview });
         }
